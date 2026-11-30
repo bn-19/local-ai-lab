@@ -11,7 +11,14 @@ test('ordinary CSV workflows share follow-up controls and never auto-enable demo
  const original=globalThis.fetch;
  globalThis.fetch=async url=>new Response(JSON.stringify(url.endsWith('/health')?{machine:{},runtimes:{},models:[]}:url.endsWith('/state')?{tasks,jobs:[]}:tasks.find(t=>url.endsWith('/tasks/'+t.id))),{headers:{'Content-Type':'application/json'}});
  try{
-  await import('../src/app.js');document.getElementById('pair-token').value='fixture';document.getElementById('pair-form').dispatchEvent(new window.Event('submit',{cancelable:true}));await flush();
+  await import('../src/app.js');
+  assert.equal(document.getElementById('connection-view').hidden,false);
+  assert.equal(document.getElementById('mac-download').hidden,false);
+  assert.match(document.querySelector('#mac-download a.primary').getAttribute('href'),/Local-Lab-Mac-App\.zip$/);
+  assert.equal(document.getElementById('pair-options').open,false);
+  document.getElementById('pair-token').value='fixture';document.getElementById('pair-form').dispatchEvent(new window.Event('submit',{cancelable:true}));await flush();
+  assert.equal(document.getElementById('workspace-view').hidden,false);
+  assert.equal(document.getElementById('mac-download').hidden,true);
   assert.equal(document.getElementById('tool-builder-slot').hidden,true);assert.equal(document.querySelector('.quick-task').open,true);assert.match(document.getElementById('workspace-heading').textContent,/one-time tasks/);
   document.querySelector('[data-view=saved]').dispatchEvent(new window.Event('click'));await flush();
   const buttons=[...document.querySelectorAll('#saved-list button')];

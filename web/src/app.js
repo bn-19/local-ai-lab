@@ -36,7 +36,7 @@ function view(name) {
   views.forEach(v=>$(v+'-view').hidden=v!==name);
   document.querySelectorAll('[data-view]').forEach(b=>{const active=b.dataset.view===name;b.classList.toggle('active',active);if(active)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');});
   $('main').focus({preventScroll:true});
-  $('page-name').textContent={workspace:'Create a tool',saved:'Your tools & tasks',activity:'Activity',connection:'Connect your Mac'}[name];
+  $('page-name').textContent={workspace:'Create a tool',saved:'Your tools & tasks',activity:'Activity',connection:$('connection-heading').textContent}[name];
 }
 function updateConnection() {
   $('connection-badge').textContent=api.connected?'● On this Mac':'○ Not connected';
@@ -46,6 +46,12 @@ function updateConnection() {
   $('create-button').disabled=busy;
   $('disconnect').disabled=!api.connected;
   $('retry-connection').disabled=!api.connected;
+  const offerDownload=!api.connected && !api.sameOrigin;
+  $('mac-download').hidden=!offerDownload;
+  $('connection-heading').textContent=offerDownload?'Get Local Lab for Mac':'Connection to your Mac';
+  $('pair-options').hidden=api.connected;
+  if(!api.connected)$('pair-options').open=api.sameOrigin;
+  $('connection-actions').hidden=!api.connected;
   $('pair-form').hidden=api.connected;
   $('rail-device').hidden=!api.connected;
   $('rail-device').textContent=health?.machine?.chip || '';
@@ -323,6 +329,7 @@ $('retry-connection').addEventListener('click',()=>run(async()=>{health=await ap
 $('disconnect').addEventListener('click',disconnect);
 window.addEventListener('pagehide',disconnect);
 updateConnection();
+if(!api.sameOrigin)view('connection');
 // Both hosted and same-origin pages require explicit token pairing.
 
 // Retire only the old appearance preference, preserving all other local state.
