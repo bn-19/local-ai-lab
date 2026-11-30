@@ -102,7 +102,10 @@ function renderRuntime() {
   if(!selection){panel.replaceChildren();return;}
   const rec=selection.selected;
   const installed=rec&&health?.models?.some(m=>m.id===rec.id&&m.digest?.replace(/^sha256:/,'')===rec.digest);
-  panel.replaceChildren(el('div',{class:'runtime-row'},el('h2',{},rec?.id||'No compatible model'),rec?el('button',{type:'button',class:'secondary',disabled:busy||installed||!selection.runtime.ready,onClick:()=>run(install)},installed?'Ready':selection.runtime.ready?`Download · ${number(rec.downloadRequiredGB)} GB`:'Runtime setup required'):null));
+  panel.replaceChildren(el('div',{class:'runtime-row'},el('h2',{},rec?.id||'No compatible model'),rec?el('button',{type:'button',class:'secondary',disabled:busy||installed||!selection.runtime.ready||!selection.approval,onClick:()=>run(install)},installed?'Ready':selection.runtime.ready?`Download · ${number(rec.downloadRequiredGB)} GB`:'Runtime setup required'):null));
+  if(rec && !installed)panel.append(el('p',{},selection.approval
+    ? 'Approve up to '+selection.approval.byteLimit.toLocaleString()+' model bytes across attempts. SHA-256 '+selection.approval.digest
+    : 'Update your local companion to approve this download.'));
   if(selection.runtimeSetup)panel.append(el('p',{},selection.runtimeSetup));
   const details=el('details',{},el('summary',{},'Setup details'),el('dl',{},el('dt',{},'Task'),el('dd',{},selection.requirements.kind),el('dt',{},'Memory'),el('dd',{},`${number(selection.machine.memoryGB)} GB`),el('dt',{},'Free disk'),el('dd',{},`${number(selection.machine.freeDiskGB)} GB`)));
   for(const candidate of selection.candidates)details.append(el('h3',{},candidate.id),el('p',{},candidate.reasons.join('. ')),el('p',{},`${candidate.runtime} · ${candidate.memoryBudgetGB} GB memory budget · ${candidate.diskBudgetGB} GB disk budget`),el('p',{},candidate.tuning));
@@ -117,8 +120,11 @@ async function recommend() {
 async function install() {
   if(busy)throw new Error('Wait for the current local job to finish.');
   if(!selection?.selected||selectionKey!==requestKey())throw new Error('Review setup for this task first.');
-  const result=await api.post('/api/models/install',{model:selection.selected.id});
-  await watchJob(result.jobId,null);
+  busy=true;renderRuntime();
+  try {
+    const result=await api.post('/api/models/install',selection.approval);
+    await watchJob(result.jobId,null);
+  } catch(error){busy=false;renderRuntime();throw error;}
 }
 function selectField(id,label,options,placeholder) {
   const select=el('select',{id,required:!placeholder},placeholder?el('option',{value:''},placeholder):el('option',{value:''},'Choose a column'),options.map(o=>el('option',{value:o.value??o},o.label??o)));
@@ -184,6 +190,10 @@ async function watchJob(id,taskId=currentTask) {
           if(job.taskId || taskId)await loadTask(job.taskId||taskId);
           health=await api.get('/api/health');renderRuntime();await refreshSavedCount();
           $('notice').hidden=true;panel.hidden=true;
+        }else if(job.kind==='install'){
+          renderRuntime();
+          panel.append(el('button',{type:'button',class:'secondary',onClick:()=>run(recommend)},'Review setup again'));
+          notify(job.error || 'Download stopped. Retry with the same approval, or review setup again for a new allowance.',job.status!=='cancelled');
         }else notify(job.error || `Job ${job.status}. You can retry from your saved task.`,job.status!=='cancelled');
       }else timer=setTimeout(poll,1000);
     }catch(error){busy=false;updateConnection();panel.append(el('p',{},'Connection interrupted. The local job may still be running. Reconnect and check Activity before starting another.'));notify(error.message,true);}

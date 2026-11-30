@@ -8,14 +8,14 @@ evidence.documentRecommendation=await api('models/recommend',{request:'Summarize
 assert.equal(evidence.codeRecommendation.selected.id,'qwen2.5-coder:1.5b');
 assert.equal(evidence.documentRecommendation.selected.id,'qwen3:4b');
 console.log('Actual-machine recommendations differ by task; installing reviewed coder artifact.');
-const {jobId}=await api('models/install',{model:evidence.codeRecommendation.selected.id});
+const {jobId}=await api('models/install',evidence.codeRecommendation.approval);
 evidence.install=await wait(jobId);console.log(JSON.stringify({install:jobId,model:evidence.install.result.id,cacheReused:evidence.install.result.cacheReused}));
 const created=await api('tasks',{request:'Explain what the JavaScript expression [1, 2, 3].map(x => x * 2) returns and why. Include the resulting array.',inputKind:'code',modelId:evidence.codeRecommendation.selected.id});
 evidence.execution=await wait(created.jobId);evidence.task=await api('tasks/'+created.taskId);
 assert.equal(evidence.task.model.id,'qwen2.5-coder:1.5b');assert.equal(evidence.execution.result.model.digest,evidence.task.model.digest);
 assert.match(evidence.execution.result.answer,/2\s*,\s*4\s*,\s*6/);assert.match(evidence.execution.result.answer,/doubl|multipl|\*\s*2/i);
 await assert.rejects(api(`tasks/${created.taskId}/finetune`,{}),/unavailable/);
-const cached=await api('models/install',{model:evidence.task.model.id});evidence.cacheReuse=await wait(cached.jobId);assert.equal(evidence.cacheReuse.result.cacheReused,true);
+const cached=await api('models/install',evidence.codeRecommendation.approval);evidence.cacheReuse=await wait(cached.jobId);assert.equal(evidence.cacheReuse.result.cacheReused,true);
 const candy=JSON.parse(await readFile('.local-lab/candy-demo.json'));evidence.savedCandyTask=await api('tasks/'+candy.taskId);assert.equal(evidence.savedCandyTask.model.id,'qwen3:4b');
 evidence.inventory=await api('models/inventory');assert.ok(evidence.inventory.adapters.some(a=>a.profile==='candy'&&a.selected&&a.onDisk));
 evidence.completedAt=Date.now();await writeFile('.local-lab/model-selection-acceptance.json',JSON.stringify(evidence,null,2));

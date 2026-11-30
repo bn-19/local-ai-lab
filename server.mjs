@@ -2,6 +2,7 @@ import {installShutdownHandlers} from './lib/server-shutdown.mjs';
 import {visionRoot,visionStatus,createVisionTask} from './lib/vision.mjs';
 import {recommendTool,createToolTask,queueToolRun,queueToolCalculation} from './lib/reusable-tools.mjs';
 import {imageType,visionAction} from './lib/vision-policy.mjs';
+import {requireApproval} from './lib/model-download.mjs';
 import {recommendation,checkInstall} from './lib/model-selection.mjs';
 import {modelInventory} from './lib/model-inventory.mjs';
 import { extractDocument, documentLimit } from './lib/documents.mjs';
@@ -220,8 +221,10 @@ const server = createServer(async (req, res) => {
       }
       if (pathname === "/api/models/install" && req.method === "POST") {
         const b = await jsonBody(req);
-        await checkInstall(b.model);
-        const j = await enqueue("install", null,{modelId:b.model});
+        const saved = (await state())['recommendation:'+b.recommendationId]?.approval;
+        const approval = requireApproval(b,saved);
+        await checkInstall(approval.model);
+        const j = await enqueue("install", null,{approval});
         return send(202, { jobId: j.id });
       }
       if (pathname === "/api/tasks" && req.method === "POST")
