@@ -1,5 +1,7 @@
+import {execFileSync} from 'node:child_process';
+import {pathToFileURL} from 'node:url';
 import test from 'node:test';import assert from 'node:assert/strict';
-import {mkdtemp,mkdir,writeFile,readFile,readdir,rm,symlink} from 'node:fs/promises';
+import {cp,mkdtemp,mkdir,writeFile,readFile,readdir,rm,symlink} from 'node:fs/promises';
 import {createHash} from 'node:crypto';import os from 'node:os';import path from 'node:path';
 import {verifiedDownload} from '../lib/verified-download.mjs';
 import {trainingRuntimeSpec,managedRuntimeStatus,trainingPython,validatePythonLayout,isolatedPythonEnv,bootstrapTrainingRuntime} from '../lib/managed-python.mjs';
@@ -43,4 +45,47 @@ test('Python extraction only accepts reviewed in-tree links and isolated environ
  const env=isolatedPythonEnv({PYTHONPATH:'/untrusted',PYTHONHOME:'/global',VIRTUAL_ENV:'/old',__PYVENV_LAUNCHER__:'/global'});
  for(const key of ['PYTHONPATH','PYTHONHOME','VIRTUAL_ENV','__PYVENV_LAUNCHER__'])assert.equal(env[key],undefined);
  assert.equal(env.PIP_CONFIG_FILE,'/dev/null');
+});
+
+
+test('setup rejects a mismatched extracted executable before its first invocation', {
+  skip: process.platform !== 'darwin' || process.arch !== 'arm64',
+}, async () => {
+  const before = process.cwd();
+  const root = await mkdtemp(path.join(os.tmpdir(), 'local-lab-executable-pin-'));
+  try {
+    process.chdir(root);
+    // Load the production installer against fixture manifests without changing its pins or API.
+    await cp(new URL('../lib/', import.meta.url), 'lib', {recursive: true});
+    await mkdir('installer');
+    await mkdir('python/bin', {recursive: true});
+    await writeFile('python/bin/python3.12', '#!/bin/sh\ntouch python-ran\n', {mode: 0o700});
+    execFileSync('/usr/bin/tar', ['-czf', 'fixture.tar.gz', 'python/bin/python3.12']);
+    const archive = await readFile('fixture.tar.gz');
+    const reviewed = await trainingRuntimeSpec();
+    const python = {...reviewed.python, ...pinFor(archive), filename: 'fixture.tar.gz',
+      executableSHA256: createHash('sha256').update('expected interpreter').digest('hex')};
+    const wheelBytes = Buffer.from('fixture wheel bytes');
+    const packages = reviewed.wheels.packages.slice(0, 3).map(item => ({
+      ...item, ...pinFor(wheelBytes), url: item.url,
+    }));
+    await writeFile('installer/python-runtime.json', JSON.stringify(python));
+    await writeFile('installer/training-wheels.lock.json', JSON.stringify({...reviewed.wheels, packages}));
+
+    const installer = await import(pathToFileURL(path.join(root, 'lib/managed-python.mjs')));
+    const spec = await installer.trainingRuntimeSpec();
+    const cache = path.join('.local-lab/downloads/training', spec.id);
+    await mkdir(path.join(cache, 'wheels'), {recursive: true});
+    await writeFile(path.join(cache, python.filename), archive);
+    for (const item of packages) await writeFile(path.join(cache, 'wheels', item.filename), wheelBytes);
+
+    await assert.rejects(installer.bootstrapTrainingRuntime(new AbortController().signal, async () => {}),
+      /Extracted Python executable checksum mismatch/);
+    await assert.rejects(readFile('python-ran'), {code: 'ENOENT'});
+    await assert.rejects(readFile(path.join(spec.root, 'receipt.json')), {code: 'ENOENT'});
+    assert.equal((await installer.managedRuntimeStatus()).ready, false);
+  } finally {
+    process.chdir(before);
+    await rm(root, {recursive: true, force: true});
+  }
 });
