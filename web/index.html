@@ -46,18 +46,29 @@
       <section id="saved-view" hidden><h1>Your tools & tasks</h1><p class="heading-note">Pick up where you left off, using the setup saved on this Mac.</p><div id="saved-list"></div></section>
       <section id="activity-view" hidden><h1>Activity</h1><div id="monitor-panel"></div></section>
       <section id="connection-view" hidden>
-        <h1>Connect your Mac</h1>
+        <div class="page-heading">
+          <h1 id="connection-heading">Get Local Lab for Mac</h1>
+          <div id="mac-download">
+            <p>Turn a CSV into a dashboard on your Mac. Requires Apple Silicon and macOS 14 or later.</p>
+            <a class="button primary" href="https://github.com/bn-19/local-ai-lab/releases/download/v0.7.0.0/Local-Lab-Mac-App.zip">Download for Mac</a>
+            <p>Version 0.7.0.0. Unzip the download, move Local Lab to Applications, then open it. <a href="https://github.com/bn-19/local-ai-lab#try-the-csv-demo-on-your-mac">First-open instructions</a></p>
+          </div>
+        </div>
+        <details id="pair-options"><summary>Pair an existing companion</summary>
         <div class="connection-layout">
           <section class="boundary">
             <form id="pair-form"><label for="pair-token">Pairing token</label><input id="pair-token" type="password" autocomplete="off" spellcheck="false" required><button class="primary" type="submit">Connect to my Mac</button></form>
-            <div class="connection-actions"><button class="secondary" id="retry-connection">Check connection</button><button class="secondary" id="disconnect">Disconnect</button></div>
-            <p id="connection-detail" role="status" hidden></p>
+
+
           </section>
           <section class="instructions">
             <details open><summary>Start companion</summary><ol><li>Project dependencies<code>npm install</code></li><li>Start server<code>LOCAL_LAB_ORIGIN=https://local-lab-bn-19s-projects.vercel.app npm run dev</code></li><li>Pairing token<code>cat .local-lab/pairing-token</code></li></ol><a class="text-button" href="http://127.0.0.1:4173/app/">Open local workspace ↗</a></details>
             <details class="data-access"><summary>Data access</summary><dl><dt>CSV and model output</dt><dd>Your Mac</dd><dt>Coordination</dt><dd>Local by default; Relay is optional</dd><dt>Pairing token</dt><dd>This tab, until disconnect</dd></dl></details>
           </section>
         </div>
+        </details>
+        <div id="connection-actions" class="connection-actions" hidden><button class="secondary" id="retry-connection">Check connection</button><button class="secondary" id="disconnect">Disconnect</button></div>
+        <p id="connection-detail" role="status" hidden></p>
       </section>
     </main>
   </div>

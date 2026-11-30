@@ -4,13 +4,13 @@
 
 Describe what you need, review a model that fits your Mac, and turn a CSV into a useful dashboard. Local Lab brings model setup, analysis and task-specific adaptation into one workflow, while keeping your files and model weights on your computer.
 
+**[Download for Mac](https://github.com/bn-19/local-ai-lab/releases/download/v0.7.0.0/Local-Lab-Mac-App.zip)** — v0.7.0.0 for Apple Silicon, macOS 14 or later. Turn a CSV into a dashboard on your Mac. [First-open instructions](#try-the-csv-demo-on-your-mac) cover installation and the macOS signing prompt.
+
+Setup installs the local workspace and model runtime. You choose a model and approve its separate download before running a task. Supported tasks then run offline. No cloud account is required. Relay and the shared model catalog are optional. [Local-first details](docs/LOCAL_FIRST.md) · [Architecture](#architecture)
+
+**Source v0.8.0.0:** the new [reusable local tools workflow](docs/REUSABLE_TOOLS.md) learns a reviewed sales-reporting task with actual QLoRA weights, compares against the unchanged base, and saves a fingerprint-bound tool. It [installs its own verified Python/learning runtime](docs/MANAGED_TRAINING_RUNTIME.md), without manual Python or administrator access. These changes are not included in the v0.7 download above. Other learning tasks are not supported yet.
+
 Originally built for **Haunted Hacks 2026**, now under continued development.
-
-**Source v0.8.0.0:** the new [reusable local tools workflow](docs/REUSABLE_TOOLS.md) learns a reviewed sales-reporting task with actual QLoRA weights, compares against the unchanged base, and saves a fingerprint-bound tool. It [installs its own verified Python/learning runtime](docs/MANAGED_TRAINING_RUNTIME.md), without manual Python or administrator access. These changes are not included in the v0.7 download below. Other learning tasks are not supported yet.
-
-**No cloud account required.** Local Lab v0.7.0.0 runs its models, CSV calculations, durable queue and saved tasks on your Mac. Internet is needed to install runtimes and download models; supported tasks then work offline. Relay and the shared model catalog are optional integrations.
-
-[Download for Apple Silicon Mac](https://github.com/bn-19/local-ai-lab/releases/download/v0.7.0.0/Local-Lab-Mac-App.zip) · [Get started](#try-the-csv-demo-on-your-mac) · [Local-first details](docs/LOCAL_FIRST.md) · [Architecture](#architecture)
 
 ## Try the CSV demo on your Mac
 

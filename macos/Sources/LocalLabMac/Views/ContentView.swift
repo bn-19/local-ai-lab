@@ -10,8 +10,8 @@ struct ContentView: View {
                 setup("Preparing Local Lab", "magnifyingglass", busy: true)
             case .needsInstall:
                 SetupView(
-                    title: "Install the local runtime",
-                    detail: "Local Lab will verify and install its app source, Node dependencies, and Ollama runtime in your Application Support folder. No model weights are downloaded. Existing folders are never overwritten.",
+                    title: "Set up Local Lab on this Mac",
+                    detail: "Local Lab will install its workspace and the software that runs models on this Mac. Next, you’ll choose a model and see its download size before approving it.",
                     symbol: "internaldrive",
                     primaryTitle: "Install Runtime",
                     primaryAction: { Task { await runtime.installRuntime() } },
