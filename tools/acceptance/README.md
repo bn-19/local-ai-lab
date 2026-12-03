@@ -54,3 +54,9 @@ npm run check
 ```
 
 Tests are explicitly **unit tests** using synthetic CSV rows and fetch/job doubles. They cover hash failure, CSV quoting/errors, independent arithmetic, incorrect dashboards/filter results, URL/auth restrictions, HTTP failure, terminal job failure, timeout and owned-job cancellation. They never write an acceptance evidence report or claim real local-model success. The real Mac invocation above remains required.
+
+## Offline model download approval
+
+Run `npm run test:download-approval` on a compatible Apple Silicon Mac with Python 3.9+, installed project dependencies, the pinned Durable Actors runtime in its local cache, and Local Lab’s Ollama executable and reviewed `qwen2.5-coder:1.5b` blobs already on disk. Set `LOCAL_LAB_ACCEPTANCE_ASSETS` to an existing installation’s `.local-lab` directory when using a clean checkout. Set `DURABLE_ACTORS_BINARY` for a nondefault runtime location.
+
+The test starts isolated Terse, Ollama and companion processes, and serves the cached blobs over a loopback registry. Allow about 1 GB of temporary disk space for the installed copy. It cancels a queued job and a partially downloaded weight, checks that the original approval cannot start another registry request, then obtains fresh approval and verifies the completed model digest. Temporary model and actor state are removed on exit.
