@@ -11,7 +11,7 @@ test('simulated constrained hardware and input capability failures are explicit'
  const small={...environment,machine:{...environment.machine,memoryGB:8,availableMemoryGB:4}};
  assert.equal(recommendModels({request:'Summarize text'},small).selected.id,'qwen2.5-coder:1.5b');
  for(const machine of [{...small.machine,memoryGB:4},{...small.machine,freeDiskGB:1},{...small.machine,arch:'x64'}])assert.equal(recommendModels({request:'Summarize text'},{...environment,machine}).selected,null);
- assert.equal(recommendModels({request:'Identify candy',inputKind:'image'},environment).selected,null);
+ assert.equal(recommendModels({request:'Identify a product in a photo',inputKind:'image'},environment).selected,null);
  assert.equal(recommendModels({request:'Summarize text',preferences:{allowDownload:false}},environment).selected,null);
  assert.equal(recommendModels({request:'Summarize text',preferences:{maxDownloadGB:1}},environment).selected.id,'qwen2.5-coder:1.5b');
  const installed={...environment,models:[{id:catalog[0].id,digest:catalog[0].digest}]};

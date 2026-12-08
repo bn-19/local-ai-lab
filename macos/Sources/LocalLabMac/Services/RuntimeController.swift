@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import LocalLabCore
 import Observation
@@ -34,10 +35,30 @@ final class RuntimeController {
         await inspectAndContinue(automaticallyStart: true)
     }
 
-    func installRuntime() async {
+    var nearbyChatPack: URL? {
+        RuntimeInspection.chatPack(beside: Bundle.main.bundleURL)
+    }
+
+    func chooseChatPack() async {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.message = "Choose the Local Lab Chat Pack folder from your download."
+        guard panel.runModal() == .OK, let folder = panel.url else { return }
+        guard FileManager.default.fileExists(atPath: folder.appendingPathComponent("chat-pack.json").path) else {
+            phase = .failed("Choose the extracted Local Lab Chat Pack folder. You can also install the runtime and download a model later.")
+            return
+        }
+        await installRuntime(prepareChat: true, pack: folder)
+    }
+
+    func installRuntime(prepareChat: Bool, pack: URL? = nil) async {
+        guard case .needsInstall = phase else { return }
         generation = UUID(); cancelled = false
         phase = .installing
-        statusDetail = "Installing verified runtime components and locked dependencies. Model weights are not downloaded."
+        statusDetail = pack != nil ? "Verifying the included model and installing the runtime…" :
+            prepareChat ? "Installing the runtime and starting your chat model download…" : "Installing verified runtime components…"
         do {
             let bootstrap = try bootstrapDirectory()
             let script = bootstrap.appendingPathComponent("installer/macos/install.sh")
@@ -47,7 +68,7 @@ final class RuntimeController {
             let process = try ManagedProcess.launch(
                 helper: helper,
                 executable: URL(fileURLWithPath: "/bin/bash"),
-                arguments: [script.path, "--dest", paths.runtimeRoot.path, "--no-launch"],
+                arguments: [script.path, "--dest", paths.runtimeRoot.path, "--no-launch"] + (pack.map { ["--chat-pack", $0.path] } ?? (prepareChat ? ["--prepare-chat"] : [])),
                 currentDirectory: bootstrap,
                 logURL: log,
                 environment: ProcessInfo.processInfo.environment
@@ -112,7 +133,10 @@ final class RuntimeController {
         webSession = nil
         statusDetail = "Starting your local workspace. No cloud account is required."
         do {
-            let environment = ProcessInfo.processInfo.environment
+            var environment = ProcessInfo.processInfo.environment
+            if let clientID = Bundle.main.object(forInfoDictionaryKey: "LocalLabGoogleClientID") as? String {
+                environment["LOCAL_LAB_GOOGLE_CLIENT_ID"] = clientID
+            }
             let offlineCheck = environment["LOCAL_LAB_DEVELOPMENT_OFFLINE"] == "1"
             guard !offlineCheck || environment["LOCAL_LAB_DEVELOPMENT_SUPPORT"] != nil else {
                 throw HostError.isolationRequired
@@ -125,7 +149,7 @@ final class RuntimeController {
                 arguments: offlineCheck ? ["-p", offlineProfile, node.path] + launcherArguments : launcherArguments,
                 currentDirectory: paths.runtimeRoot,
                 logURL: paths.hostLogs.appendingPathComponent("runtime-host.log"),
-                environment: ProcessInfo.processInfo.environment.merging(["LOCAL_LAB_RELAY_ENABLED": "0"]) { _, local in local }
+                environment: environment.merging(["LOCAL_LAB_RELAY_ENABLED": "0"]) { _, local in local }
             )
             activeProcess = process
             activeRequiresLauncherCleanup = true

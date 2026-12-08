@@ -11,8 +11,10 @@ const evidence = el('dl');
 const history = el('details', {},el('summary',{},'Recorded steps'),rows);
 const details = el('details', {},el('summary',{},'Run details'),evidence);
 const nodes = new Map();
-let signature = '';
-function clearRows() {nodes.clear();rows.replaceChildren();evidence.replaceChildren();signature='';}
+const activityTitle = el('span', {id:'live-activity-title'}, 'Run activity');
+const activityDetails = el('details', {class:'task-history'}, el('summary',{}, activityTitle), announcement, current, queue, history, details);
+let signature = '', displayMode = '';
+function clearRows() {displayMode='';nodes.clear();rows.replaceChildren();evidence.replaceChildren();signature='';}
 function render() {
   if(!connected)return;
   const view=activityView(savedState||{},selectedTask);
@@ -20,10 +22,13 @@ function render() {
   if(next===signature)return;
   signature=next;
   panel.hidden=!selectedTask;
-  if(!panel.firstChild)panel.append(el('h2',{id:'live-activity-title'},'Activity'),announcement,current,queue,history,details);
+  if(!panel.firstChild)panel.append(activityDetails);
+  const mode = view.error || ['active','queued','failed','cancelled'].includes(view.status) ? 'working' : 'saved';
+  if (mode !== displayMode) { displayMode = mode; activityDetails.open = mode === 'working'; }
+  activityTitle.textContent = view.status === 'completed' ? 'Completed run' : 'Run activity';
   const label=view.error||view.status;
   if(announcement.textContent!==label)announcement.textContent=label;
-  current.textContent=view.current?.summary||(selectedTask?'Waiting for saved task evidence':'Open a saved task or start a task to see its activity.');
+  current.textContent=view.current?.summary||'No recorded job';
   current.dataset.state=view.current?.status||'idle';
   queue.textContent=view.device;
   const ids=new Set(view.rows.map(row=>row.id));
@@ -53,7 +58,7 @@ observeLocalActivity(event=>{
     announcement.textContent=current.textContent=queue.textContent='';return;
   }
   if(event.type==='connected'){connected=true;render();return;}
-  if(event.type==='error'){announcement.textContent='Updates unavailable · retrying';signature='';return;}
+  if(event.type==='error'){if(selectedTask){displayMode='';activityDetails.open=true;}announcement.textContent='Updates unavailable · retrying';signature='';return;}
   if(event.type==='state'){savedState=event.state;render();}
 });
 

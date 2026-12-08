@@ -9,13 +9,17 @@ struct ContentView: View {
             case .inspecting:
                 setup("Preparing Local Lab", "magnifyingglass", busy: true)
             case .needsInstall:
+                let pack = runtime.nearbyChatPack
                 SetupView(
-                    title: "Set up Local Lab on this Mac",
-                    detail: "Local Lab will install its workspace and the software that runs models on this Mac. Next, you’ll choose a model and see its download size before approving it.",
+                    title: "Set up Local Lab",
+                    detail: pack != nil ? "This download includes the Qwen3 4B text model and its runner. Local Lab will verify them on this Mac and fetch its app runtime." : "For a faster first reply, download the Qwen3 4B chat model and its runner during setup (about 2.45 GB extra). You can write your first message while the download finishes.",
                     symbol: "internaldrive",
-                    primaryTitle: "Install Runtime",
-                    primaryAction: { Task { await runtime.installRuntime() } },
-                    secondaryTitle: nil, secondaryAction: nil, busy: false
+                    primaryTitle: pack != nil ? "Install with Included Model" : "Install & Prepare Chat",
+                    primaryAction: { Task { await runtime.installRuntime(prepareChat: true, pack: pack) } },
+                    secondaryTitle: "Install Runtime Only",
+                    secondaryAction: { Task { await runtime.installRuntime(prepareChat: false) } }, busy: false,
+                    additionalTitle: pack == nil ? "Choose Downloaded Chat Pack…" : nil,
+                    additionalAction: { Task { await runtime.chooseChatPack() } }
                 )
             case .needsUpdate:
                 SetupView(

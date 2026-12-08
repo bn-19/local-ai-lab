@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#f7f9fb"><meta name="description" content="Create and use reusable tools on your Mac.">
+  <meta name="color-scheme" content="light dark"><meta name="theme-color" content="#fbfcfd" media="(prefers-color-scheme: light)"><meta name="theme-color" content="#171b20" media="(prefers-color-scheme: dark)"><meta name="description" content="Write, plan, create pictures and work with files using local models on your Mac.">
   <title>Local Lab</title>
   <link rel="icon" href="./favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="./src/styles.css">
   <script type="module" src="./src/app.js"></script>
@@ -13,29 +13,35 @@
 <div class="shell">
   <aside class="rail">
     <a class="brand" href="./" aria-label="Local Lab home"><img src="./favicon.svg" width="34" height="34" alt=""><span>Local Lab</span></a>
-    <nav aria-label="Workspace"><button class="nav active" data-view="workspace" aria-current="page"><svg class="nav-icon" viewBox="0 0 22 22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"><rect x="3" y="3" width="6" height="6" rx="1"/><rect x="13" y="3" width="6" height="6" rx="1"/><rect x="3" y="13" width="6" height="6" rx="1"/><rect x="13" y="13" width="6" height="6" rx="1"/></svg> Create a tool</button><button class="nav" data-view="saved"><svg class="nav-icon" viewBox="0 0 22 22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"><path d="M5 3h12v17l-6-4-6 4z"/></svg> Tools & tasks <span id="saved-count" class="count">0</span></button><button class="nav" data-view="activity"><svg class="nav-icon" viewBox="0 0 22 22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"><path d="M2 12h4l3-8 4 16 3-8h4"/></svg> Activity</button></nav>
-    <div class="rail-bottom"><strong id="rail-device" hidden></strong><button class="text-button" id="connection-link">Connect your Mac <span aria-hidden="true">↗</span></button></div>
+    <nav aria-label="Workspace"><button class="nav" id="conversation-nav" data-view="conversation" hidden><svg class="nav-icon" viewBox="0 0 22 22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M4 3.5h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-8l-6 4v-4a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2z"/></svg> Conversation</button><button class="nav" data-view="workspace"><svg class="nav-icon" viewBox="0 0 22 22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"><rect x="3" y="3" width="6" height="6" rx="1"/><rect x="13" y="3" width="6" height="6" rx="1"/><rect x="3" y="13" width="6" height="6" rx="1"/><rect x="13" y="13" width="6" height="6" rx="1"/></svg> Create a tool</button><button class="nav" id="trends-nav" data-view="trends" hidden><svg class="nav-icon" viewBox="0 0 22 22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4v14h16M6 14l4-5 3 2 5-6"/></svg> CSV trends</button><button class="nav" data-view="saved"><svg class="nav-icon" viewBox="0 0 22 22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"><path d="M5 3h12v17l-6-4-6 4z"/></svg> Tools & tasks <span id="saved-count" class="count">0</span></button><button class="nav" data-view="activity"><svg class="nav-icon" viewBox="0 0 22 22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"><path d="M2 12h4l3-8 4 16 3-8h4"/></svg> Activity</button></nav>
+    <div class="rail-bottom">
+      <button type="button" id="account-link" class="device-link" hidden>Account &amp; storage</button>
+      <button type="button" id="connection-link" class="device-link">
+        <span class="device-text"><strong id="connection-badge">Connect your Mac</strong><small id="rail-device" hidden></small></span>
+        <span class="device-chevron" aria-hidden="true">›</span>
+      </button>
+    </div>
   </aside>
   <div class="body">
-    <header class="topbar"><strong id="page-name" class="sr-only">Workspace</strong><span id="connection-badge" class="badge">Not connected</span></header>
+    <span id="page-name" class="sr-only">Connect your Mac</span>
     <main id="main" tabindex="-1">
       <div id="notice" role="status" aria-live="polite" hidden></div>
-      <section id="workspace-view">
-        <div class="page-heading" id="workspace-heading"><p class="eyebrow">YOUR LOCAL WORKSPACE</p><h1>Make a tool for your work</h1><p class="heading-note">Create a sales-reporting tool you can use again.</p><div id="readiness" hidden></div></div>
+      <section id="workspace-view" hidden>
+        <div class="page-heading" id="workspace-heading"><h1>Create a tool</h1><p class="heading-note" hidden></p><div id="readiness" hidden></div></div>
         <div class="task-activity-layout"><div class="task-content">
         <section id="runtime-panel" class="runtime-panel" hidden></section>
-        <button type="button" class="text-button" id="edit-setup" hidden>← Create another tool</button>
+        <button type="button" class="text-button" id="edit-setup" hidden>← New tool</button>
         <div class="workbench" id="setup-workbench">
-          <div class="file-zone"><label for="csv">Start with your sales CSV</label><input id="csv" type="file"><p>Sales reporting is the first supported learning task. Your file stays on this Mac.</p></div>
+          <div class="file-zone"><label for="csv">Sales CSV</label><input id="csv" type="file"><p>Local file · Used for reporting</p></div>
           <div id="tool-builder-slot"></div>
-          <details class="quick-task"><summary>Run a one-time task instead</summary>
+          <details class="quick-task"><summary>One-time task</summary>
           <section class="task-panel" aria-labelledby="task-heading">
             <form id="task-form">
               <div class="section-heading"><h2 id="task-heading"><label for="task">What do you need?</label></h2></div>
-              <textarea id="task" rows="3" maxlength="2000" placeholder="Compare product popularity, rank best sellers, or summarize a report"></textarea>
+              <textarea id="task" rows="3" maxlength="2000" placeholder="Draft a note, explain an idea, or summarize a document"></textarea>
               <div id="profile" hidden></div>
               <details class="field-options"><summary>Model preferences</summary><div class="fields"><label for="model-priority">Priority<select id="model-priority"><option value="balanced">Balanced</option><option value="speed">Speed</option><option value="quality">Quality</option></select></label><label for="download-budget">Download limit · GB<input id="download-budget" type="number" min="0" step="0.1"></label></div><label class="checkbox-field"><input id="allow-download" type="checkbox" checked>Allow model downloads</label></details>
-              <div class="form-footer"><button type="button" class="text-button" id="sample-button">Open sample</button><button class="primary" type="submit" id="create-button">Connect your Mac ↗</button></div>
+              <div class="form-footer"><button class="primary" type="submit" id="create-button">Connect your Mac ↗</button></div>
             </form>
           </section></details>
         </div>
@@ -43,7 +49,10 @@
         <section id="dashboard" hidden aria-labelledby="dashboard-title"></section>
         </div><aside id="live-activity" class="live-activity" hidden aria-labelledby="live-activity-title"></aside></div>
       </section>
-      <section id="saved-view" hidden><h1>Your tools & tasks</h1><p class="heading-note">Pick up where you left off, using the setup saved on this Mac.</p><div id="saved-list"></div></section>
+      <section id="account-view" hidden></section>
+      <section id="conversation-view" hidden></section>
+      <section id="trends-view" hidden></section>
+      <section id="saved-view" hidden><h1>Your tools & tasks</h1><div id="saved-list"></div></section>
       <section id="activity-view" hidden><h1>Activity</h1><div id="monitor-panel"></div></section>
       <section id="connection-view" hidden>
         <div class="page-heading">
@@ -62,8 +71,8 @@
 
           </section>
           <section class="instructions">
-            <details open><summary>Start companion</summary><ol><li>Project dependencies<code>npm install</code></li><li>Start server<code>LOCAL_LAB_ORIGIN=https://local-lab-bn-19s-projects.vercel.app npm run dev</code></li><li>Pairing token<code>cat .local-lab/pairing-token</code></li></ol><a class="text-button" href="http://127.0.0.1:4173/app/">Open local workspace ↗</a></details>
-            <details class="data-access"><summary>Data access</summary><dl><dt>CSV and model output</dt><dd>Your Mac</dd><dt>Coordination</dt><dd>Local by default; Relay is optional</dd><dt>Pairing token</dt><dd>This tab, until disconnect</dd></dl></details>
+            <details><summary>Companion setup</summary><ol><li>Project dependencies<code>npm install</code></li><li>Start server<code>LOCAL_LAB_ORIGIN=https://local-lab-bn-19s-projects.vercel.app npm run dev</code></li><li>Pairing token<code>cat .local-lab/pairing-token</code></li></ol><a class="text-button" href="http://127.0.0.1:4173/app/">Open local workspace ↗</a></details>
+            <details class="data-access"><summary>Data access</summary><dl><dt>Files, conversations and model output</dt><dd>Your Mac</dd><dt>Coordination</dt><dd>Local by default; Relay is optional</dd><dt>Pairing token</dt><dd>This tab, until disconnect</dd></dl></details>
           </section>
         </div>
         </details>

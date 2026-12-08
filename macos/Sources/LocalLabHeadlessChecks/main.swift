@@ -42,6 +42,52 @@ struct LocalLabHeadlessChecks {
         try check(TrustedNavigation.allows(URL(string: "http://127.0.0.1:4173/app/assets/main.js")), "trusted child path rejected")
         try check(!TrustedNavigation.allows(URL(string: "http://localhost:4173/app/")), "lookalike host allowed")
         try check(!TrustedNavigation.allows(URL(string: "http://127.0.0.1:4173/application")), "lookalike path allowed")
+        try check(!TrustedNavigation.allows(URL(string: "http://user@127.0.0.1:4173/app/")), "credential-bearing local navigation allowed")
+        let shareID = "2b7126b9-caa1-4b94-8e0d-5b2531721721"
+        try checkWorkspaceFile()
+        let shareURL = URL(string: "local-lab-share://response/" + shareID)!
+        try check(ResponseSharing.turnID(from: shareURL) == shareID, "selected response UUID rejected")
+        for value in [
+            "local-lab-share://response/" + shareID + "?text=private",
+            "local-lab-share://response/" + shareID + "#private",
+            "local-lab-share://user@response/" + shareID,
+            "local-lab-share://response:80/" + shareID,
+            "local-lab-share://response/" + shareID + "/other",
+            "local-lab-share://other/" + shareID,
+            "local-lab-share://response/not-a-uuid",
+            "https://response/" + shareID,
+            "local-lab-share://response/" + shareID.uppercased(),
+            "local-lab-share://response/%32" + shareID.dropFirst()
+        ] { try check(ResponseSharing.turnID(from: URL(string: value)) == nil, "unsafe sharing URL accepted") }
+        let trustedApp = URL(string: "http://127.0.0.1:4173/app/")!
+        try check(ResponseSharing.permitsRequest(url: shareURL, sourceURL: trustedApp, currentURL: trustedApp, isMainFrame: true, isLinkActivation: true), "trusted sharing click rejected")
+        try check(!ResponseSharing.permitsRequest(url: shareURL, sourceURL: trustedApp, currentURL: trustedApp, isMainFrame: false, isLinkActivation: true), "subframe sharing allowed")
+        try check(!ResponseSharing.permitsRequest(url: shareURL, sourceURL: trustedApp, currentURL: trustedApp, isMainFrame: true, isLinkActivation: false), "automatic sharing navigation allowed")
+        try check(!ResponseSharing.permitsRequest(url: shareURL, sourceURL: URL(string: "https://example.org/"), currentURL: trustedApp, isMainFrame: true, isLinkActivation: true), "untrusted source sharing allowed")
+        try check(!ResponseSharing.permitsRequest(url: shareURL, sourceURL: trustedApp, currentURL: URL(string: "http://127.0.0.1:4173/app/other"), isMainFrame: true, isLinkActivation: true), "stale document sharing allowed")
+        try check(ResponseSharing.permitsText("Synthetic answer.\nSecond line."), "plain text sharing rejected")
+        try check(!ResponseSharing.permitsText(" \n"), "empty sharing payload accepted")
+        try check(!ResponseSharing.permitsText(String(repeating: "x", count: ResponseSharing.maximumTextLength + 1)), "oversized sharing payload accepted")
+        try check(ResponseSharing.displayedTextScript(turnID: "';private()//") == nil, "unsafe turn identifier interpolated into DOM read")
+        try check(ResponseSharing.displayedTextScript(turnID: shareID)?.contains("answer.innerText") == true, "sharing DOM read does not select displayed plain text")
+        try check(ResponseSharing.displayedTextScript(turnID: shareID)?.contains("nodes.length !== 1") == true, "ambiguous sharing DOM selection allowed")
+
+        try check(TrustedNavigation.isResearchSource(URL(string: "https://www.nasa.gov/mission/dart/")), "NASA source link unavailable")
+        try check(TrustedNavigation.isResearchSource(URL(string: "https://en.wikipedia.org/w/index.php?oldid=123")), "revision link unavailable")
+        try check(TrustedNavigation.isResearchSource(URL(string: "https://www.nga.gov/visit")), "trip visitor link unavailable")
+        try check(TrustedNavigation.isResearchSource(URL(string: "https://gardens.si.edu/gardens/haupt-garden/")), "garden visitor link unavailable")
+        try check(!TrustedNavigation.isResearchSource(URL(string: "https://www.nga.gov/unlisted")), "unlisted visitor page allowed")
+        try check(!TrustedNavigation.isResearchSource(URL(string: "https://example.org/")), "unreviewed external host accepted")
+        let previewSupport = FileManager.default.temporaryDirectory.appendingPathComponent("trend-port-check-" + UUID().uuidString).resolvingSymlinksInPath()
+        try FileManager.default.createDirectory(at: previewSupport, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: previewSupport) }
+        let profileEnvironment = ["LOCAL_LAB_DEVELOPMENT_PORT_PROFILE": "trend", "LOCAL_LAB_DEVELOPMENT_SUPPORT": previewSupport.path]
+        do { _ = try RuntimePorts.live(environment: profileEnvironment); throw CheckFailure.failed("unmarked development profile allowed") }
+        catch is CheckFailure { throw CheckFailure.failed("unmarked development profile allowed") }
+        catch { }
+        try Data("{\"profile\":\"trend\",\"isolated\":true}".utf8).write(to: previewSupport.appendingPathComponent("development-profile.json"))
+        let developmentPorts = try RuntimePorts.live(environment: profileEnvironment)
+        try check(developmentPorts.api == 4174, "isolated development port ignored")
 
         let marker = "00000000-0000-0000-0000-000000000000"
         let arguments = RuntimeCommand.launcherArguments(launcher: URL(fileURLWithPath: "/tmp/launcher.mjs"), authorizeRelay: true, readyMarker: marker)
@@ -68,7 +114,34 @@ struct LocalLabHeadlessChecks {
         guard CommandLine.arguments.count == 2 else { throw CheckFailure.failed("pass LocalLabProcessHelper path") }
         try await checkRealOrphan(helper: URL(fileURLWithPath: CommandLine.arguments[1]))
         try checkRuntimeInspection()
-        print("Local Lab headless checks passed (navigation, consent, runtime inspection, double-quit gate, injected cleanup, real orphan cleanup).")
+        print("Local Lab headless checks passed (navigation, selected-response sharing, consent, runtime inspection, double-quit gate, injected cleanup, real orphan cleanup).")
+    }
+
+    private static func checkWorkspaceFile() throws {
+        let page = TrustedNavigation.app
+        let origin = TrustedNavigation.origin.absoluteString
+        let uuid = UUID().uuidString
+        let blob = URL(string: "blob:" + origin + "/" + uuid)
+        try check(WorkspaceArchiveFile.permitsBlob(blob, from: page, in: page, mainFrame: true), "workspace blob not recognized")
+        try check(!WorkspaceArchiveFile.permitsBlob(blob, from: page, in: page, mainFrame: false), "subframe archive allowed")
+        try check(!WorkspaceArchiveFile.permitsBlob(URL(string: "blob:https://example.org/" + uuid), from: page, in: page, mainFrame: true), "external archive blob allowed")
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(uuid)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("example." + WorkspaceArchiveFile.fileExtension)
+        let first = try WorkspaceArchiveDestination(url)
+        try Data([1]).write(to: first.staged)
+        try first.publish()
+        let cancelled = try WorkspaceArchiveDestination(url)
+        try Data([9]).write(to: cancelled.staged)
+        cancelled.discard()
+        let preserved = try Data(contentsOf: url)
+        try check(preserved == Data([1]), "cancelling export changed the previous backup")
+        let second = try WorkspaceArchiveDestination(url)
+        try Data([2]).write(to: second.staged)
+        try second.publish()
+        let replaced = try Data(contentsOf: url)
+        try check(replaced == Data([2]), "completed export did not replace the user-selected backup")
     }
 
     private static func checkRealOrphan(helper: URL) async throws {
@@ -95,6 +168,12 @@ struct LocalLabHeadlessChecks {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         let paths = AppPaths(applicationSupport: directory)
+        let app = directory.appendingPathComponent("Local Lab.app", isDirectory: true)
+        let pack = directory.appendingPathComponent("Local Lab Chat Pack", isDirectory: true)
+        try check(RuntimeInspection.chatPack(beside: app) == nil, "small app offered a missing pack")
+        try FileManager.default.createDirectory(at: pack, withIntermediateDirectories: true)
+        try Data("{}".utf8).write(to: pack.appendingPathComponent("chat-pack.json"))
+        try check(RuntimeInspection.chatPack(beside: app) == pack, "included chat pack was missing from onboarding")
         try check(RuntimeInspection.inspect(paths) == .absent, "fresh support directory is not absent")
         try FileManager.default.createDirectory(at: paths.launcher.deletingLastPathComponent(), withIntermediateDirectories: true)
         FileManager.default.createFile(atPath: paths.launcher.path, contents: Data())

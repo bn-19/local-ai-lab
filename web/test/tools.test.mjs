@@ -26,6 +26,18 @@ test('review makes file handling and real download requirements explicit before 
  try{
   const view=toolBuilderView({post:async()=>({compatible:true,model:{repository:'pinned-model',downloadGB:2.3},setup:{runtimeReady:false,modelCached:false,downloadBytes:156084339},reasons:[]})},{getDataset:()=>({id:'sales',name:'My sales.csv',columns:['InvoiceNo','StockCode','Quantity','UnitPrice'].map(name=>({name}))}),onBuild:()=>{},onError:assert.fail});
   view.querySelector('form').dispatchEvent(new window.Event('submit',{cancelable:true}));await flush();
-  const approval=view.querySelector('.tool-approval');assert.equal(approval.hidden,false);assert.match(approval.textContent,/My sales.csv/);assert.match(approval.textContent,/2.3 GB/);assert.match(approval.textContent,/157 MB/);assert.match(approval.textContent,/calculations, not training/);assert.equal(view.querySelector('[data-action=start-learning]').disabled,false);assert.equal(approval.querySelector('details').hasAttribute('open'),false);assert.doesNotMatch(approval.textContent,/null/);
+  const approval=view.querySelector('.tool-approval');assert.equal(approval.hidden,false);assert.match(approval.textContent,/My sales.csv/);assert.match(approval.querySelector('[aria-label="Sales report columns"]').textContent,/QuantityQuantityPrice per itemUnitPrice/);assert.match(approval.textContent,/2.3 GB/);assert.match(approval.textContent,/157 MB/);assert.match(approval.textContent,/calculations, not training/);assert.equal(view.querySelector('[data-action=start-learning]').disabled,false);assert.equal(approval.querySelector('details').hasAttribute('open'),false);assert.doesNotMatch(approval.textContent,/null/);
+ }finally{delete globalThis.document;delete globalThis.Node;}
+});
+
+test('whole-file confirmation shows the saved columns alongside the report definition',()=>{
+ const {document,window}=parseHTML('<html><body></body></html>');globalThis.document=document;globalThis.Node=window.Node;
+ try{
+  const tool={id:'sales',request:'Sales',selected:'baseline',binding:{harness:{mapping:{order:'Receipt',product:'SKU',quantity:'Units',unitPrice:'Unit cost'}}},evaluation:{baseline:{score:1},adapted:{score:0},total:1}};
+  const view=savedToolView(tool,null,{}, {preview:{jobId:'draft',request:'Show sales',plan:{metric:'revenue',returns:'include',scope:'all'}},onError:assert.fail});
+  const review=view.querySelector('.tool-review');
+  const columns=review.querySelector('[aria-label="Sales report columns"]');
+  assert.deepEqual([...columns.querySelectorAll('dd')].map(x=>x.textContent),['Receipt','SKU','Units','Unit cost']);
+  assert.ok(!review.querySelector('input[type=checkbox]').checked);
  }finally{delete globalThis.document;delete globalThis.Node;}
 });

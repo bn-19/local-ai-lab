@@ -1,0 +1,43 @@
+import {mock} from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdir,writeFile} from 'node:fs/promises';
+import path from 'node:path';
+const sourceId='0e2e9af8-8fc0-4dec-8ac9-406f3d356965',sourceJob='b8726b27-cf1b-4e16-97d5-a674ea829f88';
+const oldId='90a92919-f759-407e-b430-91063575c131',newId='90a92919-f759-407e-b430-91063575c132',badId='90a92919-f759-407e-b430-91063575c133';
+const columns=(...headers)=>headers.map(name=>({name,type:'VARCHAR'}));
+const definition={dateColumn:'day',dateFormat:'mdy',start:'2025-09-01',end:'2025-11-01',valueMode:'column',amountColumn:'games',quantityColumn:null,priceColumn:null,categoryColumn:null,excludedCodes:[],refunds:'include',metricLabel:'Games'};
+const oldResult={jobId:sourceJob,definition,version:'monthly-trend-v1',total:272};
+let storage={['task:'+sourceId]:{id:sourceId,kind:'trend',datasetId:oldId,trendResult:oldResult},
+ ['dataset:'+oldId]:{id:oldId,columns:columns('day','games')},
+ ['dataset:'+newId]:{id:newId,name:'Fresh.csv',columns:columns('games','extra','day')},
+ ['dataset:'+badId]:{id:badId,name:'Wrong.csv',columns:columns('day','points')}};
+mock.module('../../lib/actors.mjs',{namedExports:{state:async()=>structuredClone(storage),save:async(k,v)=>{storage[k]=structuredClone(v);},device:{},project:{updateTrend:async(id,input)=>{const {result}=JSON.parse(input);storage['task:'+id].trendResult=result;storage['trendResult:'+result.jobId]=result;}}}});
+const {saveTrendTool,queueTrendToolRun,runTrendCalculation}=await import('../../lib/trend-tasks.mjs');
+const folder=path.join('.local-lab','data');await mkdir(folder,{recursive:true});
+await writeFile(path.join(folder,newId+'.csv'),'games,extra,day\n4,A,12/03/2025\n0,B,12/04/2025\n6,A,02/20/2026\n');
+const params={resultJobId:sourceJob,rangeMode:'file'};
+const [tool,duplicate]=await Promise.all([saveTrendTool(sourceId,params),saveTrendTool(sourceId,params)]);
+assert.equal(tool.id,duplicate.id);assert.deepEqual(tool.requiredColumns,['day','games']);assert.equal(tool.title,'Games by month');
+const fixedTool=await saveTrendTool(sourceId,{...params,rangeMode:'fixed'});assert.notEqual(fixedTool.id,tool.id);
+await assert.rejects(saveTrendTool(sourceId,{...params,resultJobId:badId}),/latest completed/);
+let enqueues=0;
+const enqueue=async(kind,taskId,payload)=>{const j={id:'reuse-job-'+(++enqueues),kind,taskId,payload,status:'queued'};storage['job:'+j.id]=j;return j;};
+await assert.rejects(async()=>queueTrendToolRun(tool.id,{datasetId:newId,confirm:false},enqueue),/confirm/);
+await assert.rejects(queueTrendToolRun(tool.id,{datasetId:badId,confirm:true},enqueue),/missing required columns: games/);
+assert.equal(enqueues,0);
+const input={datasetId:newId,confirm:true};
+const [job,same]=await Promise.all([queueTrendToolRun(tool.id,input,enqueue),queueTrendToolRun(tool.id,input,enqueue)]);
+assert.equal(job.id,same.id);assert.equal(enqueues,1);assert.equal(job.kind,'trend-calculate');
+const result=await runTrendCalculation(job,new AbortController().signal,()=>{});
+assert.equal(result.model,null);assert.equal(result.reusedToolId,tool.id);assert.equal(result.total,10);
+assert.deepEqual(result.months.map(m=>m.value),[4,null,6]);
+assert.equal(result.definition.start,'2025-12-01');assert.equal(result.definition.end,'2026-03-01');
+assert.deepEqual(storage['task:'+sourceId].trendResult,oldResult);
+storage=JSON.parse(JSON.stringify(storage));
+storage['job:'+job.id].status='ready';
+assert.equal((await queueTrendToolRun(tool.id,input,enqueue)).id,job.id);
+assert.equal(storage['task:'+job.taskId].trendResult.total,10);
+const fixedJob=await queueTrendToolRun(fixedTool.id,input,enqueue);
+await assert.rejects(runTrendCalculation(fixedJob,new AbortController().signal,()=>{}),/No usable rows/);
+await writeFile(path.join(folder,newId+'.csv'),'games,extra,day\n1,C,09/01/2025\n');
+await assert.rejects(runTrendCalculation(fixedJob,new AbortController().signal,()=>{}),/CSV changed/);

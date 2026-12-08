@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp,mkdir,writeFile,readFile,cp,rm,stat,symlink} from 'node:fs/promises';
+import {mkdtemp,mkdir,writeFile,readFile,cp,rm,stat,symlink,realpath} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
@@ -8,7 +8,7 @@ import {execFileSync} from 'node:child_process';
 import {updateRuntime} from '../update-runtime.mjs';
 import {acquireRuntimeTransition} from '../processes.mjs';
 async function fixture(t){
- const root=await mkdtemp(path.join(tmpdir(),'local lab update '));t.after(()=>rm(root,{recursive:true,force:true}));
+ const root=await realpath(await mkdtemp(path.join(tmpdir(),'local lab update ')));const previous={profile:process.env.LOCAL_LAB_DEVELOPMENT_PORT_PROFILE,support:process.env.LOCAL_LAB_DEVELOPMENT_SUPPORT};process.env.LOCAL_LAB_DEVELOPMENT_PORT_PROFILE='trend';process.env.LOCAL_LAB_DEVELOPMENT_SUPPORT=root;await writeFile(path.join(root,'development-profile.json'),JSON.stringify({profile:'trend',isolated:true}));t.after(()=>{for(const [key,value]of [['LOCAL_LAB_DEVELOPMENT_PORT_PROFILE',previous.profile],['LOCAL_LAB_DEVELOPMENT_SUPPORT',previous.support]])if(value===undefined)delete process.env[key];else process.env[key]=value;});t.after(()=>rm(root,{recursive:true,force:true}));
  const runtime=path.join(root,'Runtime'),bundle=path.join(root,'bundle'),source=path.join(root,'local-ai-lab');
  for(const p of [runtime,bundle,source])await mkdir(p);
  for(const p of ['.local-lab/installer','.local-lab/models','.durable-actors','.venv/lib','node_modules','web/node_modules'])await mkdir(path.join(runtime,p),{recursive:true});

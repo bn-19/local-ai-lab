@@ -13,6 +13,8 @@ checkpoints/
 runs/
 uploads/
 exports/
+*.locallab
+.workspace-portability-test-*/
 *.log
 *.safetensors
 *.gguf

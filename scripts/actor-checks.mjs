@@ -40,14 +40,61 @@ const state = JSON.parse(await d.read());
 assert.ok(state.alarms >= 1);
 assert.equal(JSON.parse(await d.reserve("owner", "after-alarm")).id, deferred);
 await d.finish("after-alarm", '{"status":"ready"}');
+
+const planId=randomUUID(), otherModel=randomUUID(), reportId=randomUUID(), reuseId=randomUUID();
+for (const job of [
+  {id:planId,kind:'trend-plan'},
+  {id:otherModel,kind:'conversation-turn',payload:{confirmedOperation:'monthly-sum'}},
+  {id:reportId,kind:'trend-calculate',payload:{fromCsv:true,confirmedOperation:'monthly-sum'}},
+  {id:reuseId,kind:'trend-calculate',payload:{reuseToolId:'saved-tool'}},
+]) await d.enqueue(JSON.stringify(job));
+assert.equal(JSON.parse(await d.reserve('owner','background')).id,planId);
+assert.equal(JSON.parse(await d.reserve('owner','report',true)).id,reportId);
+assert.equal(await d.reserve('owner','second-report',true),'null');
+assert.equal(await d.reserve('owner','second-model'),'null');
+await d.cancel(reportId);
+const concurrent=JSON.parse(await d.read());
+assert.equal(concurrent.active.cancel,false);
+assert.equal(concurrent.activeReport.cancel,true);
+await d.finish('report','{"status":"cancelled"}');
+assert.equal(JSON.parse(await d.reserve('owner','reuse',true)).id,reuseId);
+await d.finish('reuse','{"status":"ready"}');
+assert.equal(await d.reserve('owner','no-model-in-report-slot',true),'null');
+await d.finish('background','{"status":"ready"}');
+assert.equal(JSON.parse(await d.reserve('owner','next-model')).id,otherModel);
+await d.finish('next-model','{"status":"ready"}');
+
+const idleCheck = randomUUID(), followUp = randomUUID();
+await d.enqueue(JSON.stringify({ id:idleCheck, kind:'model-check' }));
+await d.enqueue(JSON.stringify({ id:followUp, kind:'conversation-turn' }));
+assert.equal(JSON.parse(await d.reserve('owner','interactive')).id,followUp);
+await d.finish('interactive','{"status":"ready"}');
+assert.equal(JSON.parse(await d.reserve('owner','idle-check')).id,idleCheck);
+await d.finish('idle-check','{"status":"ready"}');
+
+const project=createActorStub('Project','test-'+randomUUID(),['put','read','updateTrend'].map(name=>({name,result:'value'})));
+const taskId=randomUUID(), result={taskId,jobId:reportId,total:250}, review={jobId:planId,plan:{intent:'clarify'}};
+await project.put('task:'+taskId,JSON.stringify({id:taskId,kind:'trend',trendDraft:{confirmedOperation:'monthly-sum'}}));
+await project.updateTrend(taskId,JSON.stringify({result}));
+await project.updateTrend(taskId,JSON.stringify({review}));
+for (const status of ['failed','cancelled','interrupted']) {
+  await project.updateTrend(taskId,JSON.stringify({kind:'trend-plan',status,error:'Model setup stopped'}));
+}
+const projectState=JSON.parse(await project.read()),saved=projectState['task:'+taskId];
+assert.equal(saved.status,'ready');assert.equal(saved.error,null);
+assert.deepEqual(saved.trendReview,review);assert.deepEqual(saved.trendResult,result);
+assert.deepEqual(projectState['trendResult:'+reportId],result);
 console.log(
   JSON.stringify({
     passed: true,
     duplicateEnqueuePrevented: true,
     exclusiveReservation: true,
+    foregroundBeforeEligibleModelCheck: true,
     lateResultFenced: true,
     cancellation: true,
     alarmCount: state.alarms,
+    concurrentConfirmedReportAndExclusiveModel:true,
+    backgroundCompletionAndFailurePreserveReport:true,
     actorId: d.id ?? "isolated test actor",
   }),
 );

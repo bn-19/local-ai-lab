@@ -1,65 +1,87 @@
-import { mock } from 'node:test';
 import assert from 'node:assert/strict';
+import { mock } from 'node:test';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { setImmediate } from 'node:timers/promises';
+
+const original = process.cwd();
+const directory = await mkdtemp(path.join(tmpdir(), 'local-lab-worker-'));
+const relayEnabled = process.argv.includes('--relay');
 const records = {};
 const queued = [];
-const cancelled = [];
+let stateReads = 0, checks = 0;
+const device = {
+  read: async () => '{}',
+  reserve: async () => { checks++; return 'null'; },
+  cancel: async () => {},
+  enqueue: async value => queued.push(JSON.parse(value).id),
+};
 mock.module('../../lib/actors.mjs', { namedExports: {
-  project: {},
-  state: async () => structuredClone(records),
+  project: {updateTrend:async(id,input)=>{
+    const {status,error}=JSON.parse(input);Object.assign(records['task:'+id],{status,error});
+  }}, device,
+  state: async () => { stateReads++; return structuredClone(records); },
   save: async (key, value) => { records[key] = structuredClone(value); },
-  device: {
-    cancel: async id => cancelled.push(id),
-    enqueue: async value => queued.push(JSON.parse(value)),
-  },
-}});
-mock.module('../../lib/data.mjs', { namedExports: {
-  dashboard: async () => ({}), liveReport: async () => ({}), candyReport: async () => ({}), validateDefinition: () => {},
 }});
 mock.module('../../lib/relay.mjs', { namedExports: {
-  connectRelay: async () => {}, requestWork: async () => {},
-  completed: async () => {}, agentHandoff: async () => {}, receiveHandoff: async () => null, relayStatus: { ready: true },
+  relayStatus: { enabled: relayEnabled, ready: relayEnabled },
+  connectRelay: async () => {}, requestWork: async () => 'receipt', completed: async () => {},
 }});
-const { cancelJob, evaluate } = await import('../../lib/jobs.mjs');
-for (const kind of ['evalcase', 'optimize']) {
-  records['task:task'] = { id: 'task' };
-  records['evaluation:task'] = { stage: 'baseline', baseline: [{ passed: true }], tuned: [] };
-  records['job:pending'] = { id: 'pending', taskId: 'task', kind, status: 'queued' };
-  await assert.rejects(evaluate('task'), /already in progress/);
-  await cancelJob('pending');
-  assert.equal(records['job:pending'].status, 'cancelled');
-  assert.equal(records['evaluation:task'].stage, 'cancelled');
-  assert.deepEqual(records['evaluation:task'].baseline, [{ passed: true }]);
-  const retried = await evaluate('task');
-  assert.equal(retried.kind, 'evalcase');
-  assert.equal(queued.at(-1).id, retried.id);
-  assert.equal(records['evaluation:task'].stage, 'baseline');
-  await cancelJob('pending');
-  assert.equal(records['evaluation:task'].stage, 'baseline', 'repeated cancellation cannot cancel a retry');
+let worker;
+try {
+  process.chdir(directory);
+  await mkdir('.local-lab');
+  worker = await import('../../lib/jobs.mjs');
+  records['task:old'] = { id: 'old', status: 'ready', dashboard: { total: 42 } };
+  records['job:retired'] = { id: 'retired', taskId: 'old', kind: 'finetune', status: 'queued' };
+  records['loop:started'] = { status: 'running', events: [{ summary: 'Prior work' }] };
+  records['job:started'] = { id: 'started', kind: 'agentloop', status: 'queued' };
+  records['evaluation:old'] = { stage: 'complete', score: 12 };
+  records['job:old-check'] = { id: 'old-check', taskId: 'old', kind: 'evalcase', status: 'queued' };
+  records['job:old-photo'] = { id: 'old-photo', taskId: 'old', kind: 'vision', status: 'queued' };
+  records['job:next'] = { id: 'next', kind: 'deferred', status: 'queued' };
+  mock.timers.enable({ apis: ['setInterval'] });
+  await worker.initializeWorker();
+  assert.deepEqual(queued, ['next']);
+  assert.equal(records['job:retired'].status, 'cancelled');
+  assert.match(records['job:retired'].stage, /retired/);
+  assert.deepEqual(records['task:old'], { id: 'old', status: 'ready', dashboard: { total: 42 } });
+  assert.deepEqual(records['evaluation:old'], { stage: 'complete', score: 12 });
+  assert.equal(records['loop:started'].status, 'cancelled');
+  assert.deepEqual(records['loop:started'].events, [{ summary: 'Prior work' }]);
+
+  stateReads = 0;
+  if (relayEnabled) {
+    records['job:waiting'] = { id:'waiting', kind:'plan', taskId:'waiting', status:'queued', viaRelay:true, createdAt:Date.now()-61000 };
+    records['task:waiting'] = { id:'waiting', status:'queued' };
+  }
+  for (let i = 0; i < 5; i++) {
+    mock.timers.tick(400);
+    await setImmediate();
+  }
+  assert.equal(checks, 5);
+  if (relayEnabled) {
+    assert.equal(records['job:waiting'].status, 'failed');
+    assert.equal(records['task:waiting'].status, 'failed');
+  } else {
+    assert.equal(stateReads, 0, 'idle local queue checks must not read the saved project');
+  }
+  for (const kind of ['trend-plan','trend-calculate']) {
+    records['task:trend'] = { id:'trend', status:'queued', trendResult:{ total:190 } };
+    records['job:pending'] = { id:'pending', taskId:'trend', kind, status:'queued' };
+    await worker.cancelJob('pending');
+    assert.equal(records['job:pending'].status, 'cancelled');
+    assert.equal(records['task:trend'].status, 'cancelled');
+    assert.equal(records['task:trend'].trendResult.total, 190);
+    records['task:trend'].status = 'ready';
+    await worker.cancelJob('pending');
+    assert.equal(records['task:trend'].status, 'ready');
+  }
+  await assert.rejects(worker.cancelJob('missing'), /Job not found/);
+} finally {
+  await worker?.stopWorker();
+  mock.timers.reset();
+  process.chdir(original);
+  await rm(directory, { recursive:true, force:true });
 }
-records['job:finished'] = { id: 'finished', taskId: 'task', kind: 'evalcase', status: 'ready' };
-const before = cancelled.length;
-await cancelJob('finished');
-assert.equal(cancelled.length, before);
-assert.equal(records['job:finished'].status, 'ready');
-await assert.rejects(cancelJob('missing'), /Job not found/);
-console.log('Queued evaluation cancellation and retry passed');
-// A newer candy adapter must never replace a retail adapter, or vice versa.
-const { requestReport } = await import('../../lib/jobs.mjs');
-records['dataset:retail']={columns:['InvoiceNo','StockCode','Quantity','UnitPrice'].map(name=>({name,type:['Quantity','UnitPrice'].includes(name)?'DOUBLE':'VARCHAR'}))};
-records['dataset:candy']={columns:['competitorname','winpercent','sugarpercent','pricepercent','chocolate','fruity'].map(name=>({name,type:'DOUBLE'}))};
-records['task:retail']={id:'retail',datasetId:'retail'};
-records['task:candy']={id:'candy',datasetId:'candy'};
-records['fineTune:retail-trained']={selected:'adapter'};
-records['fineTune:candy-trained']={selected:'adapter',profile:'candy'};
-assert.equal((await requestReport('retail',{request:'Revenue?'})).payload.adapterJobId,'retail-trained');
-assert.equal((await requestReport('candy',{request:'Most popular candies?'})).payload.adapterJobId,'candy-trained');
-await assert.rejects(requestReport('candy',{request:'Popular?',adapterJobId:'retail-trained'}),/successful adapter/);
-records['task:coder']={id:'coder',model:{id:'qwen2.5-coder:1.5b'}};
-await assert.rejects(requestReport('coder',{request:'Most popular candies?'}),/another selected base/);
-const {fineTune}=await import('../../lib/jobs.mjs');
-await assert.rejects(fineTune('coder'),/unavailable/);
-records['task:photo-task']={id:'photo-task',kind:'vision',status:'queued'};
-records['job:photo-pending']={id:'photo-pending',taskId:'photo-task',kind:'vision',status:'queued'};
-await cancelJob('photo-pending');
-assert.equal(records['task:photo-task'].status,'cancelled');
-assert.equal(records['job:photo-pending'].status,'cancelled');

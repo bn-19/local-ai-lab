@@ -1,7 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { LocalAPI, LOOPBACK } from '../src/api.js';
-import { sampleDashboard } from '../src/dashboard.js';
+import { LocalAPI, LOOPBACK, observeLocalActivity } from '../src/api.js';
 const response=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{'Content-Type':'application/json'}});
 test('hosted adapter sends nothing before explicit pairing, then only direct authenticated loopback',async()=>{
  const calls=[];const api=new LocalAPI({origin:'https://example.vercel.app',fetcher:async(url,options)=>{calls.push({url,options});return response({machine:{},runtimes:{}});}});
@@ -18,9 +17,6 @@ test('upload keeps raw CSV on fixed local endpoint and encodes filename',async()
  api.token='local-test-token';const file=new File(['a,b\n1,2\n'],'a b.csv');await api.upload(file);assert.equal(call.url,LOOPBACK+'/api/datasets');assert.equal(call.options.body,file);assert.equal(call.options.headers['X-Filename'],'a%20b.csv');
  await assert.rejects(()=>api.get('//evil.example/api/state'),/Unsupported/);
 });
-test('sample filter recalculates all metrics and both charts',()=>{
- const all=sampleDashboard(),garden=sampleDashboard('Garden');assert.equal(all.kpis[0].value,72400);assert.equal(garden.kpis[0].value,19800);assert.equal(garden.source.filteredRows,6);assert.equal(garden.charts[0].points.length,6);assert.deepEqual(garden.charts[1].points,[{label:'Garden',value:19800}]);
-});
 
 test('fetch uses the browser global receiver required by native Window.fetch',async()=>{
  const api=new LocalAPI({origin:'https://example.vercel.app',fetcher:async function(){assert.equal(this,globalThis);return response({machine:{},runtimes:{}});}});
@@ -33,4 +29,33 @@ test('document upload uses the local file endpoint and keeps content out of JSON
  await api.upload(file);
  assert.ok(calls[0].url.endsWith('/api/files'));assert.equal(calls[0].options.body,file);assert.equal(calls[0].options.headers['Content-Type'],'application/octet-stream');
  api.disconnect();
+});
+
+test('isolated native 4174 uses its own exact same origin; hosted pages keep production loopback',async()=>{let target;const api=new LocalAPI({origin:'http://127.0.0.1:4174',fetcher:async url=>{target=url;return response({machine:{},runtimes:{}});}});await api.pair('test');assert.equal(target,'http://127.0.0.1:4174/api/health');api.disconnect();const other=new LocalAPI({origin:'http://127.0.0.1:4999',fetcher:async url=>{target=url;return response({machine:{},runtimes:{}});}});await other.pair('test');assert.equal(target,LOOPBACK+'/api/health');other.disconnect();});
+
+test('trend upload selects text-preserving local import without changing existing uploads',async()=>{let call;const api=new LocalAPI({origin:LOOPBACK,fetcher:async(url,options)=>{call={url,options};return response({id:'trend'});}});api.token='fixture';await api.upload(new File(['Date,Amount\n2026-01-01,1\n'],'fictional.csv'),{trend:true});assert.equal(call.url,LOOPBACK+'/api/trends/datasets');});
+
+test('a queued conversation wakes the idle poll and returns to idle after its result', async t => {
+  t.mock.timers.enable({apis:['setTimeout']});
+  let jobs=[], reads=0;
+  const seen=[];
+  const api=new LocalAPI({origin:LOOPBACK,fetcher:async url=>{
+    if (url.endsWith('/health')) return response({machine:{},runtimes:{}});
+    reads++;
+    return response({jobs});
+  }});
+  const release=observeLocalActivity(event=>{
+    if (event.type==='state') seen.push(event.state.jobs[0]?.status);
+  });
+  const flush=()=>new Promise(resolve=>setImmediate(resolve));
+  try {
+    await api.pair('fixture'); await flush();
+    jobs=[{kind:'conversation-turn',status:'queued'}];
+    await api.get('/api/state');
+    jobs=[{kind:'conversation-turn',status:'ready'}];
+    t.mock.timers.tick(500); await flush();
+    assert.deepEqual(seen,[undefined,'queued','ready']);
+    t.mock.timers.tick(3900); await flush();
+    assert.equal(reads,3);
+  } finally {release();api.disconnect();}
 });

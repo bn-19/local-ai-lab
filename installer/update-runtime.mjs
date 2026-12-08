@@ -5,6 +5,7 @@ import {execFile} from 'node:child_process';
 import {promisify,parseArgs,isDeepStrictEqual} from 'node:util';
 import {fileURLToPath} from 'node:url';
 import {assertPortsFree,acquireRuntimeTransition} from './processes.mjs';
+import {runtimePorts} from '../lib/runtime-ports.mjs';
 const exec=promisify(execFile);
 const mutable=['.local-lab','.durable-actors','.venv','node_modules','web/node_modules'];
 function dependencyIdentity(bytes){const value=JSON.parse(bytes);delete value.version;if(value.packages?.[''])delete value.packages[''].version;return value;}
@@ -18,7 +19,8 @@ async function updateRuntimeLocked({runtime,bundle},{afterTransfer=async()=>{},s
  if(!rootStat.isDirectory()||rootStat.isSymbolicLink())throw Error('Runtime must be an existing real directory');
  if(await exists(path.join(runtime,'.local-lab/launcher/session.json')))throw Error('Stop Local Lab before updating');
  try {const old=JSON.parse(await readFile(path.join(runtime,'.local-lab/executor.json'),'utf8'));try{process.kill(old.pid,0);throw Error('Previous executor may still be alive; stop it before updating');}catch(e){if(e.code!=='ESRCH')throw e;}}catch(e){if(e.code!=='ENOENT')throw e;}
- await assertPortsFree([4173,11435,7100]);
+ const ports=runtimePorts(process.env,runtime);
+ await assertPortsFree([ports.api,ports.ollama,ports.actors]);
  const metadata=path.join(runtime,'.local-lab/installer/release-manifest.json');
  const previous=await readFile(metadata);
  const manifest=JSON.parse(await readFile(path.join(bundle,'release-manifest.json'),'utf8'));
@@ -41,7 +43,7 @@ async function updateRuntimeLocked({runtime,bundle},{afterTransfer=async()=>{},s
   for(const relative of mutable){const s=await exists(path.join(runtime,relative));if(s&&(!s.isDirectory()||s.isSymbolicLink()))throw Error('Mutable runtime directories must be real directories');}
   signal?.throwIfAborted();
   if(await exists(path.join(runtime,'.local-lab/launcher/session.json')))throw Error('Stop Local Lab before updating');
-  await assertPortsFree([4173,11435,7100]);
+  await assertPortsFree([ports.api,ports.ollama,ports.actors]);
   await rename(runtime,backup);backedUp=true;
   for(const relative of mutable)if(await exists(path.join(backup,relative))){
    await mkdir(path.dirname(path.join(stage,relative)),{recursive:true});
