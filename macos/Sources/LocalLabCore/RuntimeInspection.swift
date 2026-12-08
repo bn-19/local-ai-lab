@@ -7,6 +7,11 @@ public enum InstallationState: Equatable, Sendable {
 }
 
 public enum RuntimeInspection {
+    public static func chatPack(beside app: URL, fileManager: FileManager = .default) -> URL? {
+        let folder = app.deletingLastPathComponent().appendingPathComponent("Local Lab Chat Pack", isDirectory: true)
+        return fileManager.fileExists(atPath: folder.appendingPathComponent("chat-pack.json").path) ? folder : nil
+    }
+
     public static func inspect(_ paths: AppPaths, fileManager: FileManager = .default) -> InstallationState {
         var isDirectory: ObjCBool = false
         guard fileManager.fileExists(atPath: paths.runtimeRoot.path, isDirectory: &isDirectory) else { return .absent }
@@ -29,7 +34,7 @@ public enum RuntimeInspection {
         guard let data = try? Data(contentsOf: url),
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               object["workspaceKey"] is String else { return false }
-        return ["planner", "evaluator", "trainer"].allSatisfy { name in
+        return ["planner", "evaluator"].allSatisfy { name in
             guard let identity = object[name] as? [String: Any] else { return false }
             return identity["token"] is String
         }

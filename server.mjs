@@ -1,9 +1,23 @@
+import {
+  accountStatus, registerAccount, requestOwner, setAccountMemory, signIn, signOut, withAccount,
+  rememberAccount, resumeAccount, forgetAccountReturn, createRecovery, recoverAccount, lastAccountChat,
+  googleIdentities, verifyAccountPassword, issueLinkedAccountSession, revokeOtherAccountSessions,
+} from './lib/personal-accounts.mjs';
+import { googleSignIn } from './lib/google-accounts.mjs';
+import { exportWorkspace, recoverWorkspaceRestores, restoreWorkspace } from './lib/workspace-portability.mjs';
+import { fileChunks, readRestoreRequest } from './lib/workspace-archive.mjs';
+import { chatMemory, chatRecord, newChatWithSetup, updateMemory } from './lib/chat-settings.mjs';
+import { checkChatId, forgetChat, personalDevice, storageContext, workspaceChange } from './lib/account-workspace.mjs';
+import {conversationPlan,conversationSetup,queueConversation} from './lib/conversations.mjs';
+import { MODEL_QUALIFICATION_VERSION } from './lib/model-qualification.mjs';
+import {reviewDateHints,trendSetup,createTrend,queueTrendCalculation,saveTrendTool,queueTrendToolRun} from './lib/trend-tasks.mjs';
+import {runtimePorts} from './lib/runtime-ports.mjs';
 import {installShutdownHandlers} from './lib/server-shutdown.mjs';
-import {visionRoot,visionStatus,createVisionTask} from './lib/vision.mjs';
 import {recommendTool,createToolTask,queueToolRun,queueToolCalculation} from './lib/reusable-tools.mjs';
-import {imageType,visionAction} from './lib/vision-policy.mjs';
 import {requireApproval} from './lib/model-download.mjs';
 import {recommendation,checkInstall} from './lib/model-selection.mjs';
+import {hasReleasedWeights} from './lib/personal-storage.mjs';
+import {chatSetupOffer, queueChatSetup, startInstallChatSetup} from './lib/chat-setup.mjs';
 import {modelInventory} from './lib/model-inventory.mjs';
 import { extractDocument, documentLimit } from './lib/documents.mjs';
 import { addWebAssets } from './lib/web-assets.mjs';
@@ -17,7 +31,7 @@ import {
 } from "node:fs/promises";
 import { createWriteStream } from "node:fs";
 import { pipeline } from "node:stream/promises";
-import { Transform } from "node:stream";
+import { Readable, Transform } from "node:stream";
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import path from "node:path";
 import { state, save, device } from "./lib/actors.mjs";
@@ -27,15 +41,10 @@ import {
   initializeWorker,
   createTask,
   enqueue,
-  getJob,
   cancelJob,
-  evaluate,
-  fineTune,
-  requestReport,
-  startAgentLoop,
   stopWorker,
 } from "./lib/jobs.mjs";
-const port = Number(process.env.PORT ?? 4173),
+const port = process.env.LOCAL_LAB_DEVELOPMENT_PORT_PROFILE?runtimePorts().api:Number(process.env.PORT ?? 4173),
   localOrigin = `http://127.0.0.1:${port}`;
 await mkdir(root, { recursive: true });
 let token;
@@ -55,17 +64,22 @@ try {
 if (hostedOrigin && new URL(hostedOrigin).origin !== hostedOrigin)
   throw Error("LOCAL_LAB_ORIGIN must be one exact origin");
 const allowed = new Set([localOrigin, ...(hostedOrigin ? [hostedOrigin] : [])]);
-const publicFiles = new Map([
-  ["/", ["index.html", "text/html; charset=utf-8"]],
-  ["/index.html", ["index.html", "text/html; charset=utf-8"]],
-  ["/app.js", ["app.js", "text/javascript; charset=utf-8"]],
-  ["/styles.css", ["styles.css", "text/css; charset=utf-8"]],
-]);
+const google = googleSignIn({
+  clientId: process.platform === 'darwin' ? process.env.LOCAL_LAB_GOOGLE_CLIENT_ID : '',
+  accounts: {
+    current: token => accountStatus(token).account,
+    links: googleIdentities,
+    checkPassword: verifyAccountPassword,
+    issue: issueLinkedAccountSession,
+    revokeOthers: revokeOtherAccountSessions,
+  },
+});
+const publicFiles = new Map();
 // Explicit inventory of built frontend assets only. No dynamic filesystem path capability.
 await addWebAssets(publicFiles,import.meta.url,"/app/");
 async function jsonBody(req) {
   let body = "";
-  for await (const chunk of req) {
+  for await (const chunk of req.setEncoding("utf8")) {
     body += chunk;
     if (body.length > 32768) throw Error("Request too large");
   }
@@ -99,7 +113,7 @@ const server = createServer(async (req, res) => {
         ...headers,
         "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
         "Access-Control-Allow-Headers":
-          "Authorization, Content-Type, X-Filename",
+          "Authorization, Content-Type, X-Filename, X-Local-Lab-Session",
         "Access-Control-Max-Age": "600",
       });
       return res.end();
@@ -111,37 +125,160 @@ const server = createServer(async (req, res) => {
       !timingSafeEqual(Buffer.from(supplied), Buffer.from(expected))
     )
       return send(401, { error: "Pair with the local token to connect" });
+    const sessionToken = req.headers['x-local-lab-session'];
+    const route = async () => {
+      if (pathname === '/api/health' && req.method === 'GET') {
+        const environment = await health();
+        const localGoogle = (!origin || origin === localOrigin) && (google.available || Boolean(sessionToken && google.status(sessionToken).linked));
+        return send(200, { ...environment, chatSetup:await chatSetupOffer(environment), accounts:accountStatus(sessionToken), googleSignIn:localGoogle, googleLinkAvailable:google.available });
+      }
+      if (pathname.startsWith('/api/accounts/google/')) {
+        if (origin && origin !== localOrigin) return send(403, { error: 'Use Google sign-in in the local workspace on this Mac.' });
+        const action = pathname.slice('/api/accounts/google/'.length);
+        if (action === 'status' && req.method === 'GET') return send(200, google.status(sessionToken));
+        if (!google.available && action !== 'unlink') return send(503, { error: 'Google sign-in is unavailable in this build.' });
+        if (req.method !== 'POST' || !['start', 'finish', 'cancel', 'unlink'].includes(action)) return send(404, { error: 'Unknown sign-in action.' });
+        const result = await google[action](await jsonBody(req), sessionToken);
+        if (result.token) headers['Set-Cookie'] = 'LocalLabTripSession=' + result.token + '; HttpOnly; SameSite=Strict; Path=/api/conversations/trip-source';
+        return send(200, result);
+      }
+      if (['/api/accounts/register', '/api/accounts/sign-in'].includes(pathname) && req.method === 'POST') {
+        const creating = pathname.endsWith('/register');
+        const session = await (creating ? registerAccount : signIn)(await jsonBody(req));
+        // The native navigation delegate verifies public trip links independently.
+        headers['Set-Cookie'] = 'LocalLabTripSession=' + session.token + '; HttpOnly; SameSite=Strict; Path=/api/conversations/trip-source';
+        return send(creating ? 201 : 200, session);
+      }
+      if(pathname==='/api/accounts/delete' && req.method==='POST'){const {deleteAccount}=await import('./lib/account-deletion.mjs');return send(200,await deleteAccount(sessionToken,await jsonBody(req)));}
+      if (['/api/accounts/resume','/api/accounts/recover'].includes(pathname) && req.method==='POST') {
+        const input=await jsonBody(req);
+        const session=pathname.endsWith('/resume')?resumeAccount(input.credential):await recoverAccount(input);
+        headers['Set-Cookie']='LocalLabTripSession='+session.token+'; HttpOnly; SameSite=Strict; Path=/api/conversations/trip-source';
+        return send(200,session);
+      }
+      if (pathname === '/api/accounts/remember' && req.method === 'POST') return send(200,rememberAccount(sessionToken));
+      if (pathname === '/api/accounts/forget-return' && req.method === 'POST') { forgetAccountReturn(sessionToken); return send(200,{ok:true}); }
+      if (pathname === '/api/accounts/recovery' && req.method === 'POST') return send(200,await createRecovery(sessionToken,(await jsonBody(req)).password));
+      if (pathname === '/api/accounts/last-chat') {
+        const owner=requestOwner(sessionToken);
+        if(req.method==='GET') {
+          const saved=lastAccountChat(sessionToken);
+          const records=await withAccount(owner,state);
+          return send(200,{chatId:records['task:'+saved.chatId]?.kind==='conversation'?saved.chatId:null});
+        }
+        if(req.method==='POST') {
+          const {chatId}=await jsonBody(req), records=await withAccount(owner,state);
+          if(chatId!==null && records['task:'+chatId]?.kind!=='conversation')throw Error('Conversation unavailable.');
+          return send(200,lastAccountChat(sessionToken,chatId));
+        }
+      }
+      if (pathname === '/api/accounts/memory' && req.method === 'POST')
+        return send(200, setAccountMemory(sessionToken,(await jsonBody(req)).allowed));
+      if (pathname === '/api/accounts/sign-out' && req.method === 'POST') {
+        signOut(sessionToken);
+        headers['Set-Cookie'] = 'LocalLabTripSession=; Max-Age=0; HttpOnly; SameSite=Strict; Path=/api/conversations/trip-source';
+        return send(200, { signedOut: true });
+      }
+      return withAccount(requestOwner(sessionToken), handleWorkspace);
+    };
     try {
-      if(pathname==='/api/vision'&&req.method==='GET')return send(200,await visionStatus());
-      if(pathname==='/api/vision'&&req.method==='POST'){
-        const b=await jsonBody(req),action=visionAction(b.action);
-        const snapshot=await state();if(Object.entries(snapshot).some(([key,v])=>key.startsWith('job:')&&v?.kind==='vision'&&['queued','running'].includes(v.status)))throw Error('A vision job is already queued or running');
-        const task=['predict','detect','detect-friend','detect-vlm'].includes(action)?await createVisionTask(b.photoId,action):null;
-        const job=await enqueue('vision',task?.id??null,{action,photoId:task?.photoId});return send(202,{jobId:job.id,taskId:task?.id??null});
+      const mutation = req.method === 'POST';
+      return await (mutation ? workspaceChange(async () => {
+        // Finish any interrupted account transaction before admitting another mutation.
+        await recoverWorkspaceRestores();
+        return route();
+      }) : route());
+    } catch (error) {
+      if (res.headersSent) return res.destroy();
+      return send(error.status ?? 400, { error: error.message });
+    } finally {
+      if (req.method === 'POST' && pathname.startsWith('/api/accounts/')) google.cancelRevoked();
+    }
+    async function handleWorkspace() {
+      if(req.method==='POST' && (await state()).accountDeletion)throw Error('Account deletion is in progress. Retry deletion from Account & storage.');
+      if (req.method === 'POST' && ['/api/workspace/export', '/api/workspace/restore'].includes(pathname)) {
+        if (origin && origin !== localOrigin) return send(403, { error: 'Open Account & storage on this Mac.' });
+        if (!accountStatus(sessionToken).account) return send(401, { error: 'Sign in to transfer a workspace.' });
+        if (pathname.endsWith('/export')) {
+          const { handle, size } = await exportWorkspace((await jsonBody(req)).passphrase);
+          try {
+            res.writeHead(200, { ...headers, 'Content-Type': 'application/vnd.local-lab.workspace',
+              'Content-Disposition': 'attachment; filename="Local Lab Workspace.locallab"', 'Content-Length': size });
+            await pipeline(Readable.from(fileChunks(handle, size)), res);
+          } finally { await handle.close(); }
+          return;
+        }
+        const { archive, passphrase } = await readRestoreRequest(req);
+        try { return send(200, await restoreWorkspace(archive, passphrase)); }
+        finally { await archive.close(); }
       }
-      if(pathname==='/api/photos'&&req.method==='POST'){
-        const chunks=[];let size=0;for await(const chunk of req){size+=chunk.length;if(size>8*1024*1024)throw Error('Photo limit is 8 MB');chunks.push(chunk);}
-        const bytes=Buffer.concat(chunks),type=imageType(bytes),id=randomUUID();const directory=path.join(visionRoot,'photos');await mkdir(directory,{recursive:true,mode:0o700});
-        await writeFile(path.join(directory,id),bytes,{flag:'wx',mode:0o600});const photo={id,type,bytes:size,name:path.basename(decodeURIComponent(String(req.headers['x-filename']||'photo'))).slice(0,160)};await save('photo:'+id,photo);return send(201,photo);
+      if (pathname === '/api/chat-model/prepare' && req.method === 'POST') {
+        const { revision } = await jsonBody(req);
+        const offer = await chatSetupOffer(await health());
+        if (!offer || revision !== offer.revision) throw Error('Chat model availability changed. Check the current setup.');
+        const job = await queueChatSetup(enqueue);
+        return send(202,{jobId:job.id});
       }
-      const photoMatch=pathname.match(/^\/api\/photos\/([a-f0-9-]{36})$/);
-      if(photoMatch&&req.method==='GET'){
-        const photo=(await state())['photo:'+photoMatch[1]];if(!photo)throw Error('Photo not found');
-        const bytes=await readFile(path.join(visionRoot,'photos',photo.id));const type=imageType(bytes);
-        return send(200,{...photo,preview:'data:'+type+';base64,'+bytes.toString('base64')});
+      if (pathname === '/api/models/storage' && req.method === 'GET') {
+        const { storageInventory } = await import('./lib/personal-storage.mjs');
+        return send(200, await storageInventory(await storageContext()));
       }
-      if(pathname==='/api/vision/samples'&&req.method==='GET'){
-        const manifest=JSON.parse(await readFile(path.join(visionRoot,'dataset.json'),'utf8'));
-        return send(200,manifest.rows.filter(r=>r.split==='final').filter((r,i,a)=>a.findIndex(x=>x.label===r.label)===i).map(r=>({id:r.file,label:r.product,subject:r.subject,split:r.split})));
+      if (pathname === '/api/models/storage/release' && req.method === 'POST') {
+        const { artifactId } = await jsonBody(req);
+        const { releaseStorage } = await import('./lib/personal-storage.mjs');
+        return send(200, await releaseStorage({ ...await storageContext(), artifactId, persistReference: save }));
       }
-      const sampleMatch=pathname.match(/^\/api\/vision\/samples\/([a-f0-9]{64}\.jpg)$/);
-      if(sampleMatch&&req.method==='POST'){
-        const manifest=JSON.parse(await readFile(path.join(visionRoot,'dataset.json'),'utf8'));const row=manifest.rows.find(r=>r.file===sampleMatch[1]&&r.split==='final');if(!row)throw Error('Sample not found');
-        const bytes=await readFile(path.join(visionRoot,'dataset',row.file)),id=randomUUID(),type=imageType(bytes);await mkdir(path.join(visionRoot,'photos'),{recursive:true,mode:0o700});await writeFile(path.join(visionRoot,'photos',id),bytes,{mode:0o600,flag:'wx'});
-        const photo={id,type,name:row.product,bytes:bytes.length,source:'MIMEX held-out subject; this is an evaluated public sample, not a new unseen upload.'};await save('photo:'+id,photo);return send(201,{...photo,preview:'data:'+type+';base64,'+bytes.toString('base64')});
+      const settings = pathname.match(/^\/api\/conversations\/([a-f0-9-]{36})\/(new|memory|delete)$/);
+      if (settings) {
+        const [, id, action] = settings;
+        if (action === 'memory' && req.method === 'GET') {
+          const records = await state();
+          return send(200, chatMemory(records, chatRecord(records, id)));
+        }
+        if (req.method === 'POST') {
+          const input = await jsonBody(req);
+          if (action === 'memory') return send(200, await updateMemory(id, input));
+          if (action === 'new') return send(201, await newChatWithSetup(id, input));
+          if (action === 'delete') return send(200, await forgetChat(id, input));
+        }
       }
-      if (pathname === "/api/health" && req.method === "GET")
-        return send(200, await health());
+      if(pathname==='/api/conversations/setup' && req.method==='GET')return send(200,await conversationSetup(url.searchParams.get('kind')));
+      if(pathname==='/api/conversations/plan' && req.method==='POST')return send(200,await conversationPlan(await jsonBody(req)));
+      const modelChecks = pathname.match(/^\/api\/conversations\/([a-f0-9-]{36})\/model-checks$/);
+      if (modelChecks && req.method === 'POST') {
+        const { queueModelCheck } = await import('./lib/conversation-model-checks.mjs');
+        const job = await queueModelCheck(modelChecks[1], enqueue);
+        return send(202, { jobId: job.id, taskId: job.taskId });
+      }
+      if(pathname==='/api/conversations/trip-source' && req.method==='GET'){
+        const {savedTripSource}=await import('./lib/city-itinerary.mjs');
+        return send(200,{allowed:savedTripSource(await state(),url.searchParams.get('url'))});
+      }
+      const picture=pathname.match(/^\/api\/conversations\/([a-f0-9-]{36})\/images\/([a-f0-9-]{36})$/);
+      if(picture && req.method==='GET'){
+        const {savedImage}=await import('./lib/image-conversation.mjs');
+        const bytes=await savedImage((await state())['task:'+picture[1]],picture[2]);
+        return send(200,{preview:'data:image/png;base64,'+bytes.toString('base64')});
+      }
+      const conversation=pathname.match(/^\/api\/conversations\/([a-f0-9-]{36})\/turns$/);
+      if(conversation && req.method==='POST'){
+        await checkChatId(conversation[1]);
+        const job=await queueConversation(conversation[1],await jsonBody(req),enqueue);
+        return send(202,{jobId:job.id,taskId:job.taskId});
+      }
+      if(pathname==='/api/trends/setup'&&req.method==='GET')return send(200,await trendSetup());
+      if(pathname==='/api/trends'&&req.method==='POST')return send(202,await createTrend(await jsonBody(req),enqueue));
+      const dateHintsMatch=pathname.match(/^\/api\/trends\/([a-f0-9-]{36})\/date-hints$/);
+      if(dateHintsMatch&&req.method==='POST')return send(200,await reviewDateHints(dateHintsMatch[1],await jsonBody(req)));
+      const trendMatch=pathname.match(/^\/api\/trends\/([a-f0-9-]{36})\/calculate$/);
+      if(trendMatch&&req.method==='POST'){const job=await queueTrendCalculation(trendMatch[1],await jsonBody(req),enqueue);return send(202,{jobId:job.id,taskId:job.taskId});}
+      const trendSaveMatch=pathname.match(/^\/api\/trends\/([a-f0-9-]{36})\/save-tool$/);
+      if(trendSaveMatch&&req.method==='POST')return send(200,await saveTrendTool(trendSaveMatch[1],await jsonBody(req)));
+      const trendRunMatch=pathname.match(/^\/api\/trend-tools\/([a-f0-9-]{36})\/run$/);
+      if(trendRunMatch&&req.method==='POST'){
+        const job=await queueTrendToolRun(trendRunMatch[1],await jsonBody(req),enqueue);
+        return send(202,{jobId:job.id,taskId:job.taskId});
+      }
       if(pathname==="/api/models/recommend"&&req.method==="POST")return send(200,await recommendation(await jsonBody(req)));
       if(pathname==="/api/models/inventory"&&req.method==="GET")return send(200,await modelInventory(await state()));
       if(pathname==='/api/tools/recommend'&&req.method==='POST')return send(200,await recommendTool(await jsonBody(req)));
@@ -155,18 +292,24 @@ const server = createServer(async (req, res) => {
         const s = await state(),
           d = JSON.parse(await device.read());
         return send(200, {
+          modelCheckVersion: MODEL_QUALIFICATION_VERSION,
           datasets: Object.entries(s)
             .filter(([k]) => k.startsWith("dataset:"))
             .map(([, v]) => v),
+          trendTools: Object.entries(s).filter(([k])=>k.startsWith('trendTool:')).map(([,v])=>v),
           tasks: Object.entries(s)
             .filter(([k]) => k.startsWith("task:"))
-            .map(([, v]) => v),
+            .map(([, task]) => {
+              if (task.kind === 'conversation' && hasReleasedWeights(s,task)) task = { ...task, weightsReleased:true };
+              if (!task.prepared?.cityGuide) return task;
+              const {cityGuide, ...prepared} = task.prepared;
+              return {...task, prepared};
+            }),
           jobs: Object.entries(s)
             .filter(([k]) => k.startsWith("job:"))
             .map(([, v]) => v),
-          loops:Object.entries(s).filter(([k])=>k.startsWith("loop:")).map(([,v])=>v),
           recipe: s.recipe ?? null,
-          device: d,
+          device: personalDevice(d, s),
         });
       }
       if (pathname === "/api/files" && req.method === "POST") {
@@ -183,7 +326,7 @@ const server = createServer(async (req, res) => {
           return send(201,metadata);
         } catch(error) {await Promise.all([tmp,file,file+'.txt'].map(f=>rm(f,{force:true})));throw error;}
       }
-      if (pathname === "/api/datasets" && req.method === "POST") {
+      if (["/api/datasets","/api/trends/datasets"].includes(pathname) && req.method === "POST") {
         if (!req.headers["content-type"]?.startsWith("text/csv"))
           return send(415, {
             error: "Upload a CSV with Content-Type text/csv",
@@ -211,6 +354,7 @@ const server = createServer(async (req, res) => {
           const data = await profile(
             id,
             decodeURIComponent(req.headers["x-filename"] ?? "dataset.csv"),
+            {textOnly:pathname==="/api/trends/datasets"},
           );
           await save("dataset:" + id, data);
           return send(201, data);
@@ -236,12 +380,18 @@ const server = createServer(async (req, res) => {
           return send(200, { ok: true });
         }
         if (req.method === "GET") {
-          const j = await getJob(match[1]);
-          return send(j ? 200 : 404, j ?? { error: "Job not found" });
+          const snapshot = await state(), job = snapshot["job:" + match[1]];
+          if (!job) return send(404, {error:"Job not found"});
+          if (job.kind === "trend-calculate" && job.payload?.fromCsv && !job.payload.confirmedOperation && job.status === "queued") {
+            const planner = snapshot["job:" + job.payload.reviewJobId];
+            if (planner?.taskId === job.taskId && planner.kind === "trend-plan")
+              return send(200, {...job, waitingFor:{status:planner.status,stage:planner.stage}});
+          }
+          return send(200, job);
         }
       }
       match = pathname.match(
-        /^\/api\/tasks\/([a-f0-9-]{36})(\/(dashboard|followup|evaluate|finetune|report|agentloop))?$/,
+        /^\/api\/tasks\/([a-f0-9-]{36})(\/(dashboard|followup))?$/,
       );
       if (match) {
         const s = await state(),
@@ -250,6 +400,7 @@ const server = createServer(async (req, res) => {
         if (req.method === "GET" && !match[2])
           return send(200, {
             ...t,
+            ...(t.kind === 'conversation' && hasReleasedWeights(s,t) ? { weightsReleased:true } : {}),
             evaluation: s["evaluation:" + t.id] ?? t.evaluation,
           });
         if (req.method === "POST") {
@@ -270,33 +421,16 @@ const server = createServer(async (req, res) => {
                 followup: true,
               }),
             );
-          if(match[3]==='agentloop'){const j=await startAgentLoop(t.id);return send(202,{jobId:j.id});}
-          if (match[3] === "report") {
-            const j=await requestReport(t.id,b);
-            return send(202,{jobId:j.id});
-          }
-          if (match[3] === "finetune") {
-            const j = await fineTune(t.id);
-            return send(202, { jobId: j.id });
-          }
-          if (match[3] === "evaluate") {
-            const j = await evaluate(t.id);
-            return send(202, { jobId: j.id });
-          }
         }
       }
       return send(404, { error: "Endpoint not found" });
-    } catch (e) {
-      return send(400, { error: e.message });
     }
   }
   if (!["GET", "HEAD"].includes(req.method))
     return send(405, { error: "Method not allowed" });
-  if (pathname === "/" && publicFiles.has("/app/")) {
-    res.writeHead(302, { ...headers, Location: "/app/" });
-    return res.end();
-  }
-  if (pathname === "/app") {
+  if (["/", "/index.html", "/app", "/app/"].includes(pathname) && !publicFiles.has("/app/"))
+    return send(503, { error: "Workspace unavailable. Build the frontend with npm --prefix web run build." });
+  if (["/", "/index.html", "/app"].includes(pathname)) {
     res.writeHead(302, { ...headers, Location: "/app/" });
     return res.end();
   }
@@ -311,6 +445,8 @@ const server = createServer(async (req, res) => {
   }
 });
 await initializeWorker();
+await recoverWorkspaceRestores();
+await startInstallChatSetup(enqueue);
 server.listen(port, "127.0.0.1", () => {
   console.log(`Local Lab: ${localOrigin}/app/`);
   console.log(
@@ -318,4 +454,4 @@ server.listen(port, "127.0.0.1", () => {
   );
   console.log("Approved hosted origin:", hostedOrigin ?? "none");
 });
-installShutdownHandlers(server,stopWorker);
+installShutdownHandlers(server,() => { google.close(); return stopWorker(); });

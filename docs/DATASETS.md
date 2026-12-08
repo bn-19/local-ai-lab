@@ -1,16 +1,6 @@
 # Data sources and tuning targets
 
-These are source leads and proposed checks, not downloaded or validated training fixtures. Keep licenses/notices, revisions, transformations and split provenance. Split original photos/scenes or source tables before augmentation/paraphrasing.
-
-## Candy recognition
-
-First decide the output: one candy label, types present in a scene, or individual boxes/counts. Those use different labels and evaluation. Start with a small known class set and visible wrappers; occlusion and unfamiliar packaging are separate challenges.
-
-- [New Candy](https://universe.roboflow.com/shrinand-aggarwal/new-candy): public listing says CC BY 4.0, with a single generic candy class. It does not establish brand recognition.
-- [Candy Products](https://universe.roboflow.com/audit-nsgdv/candy-products): public listing says CC BY 4.0 and nine classes including Caramello, Jelfy and Kofitopi. It lists 699 images overall, while particular versions have different counts. Inspect the exact version, images, labels and export access. It is not evidence for recognizing Snickers/Twix/Skittles.
-- Team photos taken with consent during the event may be more relevant. Use different angles, backgrounds and arrangements. Keep separate new scenes for testing; do not split augmented versions of the same photo across training/test.
-
-Planning allowances previously discussed were roughly 5–20 minutes for a small classifier or 20–60+ minutes for a small detector's training, plus substantial collection/labeling/setup time. These are not measured M5 timings and can be exceeded. Measure a short pretrained-model pilot, including held-out quality, before promising a finish time.
+Record the source, license, revision, transformations and split provenance for every evaluation dataset.
 
 ## Data analytics
 

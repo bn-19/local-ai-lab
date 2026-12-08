@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {readFile,writeFile} from 'node:fs/promises';
+import {writeFile} from 'node:fs/promises';
 import {api} from './api-client.mjs';
 const evidence={startedAt:Date.now()};
 const wait=async id=>{let job;for(const deadline=Date.now()+20*60*1000;Date.now()<deadline;){job=await api('jobs/'+id);if(['ready','failed','cancelled'].includes(job.status))break;await new Promise(r=>setTimeout(r,1000));}assert.equal(job.status,'ready',job.error);return job;};
@@ -14,9 +14,8 @@ const created=await api('tasks',{request:'Explain what the JavaScript expression
 evidence.execution=await wait(created.jobId);evidence.task=await api('tasks/'+created.taskId);
 assert.equal(evidence.task.model.id,'qwen2.5-coder:1.5b');assert.equal(evidence.execution.result.model.digest,evidence.task.model.digest);
 assert.match(evidence.execution.result.answer,/2\s*,\s*4\s*,\s*6/);assert.match(evidence.execution.result.answer,/doubl|multipl|\*\s*2/i);
-await assert.rejects(api(`tasks/${created.taskId}/finetune`,{}),/unavailable/);
 const cached=await api('models/install',evidence.codeRecommendation.approval);evidence.cacheReuse=await wait(cached.jobId);assert.equal(evidence.cacheReuse.result.cacheReused,true);
-const candy=JSON.parse(await readFile('.local-lab/candy-demo.json'));evidence.savedCandyTask=await api('tasks/'+candy.taskId);assert.equal(evidence.savedCandyTask.model.id,'qwen3:4b');
-evidence.inventory=await api('models/inventory');assert.ok(evidence.inventory.adapters.some(a=>a.profile==='candy'&&a.selected&&a.onDisk));
+evidence.inventory=await api('models/inventory');
+assert.ok(evidence.inventory.models.some(model=>model.id===evidence.task.model.id && model.onDisk));
 evidence.completedAt=Date.now();await writeFile('.local-lab/model-selection-acceptance.json',JSON.stringify(evidence,null,2));
-console.log(JSON.stringify({taskId:created.taskId,model:evidence.task.model.id,digest:evidence.task.model.digest,answer:evidence.execution.result.answer,cacheReused:true,qwenCandyPreserved:true}));
+console.log(JSON.stringify({taskId:created.taskId,model:evidence.task.model.id,digest:evidence.task.model.digest,answer:evidence.execution.result.answer,cacheReused:true}));

@@ -1,6 +1,6 @@
 # Standalone Mac app
 
-This SwiftPM package builds the native Apple Silicon Local Lab host. Its SwiftUI setup window installs the exact packaged app source, locked npm dependencies, pinned Node runtime when needed, and the complete pinned Ollama runtime under `~/Library/Application Support/Local Lab/Runtime`. Installation never downloads model weights. The user separately approves model downloads in the embedded local interface.
+This SwiftPM package builds the native Apple Silicon Local Lab host. Its SwiftUI setup window installs the packaged app source, locked npm dependencies, Node when needed, and the pinned Ollama runtime under `~/Library/Application Support/Local Lab/Runtime`. In the development build, **Install & Prepare Chat** also starts the Qwen3 4B download during installation. **Install Runtime Only** defers model selection until the workspace opens.
 
 The app starts its existing launcher in local-only mode without a Terminal window or cloud account. Relay is an optional command-line integration; existing credentials do not enable it. That launcher remains the owner of the Terse Device queue, Ollama, and the local backend. The native process helper places bootstrap and launcher leaders in app-owned process groups; cancellation and shutdown are bounded and fail closed. Private logs and any diagnostic-only cleanup record are mode 0600 in `~/Library/Application Support/Local Lab/Host Logs`.
 
@@ -21,6 +21,8 @@ The WKWebView navigates only to `http://127.0.0.1:4173/app` and its subpaths. A 
 
 ## Build and test
 
+An optional fourth argument to `macos/package_app.sh` is an absolute cache directory containing the pinned public MLX model and the original Python and wheel archives. This also produces `Local-Lab-Mac-with-Chat.zip`. The packager copies and verifies an explicit list of public files. The app verifies them again at installation. The two downloads contain the same signed app.
+
 ```sh
 swift build --package-path macos --product LocalLabProcessHelper
 swift build --package-path macos --product LocalLabHeadlessChecks
@@ -35,6 +37,16 @@ Package a clean exact commit into a new `/private/tmp` output directory:
 ```sh
 macos/package_app.sh "$(git rev-parse HEAD)" /private/tmp/local-lab-mac-candidate
 ```
+
+The Mac package includes the pinned official Node archive. The packager can fetch it or accept its local path as an optional third argument. Packaging and installation both verify the archive against the release pin. On first launch, the app can install Node immediately while fetching Ollama. The standalone command-line installer fetches Node when needed.
+
+### Optional Google sign-in
+
+Create a **Desktop app** OAuth client for Local Lab in Google Cloud and configure the consent screen for your test users. Set `LOCAL_LAB_GOOGLE_CLIENT_ID` to its public client ID when running the packaging command. The packager writes the ID into the app before signing. A development launcher can also supply this variable at runtime. Builds without a client ID offer local account sign-in. [Google desktop OAuth setup](https://developers.google.com/identity/protocols/oauth2/native-app)
+
+Sign in locally, open **Account & storage**, confirm the local password, and choose **Link Google account**. Google opens in the system browser. After signing out, **Sign in with Google** opens the linked local profile. Google receives a request for the OpenID identity scope. Local Lab keeps the verified Google subject associated with the profile on this Mac. Profile passwords also work offline. Unlinking Google is available from the same screen.
+
+The companion verifies the ID token with the `jose` 6.3.0 verification library. The two required exports ship in `lib/vendor/google-jose.mjs` with their MIT license so existing runtimes can apply a source-only update. [Google token verification](https://developers.google.com/identity/sign-in/ios/backend-auth) · [jose source](https://github.com/panva/jose/tree/v6.3.0)
 
 The output includes `Local Lab.app`, a downloadable ZIP, a build manifest, and checksums. The current package is ad-hoc signed for local testing and is not Developer ID signed or notarized. Gatekeeper distribution requires a Developer ID identity, hardened-runtime signing, notarization, and stapling in a later release step.
 

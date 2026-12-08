@@ -1,6 +1,6 @@
 # Monitor
 
-The Monitor consumes the existing authenticated `/api/state` observer: one-second refresh during work, four seconds while idle, no requests before pairing, and cleanup on disconnect. The public Halloween demo shortcut is removed; the visual Halloween switch remains.
+The Monitor consumes the existing authenticated `/api/state` observer: one-second refresh during work, four seconds while idle, no requests before pairing, and cleanup on disconnect.
 
 Steps derive from job status and persisted handoff receipts. Upcoming steps have empty circles, completed steps filled circles, and active steps a rotating ring. Reduced motion disables rotation. Failed/cancelled steps stop; lost connections stop animation until fresh state returns. These are job-level steps, not an invented Planner/Evaluator/Trainer decision trace.
 

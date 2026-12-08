@@ -137,7 +137,7 @@ def _configure_mlx(limit_gb=16):
     return mx
 
 
-def _train(run):
+def _train(run, check_lengths=False):
     import functools
     from mlx_lm import lora
     original_load = lora.load
@@ -145,6 +145,13 @@ def _train(run):
     def training_load(*args, **kwargs):
         kwargs['trust_remote_code'] = False
         model, tokenizer = original_load(*args, **kwargs)
+        if check_lengths:
+            limit = _json_load(run / 'config.json')['max_seq_length']
+            for split in ('train', 'valid'):
+                for row in (run / 'data' / (split + '.jsonl')).read_text().splitlines():
+                    tokens = tokenizer.apply_chat_template(json.loads(row)['messages'], tokenize=True, return_dict=False, enable_thinking=False)
+                    if len(tokens) > limit:
+                        raise ValueError('An example is too long for local tuning. Shorten it and retry.')
         tokenizer.apply_chat_template = functools.partial(tokenizer.apply_chat_template, enable_thinking=False)
         return model, tokenizer
 
@@ -167,9 +174,10 @@ def _evaluate(mode, run, manifest, model_path, mx):
             [{'role':'system','content':manifest['system']},{'role':'user','content':case['request']}],
             tokenize=False, add_generation_prompt=True, enable_thinking=False)
         started = time.monotonic()
-        text = generate(model, tokenizer, prompt=prompt, max_tokens=128, sampler=make_sampler(temp=0), verbose=False)
+        token_limit = 512 if manifest.get('profile') == 'conversation-examples' else 128
+        text = generate(model, tokenizer, prompt=prompt, max_tokens=token_limit, sampler=make_sampler(temp=0), verbose=False)
         try:
-            value = json.loads(text.strip(), parse_constant=_reject_constant)
+            value = {'text': text.strip()} if manifest.get('profile') == 'conversation-examples' else json.loads(text.strip(), parse_constant=_reject_constant)
             passed = value == case['expected']
         except (ValueError, TypeError):
             value = None
@@ -192,12 +200,18 @@ def _run(run, manifest):
     started = time.monotonic()
     phases = [
         ('baseline', 'Evaluating the unchanged base model'),
-        ('train', 'Adapting weights for the reviewed sales-reporting task'),
+        ('train', 'Adapting weights from local examples'),
         ('adapted', 'Evaluating the trained candidate on the same held-out checks'),
     ]
     for phase, message in phases:
         _announce(message)
         subprocess.run([sys.executable, '-I', __file__, phase, str(run)], check=True, timeout=max(1, 900-(time.monotonic()-started)))
+        if phase == 'baseline' and manifest.get('profile') == 'conversation-examples':
+            baseline = _json_load(run / 'baseline.json')
+            if baseline['score'] == len(baseline['cases']):
+                _write_json(run / 'result.json', {'baseline':baseline,'adapted':None,'selected':'baseline','model':manifest['model']})
+                _announce('The original model matched every held-out response')
+                return
     baseline = _json_load(run / 'baseline.json')
     adapted = _json_load(run / 'adapted.json')
     final_cases = _json_load(run / 'final.json')
@@ -240,7 +254,7 @@ def _dispatch(argv):
     if mode in ('baseline','adapted','train'):
         mx = _configure_mlx(8 if manifest.get('requireCriticalGate') else 16)
     if mode == 'train':
-        _train(run)
+        _train(run, check_lengths=manifest.get('profile') == 'conversation-examples')
     elif mode in ('baseline','adapted'):
         _evaluate(mode, run, manifest, model_path, mx)
     elif mode == 'run':

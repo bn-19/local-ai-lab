@@ -5,6 +5,7 @@ const terminal=new Set(['ready','failed','cancelled','interrupted']);
 const scope='Whole-file revenue, average order value, order counts and product rankings. Profit needs cost data. Date, country and custom filters are not supported.';
 export function buildProgress(job,previous=0){
   if(job.status==='queued')return {phase:0,title:'Waiting for this Mac',description:'Your task is saved in the local queue. It starts when the device is available.',count:''};
+  if(job.payload?.strategy==='approved-sentences'&&!/Downloading|Installing|Preparing.*runtime/i.test(job.stage||'')){const saving=/Checking saved weights|Saving your tool/.test(job.stage||'');return {phase:saving?1:0,title:saving?'Saving your reply tool':'Checking the local model',description:saving?'Saving the original model and approved-sentence rules. No training is needed.':'Verifying the local setup you approved. Your messages are not training data.',count:'',progress:null};}
   let phase=previous,count='',title=phases[phase],description='Working on this Mac. You can stop safely.';
   // Worker log lines are diagnostics, never interface copy. Look back to the last known phase.
   for(const text of [...(job.events||[]).map(e=>e.summary),job.stage].filter(s=>typeof s==='string')){
@@ -20,6 +21,7 @@ export function buildProgress(job,previous=0){
     else if(/Downloading|Installing|Preparing.*runtime/i.test(text)){phase=0;title='Preparing this Mac';description='Setting up the local learning components you approved.';count='';}
     else if(/Verifying.*model|Checking.*runtime/i.test(text)){phase=0;title=phases[0];description='Checking the local files before learning starts.';count='';}
   }
+  if(job.payload?.profile==='email'){if(title===phases[0])description='Checking the local base model for your reply tool.';if(phase===1)description='Learning from synthetic practice replies, not your pasted emails.';description=description.replace('Your CSV','Your messages');}
   const match=count.match(/^(\d+) of (\d+) /);
   const completed=match?Number(match[1]):null,total=match?Number(match[2]):null;
   const progress=Number.isSafeInteger(completed)&&Number.isSafeInteger(total)&&total>0&&completed>=0&&completed<=total?{completed,total}:null;
@@ -28,6 +30,7 @@ export function buildProgress(job,previous=0){
 }
 export function buildOutcome(tool){
   if(tool?.status!=='ready'||!tool.binding||!['adapter','base'].includes(tool.selected)&&tool.selected!=='baseline')return null;
+  if(tool.recipeKind==='email'&&tool.evaluation?.strategy==='approved-sentences')return {title:'Your reply tool is ready',description:'The original local model and approved-sentence rules are saved. No training was needed. Review every reply.',scope:tool.scope};
   return {title:'Your tool is ready',description:tool.selected==='adapter'?'Your tool passed its checks and is ready to use.':'The tuned version did not pass all improvement checks, so your tool uses the original model.',scope};
 }
 // A small assembly instrument: motion acknowledges real state changes, never elapsed time.
@@ -120,6 +123,7 @@ export function toolBuildView(api,{onBusy=()=>{},onCreated=()=>{},onOpen=()=>{},
   const task=el('p',{class:'build-task'});
   const fileContext=el('p',{class:'build-file-context'});
   const contextHeader=el('header',{class:'build-context'},task,fileContext);
+  let currentPhases=phases;
   const steps=el('ol',{class:'build-phases','aria-label':'All creation steps'},...phases.map((label,i)=>el('li',{},el('span',{class:'build-step-number','aria-hidden':'true'},String(i+1)),el('span',{},label),el('span',{class:'build-step-state'},'Next'))));
   const allSteps=el('details',{class:'build-steps-disclosure'},el('summary',{},'View all steps'),steps);
   const stop=el('button',{type:'button',class:'secondary','data-action':'stop-build'},'Stop');
@@ -143,9 +147,9 @@ export function toolBuildView(api,{onBusy=()=>{},onCreated=()=>{},onOpen=()=>{},
     if(unknown){finished=true;onBusy(false);saved.focus({preventScroll:true});}
   }
   function reset(input,info){
-    generation++;clearTimeout(timer);jobId=taskId=null;body=input;context=info;lastPhase=0;stopRequested=stopSending=finished=polling=false;announceKey='';lastJob=null;
+    generation++;clearTimeout(timer);jobId=taskId=null;body=input;context=info;currentPhases=input?.kind==='email'?['Checking the local model','Saving your reply tool']:phases;steps.replaceChildren(...currentPhases.map((label,i)=>el('li',{},el('span',{class:'build-step-number','aria-hidden':'true'},String(i+1)),el('span',{},label),el('span',{class:'build-step-state'},'Next'))));lastPhase=0;stopRequested=stopSending=finished=polling=false;announceKey='';lastJob=null;
     panel.hidden=false;panel.dataset.state='working';motion('waiting');task.textContent=info.request||input?.request||'Sales reporting';fileContext.textContent=info.file?`${info.file} · On this Mac`:'On this Mac';
-    heading.textContent='Starting your tool';description.textContent='Saving your request on this Mac before learning begins.';count.textContent='';changed('starting:'+generation,'Getting ready');
+    heading.textContent='Starting your tool';description.textContent=input?.kind==='email'?'Saving your request on this Mac. No training is needed.':'Saving your request on this Mac before learning begins.';count.textContent='';changed('starting:'+generation,'Getting ready');
     for(const button of [open,retry,reconnect,edit,saved])button.hidden=true;
     stop.hidden=false;stop.textContent='Stop';stop.setAttribute('aria-disabled','false');allSteps.open=false;steps.querySelectorAll('li').forEach(node=>{node.dataset.state='waiting';node.removeAttribute('aria-current');node.querySelector('.build-step-state').textContent='Next';});
     onBusy(true);announce('starting','Starting your tool on this Mac.');focusStart();return generation;
@@ -193,7 +197,7 @@ export function toolBuildView(api,{onBusy=()=>{},onCreated=()=>{},onOpen=()=>{},
       if(job.cancel&&!stopRequested){stopRequested=true;stop.textContent='Stopping…';stop.setAttribute('aria-disabled','true');}
       if(stopRequested){motion('stopping');heading.textContent='Stopping…';description.textContent='Waiting for the local process to stop safely.';count.textContent='';changed('stopping','Waiting for a safe stop');}
       else{
-        const current=buildProgress(job,lastPhase);lastPhase=current.phase;motion(job.status==='queued'?'waiting':job.status==='running'?'active':'paused',current);heading.textContent=current.title;description.textContent=current.description;count.textContent=current.count;changed(job.status==='queued'?'queued':`step:${current.phase}:${current.title}:${current.description}`,job.status==='queued'?'Waiting to start':`Step ${current.phase+1} of ${phases.length}`);
+        const current=buildProgress(job,lastPhase);lastPhase=current.phase;motion(job.status==='queued'?'waiting':job.status==='running'?'active':'paused',current);heading.textContent=current.title;description.textContent=current.description;count.textContent=current.count;changed(job.status==='queued'?'queued':`step:${current.phase}:${current.title}:${current.description}`,job.status==='queued'?'Waiting to start':`Step ${current.phase+1} of ${currentPhases.length}`);
         steps.querySelectorAll('li').forEach((node,i)=>{node.dataset.state=job.status==='queued'?'waiting':i<lastPhase?'complete':i===lastPhase?'current':'waiting';if(job.status==='running'&&i===lastPhase)node.setAttribute('aria-current','step');else node.removeAttribute('aria-current');node.querySelector('.build-step-state').textContent=node.dataset.state==='current'?'Now':node.dataset.state==='complete'?'Done':'Next';});
         announce(`${job.status}:${current.phase}:${current.title}:${current.description}`,`${current.title}. ${current.description}`);
       }

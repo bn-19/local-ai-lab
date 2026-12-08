@@ -9,6 +9,8 @@ struct SetupView: View {
     let secondaryTitle: String?
     let secondaryAction: (() -> Void)?
     let busy: Bool
+    var additionalTitle: String? = nil
+    var additionalAction: (() -> Void)? = nil
 
     var body: some View {
         VStack(spacing: 18) {
@@ -28,6 +30,9 @@ struct SetupView: View {
                 if let primaryTitle, let primaryAction {
                     Button(primaryTitle, action: primaryAction).buttonStyle(.borderedProminent)
                 }
+            }
+            if let additionalTitle, let additionalAction {
+                Button(additionalTitle, action: additionalAction).buttonStyle(.link)
             }
         }
         .padding(48)

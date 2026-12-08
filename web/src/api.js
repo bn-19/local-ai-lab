@@ -25,9 +25,12 @@ function publishActivity(event) {
 }
 export class LocalAPI {
   constructor({ origin = globalThis.location?.origin, fetcher = globalThis.fetch } = {}) {
-    this.sameOrigin = origin === LOOPBACK;
+    this.loopback = origin==='http://127.0.0.1:4174'?origin:LOOPBACK;
+    this.sameOrigin = origin === this.loopback;
     this.fetcher = fetcher.bind(globalThis);
     this.token = '';
+    this.session = '';
+    this.needsSignIn = false;
     this.connected = false;
     this.controllers = new Set();
     this.activityTimer = null;
@@ -41,6 +44,9 @@ export class LocalAPI {
       const health = await this.request('/api/health');
       if (!health.machine || !health.runtimes) throw new Error('The companion returned an unsupported health response.');
       this.connected = true;
+      this.googleConfigured = this.sameOrigin && health.googleSignIn === true;
+      this.googleLinkAvailable = this.sameOrigin && typeof health.googleLinkAvailable === 'boolean' ? health.googleLinkAvailable : undefined;
+      this.needsSignIn = Boolean(health.accounts?.hasAccounts && !health.accounts.account);
       if (activityClient && activityClient !== this) activityClient.stopActivity();
       activityClient = this;
       publishActivity({ type: 'connected' });
@@ -48,7 +54,13 @@ export class LocalAPI {
       return health;
     } catch (error) { this.disconnect(); throw error; }
   }
+  acceptAccount(token) {
+    this.session = token; this.needsSignIn = false;
+    this.stopActivity();
+    this.startActivity();
+  }
   disconnect() {
+    this.session = ''; this.needsSignIn = false;
     this.stopActivity();
     if (activityClient === this) { activityClient = null; selectedTaskId = null; publishActivity({ type: 'disconnected' }); }
     this.token = ''; this.connected = false;
@@ -62,38 +74,61 @@ export class LocalAPI {
     this.activityGeneration++;
   }
   startActivity() {
-    if (!this.connected || !activityListeners.size || this.activityStarted) return;
+    if (!this.connected || this.needsSignIn || !activityListeners.size || this.activityStarted) return;
     this.activityStarted = true;
-    const generation = ++this.activityGeneration;
-    const poll = async () => {
-      let delay = 4000;
-      try {
-        const state = await this.request('/api/state', { timeout: 10000 });
-        if (generation !== this.activityGeneration || !this.connected) return;
-        publishActivity({ type: 'state', state });
-        if (state.jobs?.some(job => ['queued', 'running'].includes(job.status))) delay = 1000;
-      } catch {
-        if (generation !== this.activityGeneration || !this.connected) return;
-        publishActivity({ type: 'error' });
-      }
-      if (generation === this.activityGeneration && this.connected && activityListeners.size) this.activityTimer = setTimeout(poll, delay);
-    };
-    void poll();
+    this.pollInBackground();
   }
-  async request(path, { method = 'GET', body, headers = {}, timeout = 30000 } = {}) {
+  pollInBackground() {
+    void this.refreshActivity().catch(() => {}); // The activity listener receives the error.
+  }
+  async refreshActivity() {
+    clearTimeout(this.activityTimer);
+    this.activityTimer = null;
+    const generation = ++this.activityGeneration;
+    let delay = 4000;
+    try {
+      const state = await this.request('/api/state', { timeout: 10000 });
+      if (generation === this.activityGeneration) {
+        publishActivity({ type: 'state', state });
+        for (const job of state.jobs || []) {
+          if (job.status === 'running' || job.status === 'queued') {
+            delay = Math.min(delay, job.kind === 'conversation-turn' ? 500 : 1000);
+          }
+        }
+      }
+      return state;
+    } catch (error) {
+      if (generation === this.activityGeneration) publishActivity({ type: 'error' });
+      throw error;
+    } finally {
+      if (generation === this.activityGeneration && this.connected && activityListeners.size) {
+        this.activityTimer = setTimeout(() => this.pollInBackground(), delay);
+      }
+    }
+  }
+  async request(path, { method = 'GET', body, headers = {}, timeout = 30000, archive = false } = {}) {
     if (!/^\/api\/[a-zA-Z0-9_/?=&.%:-]+$/.test(path)) throw new Error('Unsupported local API path.');
     if (!this.token) throw new Error('Connect your local companion first.');
     const controller = new AbortController(); this.controllers.add(controller);
     const timer = setTimeout(() => controller.abort(), timeout);
     try {
-      const response = await this.fetcher(`${LOOPBACK}${path}`, {
-        method, body, headers: { ...headers, ...(this.token ? { Authorization: `Bearer ${this.token}` } : {}) },
-        signal: controller.signal, cache: 'no-store', credentials: 'omit', redirect: 'error',
+      const response = await this.fetcher(`${this.loopback}${path}`, {
+        method, body, headers: { ...headers, ...(this.token ? { Authorization: `Bearer ${this.token}` } : {}),
+          ...(this.session ? { 'X-Local-Lab-Session': this.session } : {}) },
+        signal: controller.signal, cache: 'no-store', credentials: this.sameOrigin ? 'same-origin' : 'omit', redirect: 'error',
         ...(!this.sameOrigin ? { targetAddressSpace: 'loopback' } : {})
       });
+      if (archive && response.ok && response.headers.get('content-type') === 'application/vnd.local-lab.workspace')
+        return await response.blob();
       if (!response.headers.get('content-type')?.includes('application/json')) throw new Error('Local companion API is unavailable. Start it and try connecting again.');
       const result = await response.json();
-      if (!response.ok) throw new Error(result.error || `Local request failed (${response.status}).`);
+      if (response.status === 401 && this.connected && !this.needsSignIn && !path.startsWith('/api/accounts/') && path !== '/api/health') {
+        this.stopActivity();
+        this.session = '';
+        this.needsSignIn = true;
+        publishActivity({ type: 'account-locked' });
+      }
+      if (!response.ok) throw Object.assign(new Error(result.error || `Local request failed (${response.status}).`), {status:response.status});
       return result;
     } catch (error) {
       if (error.name === 'AbortError') throw new Error('The local request stopped or timed out. Check the companion before retrying.');
@@ -101,7 +136,19 @@ export class LocalAPI {
       throw error;
     } finally { clearTimeout(timer); this.controllers.delete(controller); }
   }
-  get(path) { return this.request(path); }
+  get(path) {
+    // A newly submitted job should set the next poll from the state we just read.
+    if (path === '/api/state' && this.activityStarted) return this.refreshActivity();
+    return this.request(path);
+  }
   post(path, data = {}) { return this.request(path, { method: 'POST', body: JSON.stringify(data), headers: { 'Content-Type': 'application/json' } }); }
-  upload(file) { const csv=/\.csv$/i.test(file.name); return this.request(csv?'/api/datasets':'/api/files', { method: 'POST', body: file, headers: { 'Content-Type': csv?'text/csv':'application/octet-stream', 'X-Filename': encodeURIComponent(file.name) }, timeout: 300000 }); }
+  exportWorkspace(passphrase) {
+    return this.request('/api/workspace/export', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ passphrase }), timeout: 300000, archive: true });
+  }
+  restoreWorkspace(file, passphrase) {
+    return this.request('/api/workspace/restore', { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' },
+      body: new Blob([JSON.stringify(passphrase), '\n', file]), timeout: 300000 });
+  }
+  upload(file,{trend=false}={}) { const csv=/\.csv$/i.test(file.name); return this.request(csv?(trend?'/api/trends/datasets':'/api/datasets'):'/api/files', { method: 'POST', body: file, headers: { 'Content-Type': csv?'text/csv':'application/octet-stream', 'X-Filename': encodeURIComponent(file.name) }, timeout: 300000 }); }
 }

@@ -1,6 +1,6 @@
 # PDF summarization acceptance
 
-Status on 2026-10-31: **short whole-document summary and useful follow-up pass; multi-excerpt summarization is not ready**. Final v4 supplies the complete short source directly and passes all five independent fact groups. Its follow-up correctly answers a source-supported question and acknowledges missing cost information. The longer document still fails its evidence check and publishes no summary. Earlier failures are preserved below. No browser session has been started. This acceptance covers a science-club briefing and a planning-meeting briefing, outside CSV analytics and candy recognition.
+Status on 2026-10-31: **short whole-document summary and useful follow-up pass; multi-excerpt summarization is not ready**. Final v4 supplies the complete short source directly and passes all five independent fact groups. Its follow-up correctly answers a source-supported question and acknowledges missing cost information. The longer document still fails its evidence check and publishes no summary. Earlier failures are preserved below. No browser session has been started. This acceptance covers a science-club briefing and a planning-meeting briefing.
 
 ## Public sources and provenance
 

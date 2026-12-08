@@ -2,11 +2,15 @@
 
 ## Physical scene and theme
 
-A person sits at a kitchen table in daylight, opening a work file and wanting a quick, understandable result. Use a light cool-gray workspace with dark readable text and a restrained blue action color.
+A person brings a question, a draft, an idea or a file. Follow the Mac’s light or dark appearance. Give the request and the resulting work room to stand out.
 
 ## Layout
 
-A compact navigation rail and one coherent task surface. Creating reusable tools is primary. Initial setup asks for the purpose and a selected CSV; column mapping is disclosed unless required. Review shows purpose, filename, actual expected downloads and file handling before Create tool. Technical selection and training evidence are under Details.
+A compact navigation rail holds destinations and the local connection. The connected app opens to Conversation when supported. The composer accepts an ordinary text request. Show shortcuts for the workflows the connected companion supports, and make task-specific inputs available when needed. Recent work reopens conversations, documents and reports. A saved monthly report can be reused directly with another CSV.
+
+For a monthly report, show the source filename and question, then group the mapping into Dates and Measure. Put the actual download status and Stop near the top. A person can confirm the CSV columns during setup. Preserve their edits when model suggestions arrive. Above the exact monthly table, show the report period, total, included row count, chart and save action. A missing month stays a gap. Default a reusable tool to dates from the next CSV and offer a fixed range under Reuse settings.
+
+On Create a tool, initial setup asks for the purpose and a selected CSV. Disclose column mapping when needed. Review shows the purpose, filename, expected downloads and file handling. Technical selection and training evidence are under Details.
 
 Create immediately replaces setup in place with current on-device progress and a stable Stop control, including while the creation acknowledgement or queue is pending. Use four real phases: check the starting model, learn from examples, test the result, save. Show counts only when backend state supplies a phase-local count. No overall completion bar or guessed ETA. Replace raw worker text with a bounded plain-language phase; retain the raw evidence under Details.
 
@@ -14,7 +18,16 @@ Ready leads to Open saved tool. Stopped, interrupted, failed and disconnected st
 
 ## Color tokens
 
-Use OKLCH: background oklch(.98 .003 245), surface oklch(.997 .002 245), text oklch(.27 .018 245), muted oklch(.49 .018 245), border oklch(.89 .009 245), accent oklch(.46 .085 245), accent-soft oklch(.94 .025 245). Amber is reserved for caution.
+Use the paired system-appearance tokens in `web/src/styles.css`. Light mode uses a near-white canvas and steel blue actions. Dark mode uses charcoal surfaces and a pale blue accent. Amber is reserved for caution. Text and native controls adapt along with the window.
+
+## Appllama design references
+
+| Reference | Screen IDs in Appllama | Pattern used in Local Lab |
+| --- | --- | --- |
+| Claude, Home and Add to Chat | `6473753684/oth_4xxu2`, `6473753684/oth_vtujo` | Group the prompt and optional input sources into one composer. |
+| Notion, Workspace Home and source picker | `1232780281/oth_m32gb`, `1232780281/oth_b92te` | Bring recent work within reach and keep attachment choices next to the task. |
+| Goodbudget, Income vs Spending | `471112395/oth_wa746` | Pair the chart with exact figures in the same report. |
+| Budget, Net Worth Trend | `1525179720/oth_nyywf` | Put the period and headline value where the reader first looks. |
 
 ## Typography and shape
 

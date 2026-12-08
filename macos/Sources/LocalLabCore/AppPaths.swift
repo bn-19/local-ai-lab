@@ -8,6 +8,7 @@ public struct AppPaths: Sendable, Equatable {
     }
 
     public static func live(fileManager: FileManager = .default) throws -> AppPaths {
+        _ = try RuntimePorts.live()
         // Explicit developer isolation. Never repoint an existing installation during testing.
         if let isolated = ProcessInfo.processInfo.environment["LOCAL_LAB_DEVELOPMENT_SUPPORT"] {
             guard isolated.hasPrefix("/"), isolated.count > 1 else {

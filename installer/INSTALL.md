@@ -12,7 +12,9 @@ Requires macOS 14 or later, an internet connection, and an Apple Silicon Mac run
 4. Open the local UI address printed in Terminal, or explicitly accept its browser-opening prompt. Use your private `.local-lab/pairing-token` to connect this Mac. Model setup is a separate explicit action in the app.
 5. Press Control-C in that Terminal or double-click **Stop.command**. Only the process groups created by this launcher are stopped; saved work and models remain.
 
-The installer verifies pinned SHA-256 hashes for the bundled source, Node (if needed), and the complete official Ollama runtime. It installs locked npm dependencies and builds the web app. Network speed and dependency installation determine first-install time; model download and tuning time are additional and depend on your selection and Mac. No model is downloaded by the installer, and it does not automatically delete models.
+The installer verifies pinned SHA-256 hashes for the bundled source, Node (if needed), and the complete official Ollama runtime. It installs locked npm dependencies and builds the web app. Pass `--prepare-chat` to start the optional Qwen3 4B download during installation. The next workspace startup resumes the transfer and verifies the model. The default command installs the runtime only.
+
+For a downloaded **Local Lab Chat Pack**, pass `--chat-pack "/absolute/path/to/Local Lab Chat Pack"`. The installer verifies and imports the public model and runner archives. You can delete the pack after installation.
 
 For a different destination, run `/bin/bash /path/to/Install.command --dest "/absolute/new/folder" --no-launch`. Existing destinations, including empty folders and symlinks, are refused. Installation never starts services automatically. To update, choose a new destination; automatic migration and uninstallation are not provided.
 

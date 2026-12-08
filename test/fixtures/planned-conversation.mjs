@@ -1,0 +1,62 @@
+import assert from 'node:assert/strict';
+import { mock } from 'node:test';
+const store = {};
+let cached = false;
+const model = { id:'local-coder', digest:'fixture', runtime:'ollama', context:8192 };
+const starter={id:'starter-chat',runtime:'mlx',revision:'a'.repeat(40),context:8192};
+let selection=model;
+mock.module('../../lib/actors.mjs',{namedExports:{state:async()=>store,save:async(k,v)=>{store[k]=v;}}});
+mock.module('../../lib/quarter-sales.mjs',{namedExports:{salesColumns:()=>{},salesPeriods:()=>{}}});
+mock.module('../../lib/tool-artifacts.mjs',{namedExports:{trainingModel:{repository:starter.id,revision:starter.revision}}});
+mock.module('../../lib/general-conversation.mjs',{namedExports:{
+  generalSetup: async (request,bound) => {assert.match(request,/Python/);if(bound)assert.deepEqual(bound,selection);
+    return {model:selection,downloadGB:cached?0:1,modelCached:cached,runtimeReady:true};},generalTurn:async()=>{},
+}});
+const {conversationPlan,queueConversation}=await import('../../lib/conversations.mjs');
+const id=crypto.randomUUID(),request='Write a Python function.';
+const {plan}=await conversationPlan({request});
+const turn={kind:'general',request,allowSetup:false,turnId:crypto.randomUUID(),mode:'respond',parent:null,planKey:plan.key};
+let count=0;
+const enqueue=async(kind,taskId,payload)=>{
+  const job={kind,taskId,payload,id:crypto.randomUUID(),status:'queued'};
+  store['job:'+job.id]=job;count++;return job;
+};
+await assert.rejects(queueConversation(id,turn,enqueue),/Approve the local download/);
+assert.equal(store['task:'+id],undefined);
+cached=true;
+await assert.rejects(queueConversation(id,{...turn,allowSetup:true},enqueue),/setup changed/);
+const current=await conversationPlan({request});
+const approved={...turn,planKey:current.plan.key};
+const job=await queueConversation(id,approved,enqueue);
+assert.equal((await queueConversation(id,approved,enqueue)).id,job.id);
+assert.equal(count,1);assert.equal(store['task:'+id].taskPlan.key,current.plan.key);
+assert.deepEqual((await conversationPlan({taskId:id,request:'retry'})).model, model);
+const firstTask = store['task:' + id];
+firstTask.turns = [{ id: approved.turnId }];
+firstTask.prepared = { selected: 'baseline' };
+store['job:' + job.id].status = 'ready';
+store['job:' + crypto.randomUUID()] = { taskId: id, kind: 'model-check', status: 'running', payload: {} };
+const next = await queueConversation(id, { ...approved, turnId: crypto.randomUUID(), parent: approved.turnId, request: 'Change the example.' }, enqueue);
+assert.equal(next.payload.parent, approved.turnId);
+
+const {queueChatSetup}=await import('../../lib/chat-setup.mjs');
+const setupJob=await queueChatSetup(enqueue);
+assert.equal((await queueChatSetup(enqueue)).id,setupJob.id);
+assert.equal((await conversationPlan({request})).setupJobId,undefined); // separate Ollama model
+selection=starter;cached=false;
+const pending=await conversationPlan({request});
+assert.equal(pending.setupJobId,setupJob.id);
+const joined={...turn,turnId:crypto.randomUUID(),planKey:pending.plan.key,setupJobId:setupJob.id};
+await assert.rejects(queueConversation(crypto.randomUUID(),{...joined,setupJobId:crypto.randomUUID()},enqueue),/setup changed/);
+const waiting=await queueConversation(crypto.randomUUID(),joined,enqueue);
+assert.equal(waiting.payload.allowSetup,false);
+assert.equal(waiting.payload.setupJobId,setupJob.id);
+setupJob.status='cancelled';
+const {runConversation}=await import('../../lib/conversations.mjs');
+await assert.rejects(runConversation(waiting,new AbortController().signal,()=>{}),/setup did not finish/);
+assert.equal((await conversationPlan({request})).setupJobId,undefined);
+setupJob.status='ready';cached=true;
+const completed=await conversationPlan({request});
+assert.equal(completed.plan.key,pending.plan.key); // completion between preview and submit
+assert.equal((await queueConversation(crypto.randomUUID(),joined,enqueue)).payload.setupJobId,setupJob.id);
+cached=false;assert.equal((await conversationPlan({request})).setupJobId,undefined); // weights released

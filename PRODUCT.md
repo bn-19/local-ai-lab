@@ -6,11 +6,28 @@ product
 
 ## Users
 
-Nontechnical people using a personal computer for day-to-day work. They describe a task, supply selected files and want a useful local AI workflow without learning model formats or training infrastructure. The initial team combines industrial engineering and ML/statistics/software experience.
+People who want to use AI on their own computer for professional or everyday work. They know the job they want done and can describe it in their own words. The initial team combines industrial engineering and ML/statistics/software experience.
 
 ## Product Purpose
 
-Help people select, install, evaluate and tune open-source local models for their own tasks. The working web app creates CSV dashboards with a local model and trusted calculations. Retail reporting, prompt evaluation and experimental adapter training are separate optional workflows. Candy recognition is planned. General task support is the product direction; only implemented recipes may be advertised as supported. Hosted pages pair explicitly with the local companion.
+Let people describe a process in their own words and carry it out with a suitable local model. Local Lab should understand the outcome, determine hardware and software requirements, acquire the model, adapt it to the work and keep it available in a familiar conversation.
+
+## Intended task flow
+
+1. The person describes the outcome they want and supplies any material the job itself needs, such as a spreadsheet to analyze or an email to answer.
+2. Before downloading, Local Lab checks the required capability against available runners, memory, disk and cached model identities. The person approves the proposed download. A local model then interprets open-ended requests into an outcome, deliverable and constraints.
+3. The chat configures inference for the request and available context. Explicit bullet counts, word limits and JSON output can be checked directly and repaired. With examples of repeatable answers and a compatible MLX model, the person can also train and compare weights on this Mac.
+4. The person can continue a general chat past 40 exchanges with the same model or adapter. When the complete conversation no longer fits, the app keeps recent exchanges and retrieves relevant passages from earlier in that chat. Open **Context from this chat** to inspect the words supplied from either speaker.
+
+The default conversation accepts new subjects without adding a workflow for each. Model choices come from the reviewed catalog and managed runtimes. Specialized runners handle capabilities such as image generation, retrieval of public sources, and calculations from an attached CSV. Tasks requiring other tools or modalities need further runner support.
+
+After the first general reply, the Device queue checks installed base models on synthetic examples for the relevant capability. The checks measure exact results, format and multi-turn corrections. New conversations use the scores for the tested model revision and runtime. The Mac share sheet lets a person take a specific answer into another app of their choice.
+
+For quarterly product sales, a person attaches a sales CSV and asks which product sold the most last quarter. The Mac prepares a pinned local model and compares its original and tuned weights on ten held-out questions about ranking, comparisons and unsupported requests. A candidate must pass every check before the first answer. DuckDB calculates net units from the file. A follow-up can compare the same leaders with the preceding calendar quarter.
+
+A monthly reporting question entered with a new CSV opens the monthly definition for review. The person can save the confirmed rules and apply them to subsequent exports from Tools & tasks.
+
+The quarterly workflow uses a predefined model and evaluation set. General weight tuning uses user-provided reference answers. Broader model discovery and evaluation of open-ended quality remain future work. Picture conversations select a pinned Stable Diffusion 1.5 checkpoint on compatible Macs. Before the first picture, Local Lab checks generation and editing on a separate example. A follow-up uses the preceding saved picture and scene description.
 
 ## Brand Personality
 

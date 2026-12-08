@@ -6,11 +6,82 @@ export class Project extends Actor {
   async read(): Promise<string> {
     return this.state;
   }
+  async eraseAccount(): Promise<string> {
+    const records=JSON.parse(this.state);
+    if(Object.entries<any>(records).some(([key,value])=>key.startsWith('job:') && ['queued','running'].includes(value.status)))throw Error('Wait for account jobs to finish.');
+    // Keep the release journal and its references only while files still need cleanup.
+    this.state = records.accountDeletion
+      ? JSON.stringify(Object.fromEntries(Object.entries(records).filter(([key]) => key.startsWith('storageRef:') || key === 'accountDeletion')))
+      : '{}';
+    return 'ok';
+  }
   async put(key: string, value: string): Promise<string> {
     const state = JSON.parse(this.state);
-    state[key] = JSON.parse(value);
+    const next = JSON.parse(value);
+    const taskId = key.startsWith('task:') ? key.slice(5) : key.startsWith('job:') ? next?.taskId : null;
+    if (taskId && state['forgottenChat:' + taskId]) throw Error('This conversation was deleted.');
+    state[key] = next;
     this.state = JSON.stringify(state);
     return this.state;
+  }
+  // A restore publishes every record and its receipt in one persisted assignment.
+  // Clearing the ticket also fences a delayed commit after rollback or restart.
+  async workspaceRestore(action: string, ticket: string, receipt: string, input: string): Promise<string> {
+    const state = JSON.parse(this.state), key = 'workspaceImport:' + receipt;
+    if (state[key]) return 'committed';
+    if (action === 'begin') {
+      state.workspaceImportPending = ticket;
+    } else if (action === 'abort') {
+      if (state.workspaceImportPending !== ticket) return 'aborted';
+      delete state.workspaceImportPending;
+    } else if (action === 'commit' && state.workspaceImportPending === ticket) {
+      for (const [name, record] of Object.entries(JSON.parse(input))) {
+        if (Object.hasOwn(state, name) && !/^(modelMemory:|selectedAdapter:|storageRef:|recipe$)/.test(name))
+          throw Error('Workspace record already exists.');
+        state[name] = record;
+      }
+      state[key] = true;
+      delete state.workspaceImportPending;
+    } else throw Error('Workspace restore ticket is no longer active.');
+    this.state = JSON.stringify(state);
+    return action === 'commit' ? 'committed' : action === 'abort' ? 'aborted' : 'pending';
+  }
+  async forgetConversation(id: string): Promise<string> {
+    const records = JSON.parse(this.state);
+    if (records['task:' + id]?.kind !== 'conversation') throw Error('Conversation not found');
+    for (const [key, record] of Object.entries<any>(records)) {
+      if (!key.startsWith('job:') || record.taskId !== id) continue;
+      if (['queued', 'running'].includes(record.status)) throw Error('Wait for this conversation’s job to finish.');
+      delete records[key];
+    }
+    delete records['task:' + id];
+    records['forgottenChat:' + id] = true;
+    this.state = JSON.stringify(records);
+    return 'ok';
+  }
+  // Model review and confirmed arithmetic can finish in either order.
+  async updateTrend(id: string, input: string): Promise<string> {
+    const s = JSON.parse(this.state), task = s['task:' + id], update = JSON.parse(input);
+    if (task?.kind !== 'trend') throw Error('Trend task unavailable');
+    if (update.review) {
+      task.trendReview = update.review;
+      if (!task.trendResult && !task.error) task.status = 'review';
+    } else if (update.result) {
+      const result = update.result;
+      if (result.taskId !== id) throw Error('Trend result belongs to another task');
+      s['trendResult:' + result.jobId] = result;
+      Object.assign(task, {trendResult:result, status:'ready', error:null});
+    } else if (['trend-plan','trend-calculate'].includes(update.kind) && ['failed','cancelled','interrupted'].includes(update.status)) {
+      if (update.kind === 'trend-plan' && task.trendDraft?.confirmedOperation === 'monthly-sum') {
+        // The job records the model error. The confirmed report is independent.
+        if (!task.trendResult && !task.error) task.status = 'review';
+      } else {
+        task.status = update.status;
+        task.error = update.error;
+      }
+    } else throw Error('Invalid trend task update');
+    this.state = JSON.stringify(s);
+    return JSON.stringify(task);
   }
   async routeJob(id: string, input: string): Promise<string> {
     const s = JSON.parse(this.state), job = s['job:' + id];
@@ -34,8 +105,8 @@ export class Device extends Actor {
     const s = JSON.parse(this.state),
       job = JSON.parse(input);
     if (
-      ![...s.queue, ...s.history, ...(s.active ? [s.active] : [])].some(
-        (j) => j.id === job.id,
+      ![...s.queue, ...s.history, s.active, s.activeReport].some(
+        (j) => j?.id === job.id,
       )
     ) {
       s.queue.push({ ...job, status: "queued" });
@@ -44,16 +115,22 @@ export class Device extends Actor {
     }
     return this.state;
   }
-  async reserve(executor: string, attempt: string): Promise<string> {
+  async reserve(executor: string, attempt: string, reportOnly = false): Promise<string> {
     const s = JSON.parse(this.state);
-    if (s.active)
-      return s.active.attempt === attempt ? JSON.stringify(s.active) : "null";
-    const index = s.queue.findIndex(
-      (j) => !j.notBefore || j.notBefore <= Date.now(),
-    );
+    const slot = reportOnly ? 'activeReport' : 'active';
+    if (s[slot]) return s[slot].attempt === attempt ? JSON.stringify(s[slot]) : "null";
+    const eligible = j => {
+      // Only these bounded, deterministic DuckDB operations can overlap a model job.
+      const confirmedReport = j.kind === 'trend-calculate' &&
+        ((j.payload?.fromCsv === true && j.payload.confirmedOperation === 'monthly-sum') || typeof j.payload?.reuseToolId === 'string');
+      return confirmedReport === reportOnly && (!j.notBefore || j.notBefore <= Date.now());
+    };
+    // A waiting conversation gets the device before an idle model check.
+    let index = s.queue.findIndex(j => j.kind !== 'model-check' && eligible(j));
+    if (index < 0) index = s.queue.findIndex(eligible);
     if (index < 0) return "null";
     const [job] = s.queue.splice(index, 1);
-    s.active = {
+    s[slot] = {
       ...job,
       executor,
       attempt,
@@ -62,45 +139,64 @@ export class Device extends Actor {
       cancel: false,
     };
     this.state = JSON.stringify(s);
-    return JSON.stringify(s.active);
+    return JSON.stringify(s[slot]);
   }
   async finish(attempt: string, result: string): Promise<string> {
     const s = JSON.parse(this.state);
-    if (!s.active || s.active.attempt !== attempt) {
+    const slot = s.activeReport?.attempt === attempt ? 'activeReport' : 'active';
+    if (!s[slot] || s[slot].attempt !== attempt) {
       if (s.history.some((j) => j.attempt === attempt)) return this.state;
       throw new Error("Stale attempt fenced");
     }
     s.history = [
       ...s.history,
-      { ...s.active, ...JSON.parse(result), finishedAt: Date.now() },
+      { ...s[slot], ...JSON.parse(result), finishedAt: Date.now() },
     ].slice(-200);
-    s.active = null;
+    s[slot] = null;
     this.state = JSON.stringify(s);
     return this.state;
   }
   async cancel(id: string): Promise<string> {
     const s = JSON.parse(this.state);
     if (s.active?.id === id) s.active = { ...s.active, cancel: true };
+    if (s.activeReport?.id === id) s.activeReport = { ...s.activeReport, cancel: true };
     const pending = s.queue.filter((j) => j.id === id);
     s.queue = s.queue.filter((j) => j.id !== id);
     s.history = [
       ...s.history,
       ...pending.map((j) => ({ ...j, status: "cancelled" })),
       // Fence delivery that arrives after cancellation but before enqueue.
-      ...(!pending.length && s.active?.id !== id && !s.history.some(j => j.id === id) ? [{id,status:'cancelled'}] : []),
+      ...(!pending.length && s.active?.id !== id && s.activeReport?.id !== id && !s.history.some(j => j.id === id) ? [{id,status:'cancelled'}] : []),
     ].slice(-200);
     this.state = JSON.stringify(s);
     return this.state;
   }
+  async forgetAccount(ownerId: string): Promise<string> {
+    const s=JSON.parse(this.state);
+    const matches=(job:any)=>job && (job.accountId??'analytics')===ownerId;
+    if([s.active,s.activeReport,...s.queue].some(matches))throw Error('Wait for account jobs to finish.');
+    s.history=s.history.filter((job:any)=>!matches(job));
+    this.state=JSON.stringify(s);
+    return 'ok';
+  }
+  async forgetConversation(ownerId: string, taskId: string): Promise<string> {
+    const s = JSON.parse(this.state);
+    const matches = (job: any) => job?.taskId === taskId && (job.accountId ?? 'analytics') === ownerId;
+    if ([s.active, s.activeReport, ...s.queue].some(matches)) throw Error('Wait for this conversation’s job to finish.');
+    s.history = s.history.filter((job: any) => !matches(job));
+    this.state = JSON.stringify(s);
+    return 'ok';
+  }
   // Caller must prove the owning executor stopped. No timeout steals an active GPU job.
   async reconcile(executor: string): Promise<string> {
     const s = JSON.parse(this.state);
-    if (s.active?.executor === executor) {
+    for (const slot of ['active','activeReport']) {
+      if (!s[slot] || s[slot].executor !== executor) continue;
       s.history = [
         ...s.history,
-        { ...s.active, status: "interrupted", finishedAt: Date.now() },
+        { ...s[slot], status: "interrupted", finishedAt: Date.now() },
       ].slice(-200);
-      s.active = null;
+      s[slot] = null;
       this.state = JSON.stringify(s);
     }
     return this.state;

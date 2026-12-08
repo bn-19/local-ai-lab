@@ -41,9 +41,9 @@ Supabase remains an optional read-only shared catalog when explicitly configured
 
 ## General CSV workflow
 
-Upload a CSV, describe the question, confirm its measure/group/date/filter columns, review a compatible model and run the task. No special column names or candy dataset are required. Every normal CSV gets the same dashboard and follow-up controls. Chart statistics use calculated values and do not infer percentage units from a column name.
+Upload a CSV, describe the question, confirm its measure/group/date/filter columns, review a compatible model and run the task. Every normal CSV gets the same dashboard and follow-up controls. Chart statistics use calculated values and do not infer percentage units from a column name.
 
-The old candy/retail adapter experiments remain available only with `?experimental=reporting`; they are specific reviewed recipes, not generic training for an arbitrary CSV. Normal dashboards do not automatically enable them. A generic CSV cannot be silently treated as retail training data.
+For a repeatable monthly report, confirm the rules once and save them for a compatible CSV. [CSV trends](CSV_TRENDS.md)
 
 ## Verification
 
@@ -62,4 +62,4 @@ Using the public [UCI Bike Sharing](https://archive.ics.uci.edu/dataset/275/bike
 | Device actor | Duplicate delivery, exclusive reservation, stale completion fencing, cancellation-before-delivery and alarms passed |
 | Native source updater | Preservation, hash/dependency failures, cancellation and post-transfer rollback passed |
 
-The native update preserved all three existing saved tasks and all nine model files with unchanged sizes/inodes; it paired without a cloud setup prompt and completed the same non-candy CSV workflow through the local queue. The updater CLI resource-path regression and rollback checks passed. Historical hackathon acceptance reports describe older versions and remain unchanged.
+The native update preserved all three existing saved tasks and all nine model files with unchanged sizes/inodes; it paired without a cloud setup prompt and completed the same CSV workflow through the local queue. The updater CLI resource-path regression and rollback checks passed.

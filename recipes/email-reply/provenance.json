@@ -1,0 +1,32 @@
+{
+  "schemaVersion": 1,
+  "source": "authored synthetic examples; no inbox data",
+  "frozenBeforeHoldoutRead": true,
+  "trainingParameters": {
+    "iterations": 32,
+    "learningRate": 0.0001,
+    "batchSize": 2,
+    "loraLayers": 8,
+    "loraRank": 8,
+    "maxSequenceLength": 512,
+    "seed": 7,
+    "outputTokenLimit": 384,
+    "inputTokenLimit": 4096
+  },
+  "files": {
+    "train": {
+      "count": 48,
+      "sha256": "25ac93ae2c6bf73c3ff140091b401534e58b4fa043c90497b15f3a48baf663c9"
+    },
+    "valid": {
+      "count": 16,
+      "sha256": "1fa01b8688cb2ec2b7e3bd9b89597b771ac0a5fc71d951107c6056451df755e1"
+    }
+  },
+  "preflight": {
+    "maximumTrainingTokensMeasured": 217,
+    "all64FullAssistantTargetsSupervised": true,
+    "basis": "Pinned local tokenizer; exact no-thinking ChatDataset prompt-mask formatting; train/dev only, no holdout used"
+  },
+  "holdoutSHA256": "c12daab45c0f11fde8a370edd796fe39ef3455cb18e5db1d4e039de1264487c5"
+}

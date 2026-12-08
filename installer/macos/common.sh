@@ -5,14 +5,17 @@ require_tools(){ local tool; for tool in "$@"; do command -v "$tool" >/dev/null 
 check_platform(){ [ "$(uname -s)" = Darwin ] || fail 'Requires macOS 14 or later.'; [ "$(uname -m)" = arm64 ] || fail 'Requires Apple Silicon in a native (not Rosetta) Terminal.'; local version; version=$(sw_vers -productVersion); [ "${version%%.*}" -ge 14 ] || fail 'Requires macOS 14 or later.'; }
 json_value(){ /usr/bin/plutil -extract "$2" raw -o - "$1"; }
 check_hash(){ local actual; [[ "$2" =~ ^[a-f0-9]{64}$ ]] || fail 'Invalid checksum metadata'; actual=$(shasum -a 256 "$1"); actual=${actual%% *}; [ "$actual" = "$2" ] || fail "Checksum mismatch: $(basename "$1"). Nothing installed."; }
-check_archive(){ local entry listing; listing=$(tar -tzf "$1") || fail 'Cannot inspect archive'; [ -n "$listing" ] || fail 'Empty archive'; while IFS= read -r entry; do case "$entry" in /*|..|../*|*/../*|*/..) fail 'Unsafe archive path';; esac; done <<< "$listing"; }
-download(){ case "$1" in https://nodejs.org/dist/v22.23.4/node-v22.23.4-darwin-arm64.tar.gz|https://github.com/ollama/ollama/releases/download/v0.40.13/ollama-darwin.tgz) ;; *) fail 'Unapproved download URL';; esac; curl --fail --location --proto '=https' --proto-redir '=https' --tlsv1.2 --retry 2 --connect-timeout 20 --max-time 600 --output "$2" "$1"; check_hash "$2" "$3"; check_archive "$2"; }
+check_entry_path(){ case "$1" in /*|..|../*|*/../*|*/..) fail 'Unsafe archive path';; esac; }
+check_archive(){ local entry listing; listing=$(tar -tzf "$1") || fail 'Cannot inspect archive'; [ -n "$listing" ] || fail 'Empty archive'; while IFS= read -r entry; do check_entry_path "$entry"; done <<< "$listing"; }
+check_download_url(){ case "$1" in https://nodejs.org/dist/v22.23.4/node-v22.23.4-darwin-arm64.tar.gz|https://github.com/ollama/ollama/releases/download/v0.40.13/ollama-darwin.tgz) ;; *) fail 'Unapproved download URL';; esac; }
 # Version-specific layouts: validate before extraction; reject special files and
 # every link except the official runtime's known in-tree relative links.
 check_layout(){
  local archive=$1 kind=$2 entry listing
  listing=$(tar -tzf "$archive") || fail 'Cannot inspect archive layout'
+ [ -n "$listing" ] || fail 'Empty archive'
  while IFS= read -r entry; do
+  check_entry_path "$entry"
   case "$kind:$entry" in
    source:local-ai-lab/|source:local-ai-lab/*) ;;
    node:node-v22.23.4-darwin-arm64/|node:node-v22.23.4-darwin-arm64/*) ;;
