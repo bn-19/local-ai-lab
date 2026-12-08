@@ -21,7 +21,7 @@ Review covered production integration, model download consent, account scoping, 
 
 The Mac package uses the established ad-hoc signing workflow. Developer ID signing and notarization are not configured. Google linking has local signed-token tests but live Google login requires a configured Desktop OAuth client and consenting test account. A second physical Mac and the quarantined-download first-open path remain unmeasured. No Chrome session was launched or attached for this release.
 
-The final release version, production PR/merge, deployed revision and published package verification are pending. Do not treat these checks as evidence that the release is already published.
+The hosted conversation workspace shipped in [PR #18](https://github.com/bn-19/local-ai-lab/pull/18). The integrated source passed 295 tests with one skip and the production assets matched the tested web build. These checks do not verify a newly published Mac installer.
 
 ## December 8 integration
 
