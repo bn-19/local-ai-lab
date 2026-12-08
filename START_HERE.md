@@ -4,7 +4,7 @@ Open **Conversation** and describe what you want to accomplish. Local Lab checks
 
 ## Reviewing the project
 
-1. Read the [README](README.md) for the available Mac download and the workflows in development.
+1. Read the [README](README.md) for the available Mac download and the current source features.
 2. For the earlier v0.7 public release, follow the [Mac installation and CSV walkthrough](README.md#try-csv-analysis-on-your-mac). The native app starts and pairs its own local companion.
 3. Inspect [the local API](docs/LOCAL_API_CONTRACT.md), [Activity evidence](docs/ACTIVITY.md) and [reusable tools](docs/REUSABLE_TOOLS.md) for how work is performed and saved.
 4. Use [the run guide](docs/IMPLEMENTATION.md) and [dataset sources](docs/DATASETS.md) to reproduce an analysis.
@@ -15,4 +15,4 @@ Read [AGENTS.md](AGENTS.md), then follow the README's setup and validation comma
 
 Keep one authoritative heavy-job queue in the Terse Device actor. Preserve originals and keep files, weights, credentials and generated results in ignored local storage. Validate model outputs before executing bounded tools. Obtain session-specific approval before any Chrome automation.
 
-Reviewed recipes supply the models and evaluation cases. Quarterly sales, email, picture generation, research and travel conversations are in the development source. See [the product scope](PRODUCT.md) for the distinction between these workflows and general task discovery.
+Reviewed recipes supply the models and evaluation cases. Quarterly sales, email, picture generation, research and travel conversations are in the 0.8 source. See [the product scope](PRODUCT.md) for the distinction between these workflows and general task discovery.

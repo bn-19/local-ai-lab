@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.8.0.0 — Hosted and source release (2026-12-08)
 
 - Add the local conversation workspace, repeatable model checks, saved CSV trends and draft-only email clarification in the source build.
 - Add password-protected Mac accounts, optional saved sign-in, and encrypted workspace export and restore.
@@ -11,23 +11,23 @@
 - Skip full-project reads when the local worker polls an idle queue with Relay disabled.
 - Build and serve the workspace from one list of public files so the development server includes CSV trends.
 
-## [0.8.0.0] - 2026-11-24
+### Earlier 0.8 work (2026-11-24)
 
-### Added
+#### Added
 - Create reusable whole-file sales-reporting tools with verified local model setup, genuine QLoRA weight adaptation, held-out comparison and critical-behavior promotion gates.
 - Download and verify app-owned Python and pinned learning wheels without global Python, administrator access or a cloud account.
 - Bind saved tools to exact base, adapter, harness and runtime identities; reopen and run them locally with explicit calculation review.
 
-### Changed
+#### Changed
 - Put reusable tools first in the Mac interface, with plain-language setup, one live creation state, real phase-local counts, stable Stop and optional diagnostics.
 - Add event-driven tool-assembly motion with a static reduced-motion alternative; retain one-time tasks for older companions used with the hosted frontend.
 
-### Fixed
+#### Fixed
 - Drain detached local workers and persist cancellation before Quit; keep durable services available during cleanup and retain failure evidence when drainage is unconfirmed.
 - Preserve pending creation and Stop across navigation, and recover interrupted connections without silently duplicating a creation request.
 - Preserve the managed learning runtime through source updates alongside saved tasks and local weights.
 
-### Removed
+#### Removed
 - Retire the seasonal theme from the workspace.
 
 This source merge does not publish a new downloadable Mac ZIP. The existing v0.7.0.0 download remains available until a separately verified native release.
