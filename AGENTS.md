@@ -29,7 +29,7 @@ Explain the specific proposed session and possible interruption. Keep approved a
 - Saved credentials never imply cloud opt-in. Require explicit Relay enablement; default execution and startup require no cloud account.
 - Keep private content out of hosted Relay/controller prompts and traces. Describe actual local/cloud behavior and OS sandbox limitations.
 - Honor dataset/model licenses and record attribution, revisions, transformations and split provenance.
-- A new private GitHub repository was requested; never make it public or invite collaborators without a specific instruction.
+- Change repository visibility or invite collaborators only when explicitly requested.
 
 ## Verification
 

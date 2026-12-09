@@ -18,7 +18,7 @@ Fictional lead Mara Chen teaches weekly project updates using Cedar examples. An
 
 The rubric scores facts /5, owners /5, dates and uncertainty /5, correction /2, and style /4, with unsupported claims counted separately. Reuse requires zero unsupported claims, full facts/owners/correction, and at least 3/4 style. Style asks for a headline, Shipped / Risks / Next in order, concise bullets without conversational framing, and at most 150 words. The concrete correction is to attach “date not set” to the task with no agreed deadline, never invent a date or replace a supplied tentative target.
 
-Evidence is in [dist/weekly-style-study](../dist/weekly-style-study/): frozen fixtures and hash, raw native accessibility trees, persisted turns/jobs, saved guide, anonymous outputs, model/config identities, timing, token audit, queue-exclusion proof and cleanup checks. These generated results remain local and ignored by Git; do not commit weights or private runtime logs.
+Evidence is in `dist/weekly-style-study/`: frozen fixtures and hash, raw native accessibility trees, persisted turns/jobs, saved guide, anonymous outputs, model/config identities, timing, token audit, queue-exclusion proof and cleanup checks. Git ignores these generated results. Keep weights and private runtime logs local.
 
 ## Native-window journey
 
@@ -72,7 +72,7 @@ Generation timings exclude model load. Both weeks share one loaded model per met
 
 This run used a **clean conversation store with copied, verified cached model/runtime files**. No weights were downloaded: new download bytes/time were zero. Cache copying and the source update were not separately instrumented and are not included in the draft timings. Native package builds took 6.69 and 6.27 seconds of Swift build time, excluding packaging.
 
-Historical cold-install context remains separate: [the prior fresh-install measurements](../dist/everyday-7ce4117/fresh-install-timings.json) recorded 49.204 seconds to the workspace, 385.257 seconds from text submission to setup completion, and 409.334 seconds from submission to first email draft. Those are prior email/setup measurements, **not** a newly measured cold weekly-update run.
+The earlier email setup run recorded 49.204 seconds to the workspace, 385.257 seconds from text submission to setup completion, and 409.334 seconds from submission to first email draft. Its measurements are in `dist/everyday-7ce4117/fresh-install-timings.json`.
 
 The native flows used the app's existing worker and Device queue. The offline study stopped the native app, started only its actor service, and acquired the same persistent Device reservation for all inference/training. A second reservation returned null while training was active. It never held one reservation while waiting for another. The study finished and released its reservation; the actor process group was stopped. An immediate cleanup socket poll preceded listener shutdown; a later process and socket check confirmed all three service ports closed. Both observations are retained. Native app and task-owned model processes were confirmed gone. No Chrome browser was launched.
 

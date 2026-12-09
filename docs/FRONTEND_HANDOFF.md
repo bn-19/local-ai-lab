@@ -2,9 +2,9 @@
 
 ## Edit and deploy
 
-- Private repository: https://github.com/bn-19/local-ai-lab
+- Source repository: https://github.com/bn-19/local-ai-lab
 - Production branch: `main`. Create a separate feature branch for UI work.
-- Live site: https://local-lab-bn-19s-projects.vercel.app
+- Use the hosted workspace linked in the [README](../README.md).
 - Vercel project: `local-lab`, team `bn-19s-projects`.
 - GitHub is connected to the existing Vercel project. Pushes and merges to `main` automatically deploy production; other branches get previews, subject to Vercel contributor permissions.
 - Vercel builds only `web/`: `npm ci`, `npm run build`, output `dist`, Node 22. No backend dependencies or private data enter the frontend bundle.
@@ -19,8 +19,8 @@ The native app opens Conversation when the companion supports it. Create a tool,
 
 Follow `docs/LOCAL_API_CONTRACT.md`. API endpoint is fixed to `http://127.0.0.1:4173`; no cloud proxy. Both local and hosted pages require explicit bearer pairing. Token is generated at `.local-lab/pairing-token` (0600), held only in tab memory, and cleared on disconnect/navigation. No token in URL, storage or bundle.
 
-Backend allowlist must match the exact live origin above. Browser requests use `targetAddressSpace:'loopback'`, no-store, omit cookies and reject redirects. Hosted pages never probe loopback before pairing. CSP allows only self and that fixed loopback endpoint. Browser permission/CORS/auth failures are surfaced; no security-disabling flags.
+Set the backend allowlist to the exact hosted origin you use. Browser requests use `targetAddressSpace:'loopback'`, no-store, omit cookies and reject redirects. Hosted pages never probe loopback before pairing. CSP allows only self and that fixed loopback endpoint. Browser permission/CORS/auth failures are surfaced; no security-disabling flags.
 
 The workspace sends selected files directly to the companion. Task views display recorded progress and allow cancellation. The normal workflow uses the local queue. [API contract](LOCAL_API_CONTRACT.md)
 
-Design guidance: Impeccable and [Unslop](https://github.com/heydamir/unslop) by Damir Sokolovsky (heydamir), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), adapted to the existing product palette and layout. This revision was checked with Node tests and the static build; the browser acceptance above applies to its stated earlier revision.
+Design guidance: Impeccable and [Unslop](https://github.com/heydamir/unslop) by Damir Sokolovsky (heydamir), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), adapted to the existing product palette and layout. See [Release verification](RELEASE_VERIFICATION.md) for the results and scope of earlier checks.

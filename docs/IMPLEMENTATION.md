@@ -12,7 +12,7 @@ npm run runtime:ollama
 npm run dev
 ```
 
-Open the deployed UI at https://local-lab-bn-19s-projects.vercel.app or local fallback http://127.0.0.1:4173/app/. Read `.local-lab/pairing-token` locally and paste it into the UI pairing field. The token is not included in source, a URL, or cloud requests. The hosted origin is configured in `.local-lab/allowed-origin`, or `LOCAL_LAB_ORIGIN`. The frontend retains the token only in memory.
+Open the hosted workspace linked in the [README](../README.md) or the local workspace at http://127.0.0.1:4173/app/. Read `.local-lab/pairing-token` locally and paste it into the UI pairing field. The token is not included in source, a URL, or cloud requests. The hosted origin is configured in `.local-lab/allowed-origin`, or `LOCAL_LAB_ORIGIN`. The frontend retains the token only in memory.
 
 For a fresh checkout: `npm ci`, build `npm --prefix web run build`, install official Ollama into `.local-lab/runtime/`, then start services. The official runtime used here is https://github.com/ollama/ollama/releases/download/v0.40.13/ollama-darwin.tgz . Ollama also creates its standard local identity file under `~/.ollama/`; weights, runtime binaries and partial downloads are project-owned. Model weights download through the UI approval action, not through a model-generated script. The installation is currently macOS-specific; missing binaries produce a setup error, not an automatic universal installer.
 
@@ -53,7 +53,7 @@ Supported calculations: row count, sum, mean, sum of two numeric columns multipl
 
 ## Checks
 
-`npm run check` and `npm test` do not launch a browser. `node scripts/acceptance.mjs` runs the public Bike fixture end-to-end, including local model execution, independent sums and CORS denials. `node scripts/actor-checks.mjs` verifies isolated actor exclusion, duplicate handling, stale fencing, cancellation and alarms. `node scripts/lifecycle-checks.mjs` checks API authorization, actual queued cancellation, deferred worker execution and saved state.
+`npm run check` and `npm test` do not launch a browser. `node scripts/acceptance.mjs` runs the public Bike fixture end-to-end, including local model execution, independent sums and CORS denials. `node scripts/actor-checks.mjs` verifies isolated actor exclusion, duplicate handling, stale fencing, cancellation and alarms. `node scripts/lifecycle-checks.mjs` checks API authorization, actual queued cancellation, deferred worker execution and saved state. These acceptance scripts default to the loopback origin. Set `LOCAL_LAB_ACCEPTANCE_ORIGIN` to the exact origin already approved in the companion to exercise hosted pairing.
 
 Browser verification requires explicit session-specific approval. Passing HTTP tests alone does not prove deployed HTTPS-to-loopback permission behavior.
 

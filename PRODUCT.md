@@ -21,7 +21,7 @@ Let people describe a process in their own words and carry it out with a suitabl
 
 The default conversation accepts new subjects without adding a workflow for each. Model choices come from the reviewed catalog and managed runtimes. Specialized runners handle capabilities such as image generation, retrieval of public sources, and calculations from an attached CSV. Tasks requiring other tools or modalities need further runner support.
 
-After the first general reply, the Device queue checks installed base models on synthetic examples for the relevant capability. The checks measure exact results, format and multi-turn corrections. New conversations use the scores for the tested model revision and runtime. The Mac share sheet lets a person take a specific answer into another app of their choice.
+In a general conversation, choose **Check installed models** to queue a comparison on synthetic examples. The checks measure exact results, format and multi-turn corrections. New conversations can use scores for the tested model revision and runtime. The Mac share sheet lets a person take a specific answer into another app of their choice.
 
 For quarterly product sales, a person attaches a sales CSV and asks which product sold the most last quarter. The Mac prepares a pinned local model and compares its original and tuned weights on ten held-out questions about ranking, comparisons and unsupported requests. A candidate must pass every check before the first answer. DuckDB calculates net units from the file. A follow-up can compare the same leaders with the preceding calendar quarter.
 
@@ -50,4 +50,4 @@ Avoid a technical model-store front page, a dense terminal interface, unsupporte
 
 ## Accessibility & Inclusion
 
-Use native controls, keyboard navigation, visible focus, text alongside status colors and reduced-motion support. Target WCAG AA contrast as an implementation baseline. Specific audience needs can be refined after the first demo.
+Use native controls, keyboard navigation, visible focus, text alongside status colors and reduced-motion support. Target WCAG AA contrast as an implementation baseline.

@@ -25,7 +25,7 @@ Frozen fixture SHA-256: `aa96e1630e50700ff883c76bd0f63866f2b7aafa55b886655bf0b42
 
 Tested package snapshot: `6022a46eab56b258c998594c84fa87278d2d4377`. Product-source hashes were recorded before opening the test notes and matched after all evaluations. No held-out note was used to change prompts, parsing, training or implementation.
 
-[Local evidence directory](../dist/weekly-style-v2/) contains frozen notes/rubric, exact implementation hashes, native accessibility trees, saved tasks and jobs, outputs with source-to-section mappings, timings, independent review and cleanup results. Generated evidence and packaged binaries remain ignored local artifacts; model weights and runtime credentials are not included.
+The local evidence directory, `dist/weekly-style-v2/`, contains frozen notes/rubric, exact implementation hashes, native accessibility trees, saved tasks and jobs, outputs with source-to-section mappings, timings, independent review and cleanup results. Generated evidence and packaged binaries remain ignored local artifacts. The evidence excludes model weights and runtime credentials.
 
 ## Native journey and reuse gate
 

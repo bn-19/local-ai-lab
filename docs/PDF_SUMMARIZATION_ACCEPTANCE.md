@@ -52,7 +52,7 @@ Follow-up asks for native/resampled thermal resolution and total mission constru
 
 ## Reproduction
 
-With the existing companion, Terse and installed model running, coordinate a model-job window with the backend owner. Do not call Ollama directly, install models, restart services or start training. Read the pairing token locally in the script; never print it. Requests use bearer authentication and the exact live origin `https://local-lab-bn-19s-projects.vercel.app` against `http://127.0.0.1:4173`.
+With the existing companion, Terse and installed model running, coordinate a model-job window with the backend owner. Do not call Ollama directly, install models, restart services or start training. Read the pairing token locally in the script; never print it. The October 31 acceptance used `https://local-lab-bn-19s-projects.vercel.app` against `http://127.0.0.1:4173`. The script uses bearer authentication and defaults to the local origin. For a hosted reproduction, set `LOCAL_LAB_ACCEPTANCE_ORIGIN` to the exact origin already approved in the companion.
 
 Download the two source URLs above into the stated ignored fixture paths. The acceptance script verifies their pinned hashes before submission. For the negative fixture, use `pypdf.PdfWriter`, add each original Webb page, encrypt with a nonsecret test password and write `encrypted-webb.pdf`; do not overwrite the original. The derivative was reopened, encryption confirmed and both pages checked after decryption. This is an intentionally unsupported encrypted file, not a scanned/OCR test.
 
