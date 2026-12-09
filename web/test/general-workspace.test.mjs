@@ -53,6 +53,7 @@ test('file-free requests stay local by default and explicit starters keep the ch
     ['Write a short poem about an oil painting.', 'general'], ['A checklist for moving day', 'general'],
     ['Tell a story about a rainy afternoon.', 'general'], ['Reply saying Thursday works.', 'email'],
     ['Sketch out a plan for a book club.', 'general'],
+    ['Write a warm one-sentence note to Amélie for watering the plants.', 'email'],
     ['Draft an email to Robin about the picture.', 'email'], ['Draw a picture of a hiking trail.', 'image'],
     ['Plan a trip to Washington, DC.', 'trip'], ['Research the northern lights with sources.', 'research'],
   ]) {

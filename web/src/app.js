@@ -27,7 +27,7 @@ const conversation=conversationWorkspace(api,{
   openCsvTrends:()=>{if(!holdActiveBuild()){trends.beginReport();view('trends');}},
   canChat:()=>supports('generalConversations'), canPlanTasks:()=>supports('taskPlanning'), canUseSalesCsv:()=>supports('salesConversations'),
   canReviewCsv:()=>supports('csvTrends'), canPlanTrip:()=>supports('tripConversations'),
-  canResearch:()=>supports('researchConversations'), canMakeImage:()=>supports('imageConversations'),
+  canResearch:()=>supports('researchConversations'), canFactCheck:()=>supports('chatFactChecks'), canMakeImage:()=>supports('imageConversations'),
   canDraftEmail:()=>supports('emailConversations'), onMonthlyReport:(source,request,files)=>{
   trends.startMonthly(source,request,files);
   view('trends');

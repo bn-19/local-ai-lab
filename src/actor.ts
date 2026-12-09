@@ -87,7 +87,7 @@ export class Project extends Actor {
   // or interacting with a Device reservation. Only bounded arithmetic and
   // authored tutoring rules can call this path from conversation admission.
   async finishInstantConversation(id: string, input: string): Promise<string> {
-    const records = JSON.parse(this.state), { initialTask, job, turn } = JSON.parse(input);
+    const records = JSON.parse(this.state), { initialTask, taskPlan, job, turn } = JSON.parse(input);
     const key = 'task:' + id;
     if (records['forgottenChat:' + id]) throw Error('This conversation was deleted.');
     if (job.taskId !== id || job.kind !== 'conversation-turn' || job.status !== 'ready' ||
@@ -106,6 +106,10 @@ export class Project extends Actor {
         (task.turns.at(-1)?.id??null)!==job.payload.parent || jobs.some(([,j])=>['queued','running'].includes(j.status)))
       throw Error('This conversation changed. Reopen it before sending another message.');
     if (records['job:'+job.id]) throw Error('Immediate reply already exists.');
+    if (!task.request && !task.turns.length) {
+      task.request = job.payload.request;
+      if (taskPlan) task.taskPlan = taskPlan;
+    }
     records[key]={...task,status:'ready',error:null,turns:[...task.turns,turn]};
     records['job:'+job.id]=job;
     this.state=JSON.stringify(records);

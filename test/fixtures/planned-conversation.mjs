@@ -17,7 +17,7 @@ mock.module('../../lib/actors.mjs',{namedExports:{state:async()=>store,save:asyn
 mock.module('../../lib/quarter-sales.mjs',{namedExports:{salesColumns:()=>{},salesPeriods:()=>{}}});
 mock.module('../../lib/tool-artifacts.mjs',{namedExports:{trainingModel:{repository:starter.id,revision:starter.revision}}});
 mock.module('../../lib/general-conversation.mjs',{namedExports:{
-  generalSetup: async (request,bound) => {assert.match(request,/Python|first hint/);if(bound)assert.deepEqual(bound,selection);
+  generalSetup: async (request,bound) => {assert.match(request,/Python|first hint|this CSV/);if(bound)assert.deepEqual(bound,selection);
     return {model:selection,downloadGB:cached?0:1,modelCached:cached,runtimeReady:true};},generalTurn:async()=>{},
 }});
 const {conversationPlan,queueConversation}=await import('../../lib/conversations.mjs');
@@ -69,11 +69,12 @@ assert.equal(completed.plan.key,pending.plan.key); // completion between preview
 assert.equal((await queueConversation(crypto.randomUUID(),joined,enqueue)).payload.setupJobId,setupJob.id);
 cached=false;assert.equal((await conversationPlan({request})).setupJobId,undefined); // weights released
 
-cached=true;
+cached=false;
 const local='Give a first hint to solve 5x + 3 = 18.';
 const instantId=crypto.randomUUID();
 const p=await conversationPlan({kind:'general',request:local});
-const instant={kind:'general',request:local,allowSetup:false,turnId:crypto.randomUUID(),mode:'respond',parent:null,planKey:p.plan.key,setupJobId:p.setupJobId};
+assert.deepEqual(p,{kind:'general',instantReply:true});
+const instant={kind:'general',request:local,allowSetup:false,turnId:crypto.randomUUID(),mode:'respond',parent:null};
 const deviceBefore=count;
 const [direct,replay]=await Promise.all([queueConversation(instantId,instant,enqueue),queueConversation(instantId,instant,enqueue)]);
 assert.equal(direct.id,replay.id);
@@ -84,3 +85,25 @@ assert.equal(store['task:'+instantId].turns.length,1);
 assert.match(store['task:'+instantId].turns[0].answer.text,/subtract 3/);
 await assert.rejects(queueConversation(instantId,{...instant,request:local+' Different.'},enqueue),/another message/);
 await assert.rejects(queueConversation(instantId,{...instant,turnId:crypto.randomUUID()},enqueue),/conversation changed/i);
+
+assert.deepEqual(store['task:'+instantId].model,starter);
+assert.equal(store['task:'+instantId].prepared,undefined);
+const nextHint = { ...instant, request:'I subtracted 3 from both sides. Give me the next hint.', parent:instant.turnId, turnId:crypto.randomUUID() };
+assert.deepEqual(await conversationPlan({kind:'general',request:nextHint.request,taskId:instantId}), {kind:'general',instantReply:true});
+const hint = await queueConversation(instantId,nextHint,enqueue);
+assert.equal(hint.transport,'local-instant');
+assert.match(store['task:'+instantId].turns.at(-1).answer.text,/divide both sides by 5/);
+const ordinary = { ...instant, request:'Write a Python function.', parent:nextHint.turnId, turnId:crypto.randomUUID() };
+await assert.rejects(queueConversation(instantId,ordinary,enqueue),/Approve the local download/);
+const followPlan=await conversationPlan({kind:'general',request:ordinary.request,taskId:instantId});
+assert.deepEqual(followPlan.model,starter);
+assert.equal((await queueConversation(instantId,{...ordinary,planKey:followPlan.plan.key,allowSetup:true},enqueue)).payload.allowSetup,true);
+
+const csvId=crypto.randomUUID();
+const csv='Sum units by group in this CSV. Return only two lines in the format Group: total, highest total first.\ngroup,units\nFir,3\nOak,1\nFir,4';
+assert.deepEqual(await conversationPlan({kind:'general',request:csv}), {kind:'general',instantReply:true});
+const beforeCsv=count;
+const csvJob=await queueConversation(csvId,{...instant,request:csv,turnId:crypto.randomUUID()},enqueue);
+assert.equal(csvJob.transport,'local-instant');
+assert.equal(store['task:'+csvId].turns[0].answer.text,'Fir: 7\nOak: 1');
+assert.equal(count,beforeCsv);

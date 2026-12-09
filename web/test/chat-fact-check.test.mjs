@@ -21,6 +21,7 @@ test('public handoff needs a separate confirmation and renders a sourced answer 
   Object.assign(globalThis, { document, Node:window.Node });
   t.after(() => { delete globalThis.document; delete globalThis.Node; });
   const posts = [];
+  let supportsLookup = true;
   const draft = 'First Footsteps\nThis is the keeper draft. It must stay on the Mac.';
   const task = { id:'test-chat', kind:'conversation', recipeKind:'general', prepared:{}, model:{id:'local'},
     turns:[{ id:'draft', request:'Revise the label', answer:{kind:'text', text:draft} }] };
@@ -28,7 +29,7 @@ test('public handoff needs a separate confirmation and renders a sourced answer 
   const chat = conversationWorkspace({
     post:async (url, body) => { posts.push({url,body}); return {jobId:'lookup'}; },
     get:async () => snapshot,
-  }, {canChat:()=>true, canResearch:()=>true, canPlanTasks:()=>true});
+  }, {canChat:()=>true, canResearch:()=>true, canFactCheck:()=>supportsLookup, canPlanTasks:()=>true});
   document.body.append(chat.element);
   chat.open(task);
   const form = chat.element.querySelector('form');
@@ -51,6 +52,14 @@ test('public handoff needs a separate confirmation and renders a sourced answer 
   assert.equal(prompt.value, request);
   assert.equal(chat.element.querySelector('.chat-answer').textContent, draft);
   await submit();
+  supportsLookup = false;
+  chat.refreshCapabilities();
+  assert.notEqual(send.textContent, 'Search NASA');
+  await submit();
+  assert.equal(posts.length,0);
+  assert.match(chat.element.textContent, /Update the local companion/);
+  supportsLookup = true;
+  await submit();
   await submit();
   assert.equal(posts.length,1);
   assert.equal(posts[0].url, '/api/conversations/test-chat/turns');
@@ -66,4 +75,23 @@ test('public handoff needs a separate confirmation and renders a sourced answer 
   assert.equal(chat.element.querySelector('.chat-answer').textContent,draft);
   assert.match(chat.element.querySelector('.research-answer').textContent,/July 20, 1969/);
   assert.ok(chat.element.querySelector('a[href="https://www.nasa.gov/mission/apollo-11/"]'));
+});
+
+test('an older research-capable companion never receives an in-chat lookup as a plain reply', async t => {
+  const { document, window } = parseHTML('<html><body></body></html>');
+  Object.assign(globalThis, { document, Node:window.Node });
+  t.after(() => { delete globalThis.document; delete globalThis.Node; });
+  const chat = conversationWorkspace({post:assert.fail, get:assert.fail}, {canChat:()=>true, canResearch:()=>true});
+  chat.open({ id:'legacy-chat', kind:'conversation', recipeKind:'general', prepared:{}, model:{id:'local'},
+    turns:[{ id:'draft', request:'Revise the label', answer:{kind:'text', text:'Saved draft'} }] });
+  const form = chat.element.querySelector('form');
+  const field = chat.element.querySelector('[aria-label="Your question"]');
+  field.value = request;
+  for (let attempt=0; attempt<2; attempt++) {
+    form.dispatchEvent(new window.Event('submit', {cancelable:true}));
+    await new Promise(resolve => setImmediate(resolve));
+  }
+  assert.match(chat.element.textContent, /Update the local companion/);
+  assert.equal(form.querySelector('[type=submit]').textContent, 'Send');
+  assert.equal(field.value, request);
 });
