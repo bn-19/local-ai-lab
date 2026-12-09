@@ -47,18 +47,23 @@ struct LocalLabHeadlessChecks {
         try checkWorkspaceFile()
         let shareURL = URL(string: "local-lab-share://response/" + shareID)!
         try check(ResponseSharing.turnID(from: shareURL) == shareID, "selected response UUID rejected")
-        for value in [
-            "local-lab-share://response/" + shareID + "?text=private",
-            "local-lab-share://response/" + shareID + "#private",
-            "local-lab-share://user@response/" + shareID,
-            "local-lab-share://response:80/" + shareID,
-            "local-lab-share://response/" + shareID + "/other",
-            "local-lab-share://other/" + shareID,
+        let percentEncodedShareID = "%32" + String(shareID.dropFirst())
+        let unsafeShareURLs: [String] = [
+            "local-lab-share://response/\(shareID)?text=private",
+            "local-lab-share://response/\(shareID)#private",
+            "local-lab-share://user@response/\(shareID)",
+            "local-lab-share://response:80/\(shareID)",
+            "local-lab-share://response/\(shareID)/other",
+            "local-lab-share://other/\(shareID)",
             "local-lab-share://response/not-a-uuid",
-            "https://response/" + shareID,
-            "local-lab-share://response/" + shareID.uppercased(),
-            "local-lab-share://response/%32" + shareID.dropFirst()
-        ] { try check(ResponseSharing.turnID(from: URL(string: value)) == nil, "unsafe sharing URL accepted") }
+            "https://response/\(shareID)",
+            "local-lab-share://response/\(shareID.uppercased())",
+            "local-lab-share://response/\(percentEncodedShareID)"
+        ]
+        for value in unsafeShareURLs {
+            let url = URL(string: value)
+            try check(ResponseSharing.turnID(from: url) == nil, "unsafe sharing URL accepted")
+        }
         let trustedApp = URL(string: "http://127.0.0.1:4173/app/")!
         try check(ResponseSharing.permitsRequest(url: shareURL, sourceURL: trustedApp, currentURL: trustedApp, isMainFrame: true, isLinkActivation: true), "trusted sharing click rejected")
         try check(!ResponseSharing.permitsRequest(url: shareURL, sourceURL: trustedApp, currentURL: trustedApp, isMainFrame: false, isLinkActivation: true), "subframe sharing allowed")
