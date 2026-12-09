@@ -34,3 +34,15 @@ test('keeps the last supported exercise across narrated steps, never across a ne
  assert.match(algebraHint('I already added 7 to both sides. Give me the next hint.',[initial,wrong]),/divide both sides by 2/);
  assert.equal(algebraHint('I already added 7 to both sides. Give me the next hint.',[initial,{request:'Give me a hint about my history essay.'}]),null);
 });
+
+test('validates the entire equation before offering a deterministic hint', () => {
+ for (const expression of [
+   '3 + 2x + 5 = 17', 'x + 2x + 5 = 17', '5 * 2x + 5 = 17', '(2x + 5 = 17',
+   '2x + 5 = 17 -', '2x + 5 = 17,5', '2x + 5 = 17 % 3', '2x + 5 = 17abc',
+   '2x + 5 = 17 +', '2x + 5 = 17 and 3x + 5', '2x + 5 = 17\\sqrt{2}', '2x + 5 = 17.5',
+ ]) assert.equal(algebraHint('Give me a hint for '+expression+'.'), null, expression);
+ assert.match(algebraHint('Give me a hint for '+String.fromCharCode(96)+'2x − 5 = 17'+String.fromCharCode(96)+'.'), /add 5/);
+ assert.match(algebraHint('Give me a hint: 2x + 5 = 17'), /subtract 5/);
+ assert.equal(algebraHint('Give me a hint: 3 + 2x + 5 = 17'),null);
+ assert.match(algebraHint('Give me a hint for (2x + 5 = 17), as a question, no answer.'), /subtract 5/);
+});

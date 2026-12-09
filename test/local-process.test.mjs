@@ -61,3 +61,35 @@ test('an exited download helper cannot leave a child holding its progress pipe d
     await rm(dir, {recursive:true, force:true});
   }
 });
+
+test('a durable pre-launch write failure prevents spawn, and a PID write failure drains the owned child', async () => {
+  const {withDeviceProcesses} = await import('../lib/device-processes.mjs');
+  const phases = [];
+  const beginning = {updateProcess: async (_attempt, value) => {
+    phases.push(JSON.parse(value).action);
+    throw Error('Synthetic pre-launch write failed');
+  }};
+  const run = () => runLocalProcess(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {killDelay:50});
+  await assert.rejects(withDeviceProcesses(beginning, 'pre-launch', run), /pre-launch write failed/);
+  assert.deepEqual(phases,['begin']);
+
+  let pid, intent;
+  const registering = {updateProcess: async (attempt, value) => {
+    const change=JSON.parse(value);
+    assert.equal(attempt,'child-launch');
+    phases.push(change.action);
+    if (change.action === 'begin') intent=change.token;
+    else {
+      assert.equal(change.token,intent);
+      if (change.action === 'launched') {
+        pid=change.pid;
+        process.kill(-pid,0);
+        throw Error('Synthetic PID write failed');
+      }
+      assert.throws(()=>process.kill(-pid,0),{code:'ESRCH'});
+    }
+  }};
+  await assert.rejects(withDeviceProcesses(registering, 'child-launch', run), /PID write failed/);
+  assert.ok(pid > 1);
+  assert.deepEqual(phases,['begin','begin','launched','finished']);
+});

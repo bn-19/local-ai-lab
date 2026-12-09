@@ -66,3 +66,40 @@ test('a first message joins the active text model download in one submission', a
   assert.equal(calls[1].body.allowSetup,false);
   assert.equal(calls[1].body.request,'Help me plan a workshop.');
 });
+
+test('an instant plan submits from the ordinary composer without granting setup consent', async t => {
+  const {document, window} = parseHTML('<html><body></body></html>');
+  Object.assign(globalThis, {document, Node:window.Node});
+  t.after(() => { delete globalThis.document; delete globalThis.Node; });
+  const posts = [];
+  const prompt = 'Give a first hint to solve 5x + 3 = 18.';
+  const chat = conversationWorkspace({
+    get:async () => ({tasks:[], jobs:[]}),
+    post:async (path, body) => {
+      posts.push({path, body});
+      if (path.endsWith('/plan')) return body.request === prompt
+        ? {kind:'general', instantReply:true}
+        : {kind:'general', modelCached:false, runtimeReady:false, downloadGB:1};
+      return {jobId:'ready'};
+    },
+  }, {canChat:()=>true, canPlanTasks:()=>true});
+  const form = chat.element.querySelector('form');
+  const field = chat.element.querySelector('[aria-label="Your question"]');
+  const submit = async request => {
+    field.value = request;
+    field.dispatchEvent(new window.Event('input'));
+    form.dispatchEvent(new window.Event('submit', {cancelable:true}));
+    await new Promise(resolve => setImmediate(resolve));
+  };
+  await submit(prompt);
+  assert.equal(posts.length,2);
+  assert.equal(posts[0].body.instantReplyVersion,1);
+  assert.match(posts[1].path,/\/turns$/);
+  assert.equal(posts[1].body.allowSetup,false);
+  assert.equal(posts[1].body.planKey,undefined);
+  assert.equal(posts[1].body.parent,null);
+  chat.reset();
+  await submit('Explain how a clutch works.');
+  assert.equal(posts.length,3);
+  assert.match(chat.element.textContent,/Approve the download/);
+});

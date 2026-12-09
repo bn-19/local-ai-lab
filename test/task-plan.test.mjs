@@ -138,6 +138,11 @@ test('short direct drafts keep the requested name with Unicode-aware exact bound
   assert.equal(responseGuidance('Draft a short message for Samira Chen inviting her to the Cedar Room on Friday.').recipient,'Samira Chen');
   assert.equal(responseGuidance('Write exactly one sentence addressed to Rowan by name, thanking Rowan for returning my book. Start with Rowan’s name. No subject line.').recipient,'Rowan');
   assert.deepEqual(checkResponseFormat(prompt, 'Amélie, thank you for watering the plants. I appreciate it.').map(c=>c.passed),[true,false]);
+  assert.equal(responseGuidance('Can you write a short note to Amélie for watering the plants?').recipient,'Amélie');
+  assert.equal(responseGuidance('Can you write a short note to Amélie…').recipient,'Amélie');
+  const noSubject = responseGuidance('Write a short note to Amélie. Do not include a subject line.');
+  assert.equal(noSubject.recipient,'Amélie');
+  assert.equal(noSubject.noSubject,true);
   const opening = 'Write one sentence to Rowan for returning my book. Start with Rowan’s name.';
   assert.equal(checkResponseFormat(opening, 'Thanks, Rowan!')[0].passed, false);
   assert.equal(checkResponseFormat(opening, 'Rowan, thanks!')[0].passed, true);
@@ -145,6 +150,9 @@ test('short direct drafts keep the requested name with Unicode-aware exact bound
     'Write a note for Monday announcing the change.',
     'Write a note to Rowan and Casey for lending me a book.',
     'Write a note to Rowan for returning the book. Do not use a name.',
+    'Can you write a note to Rowan? Do not include a subject line. Redact the name.',
+    'Write a short note to Amélie. Do not include a subject line or use a name.',
+    'Write a short note to Amélie and Rowan. Do not include a subject line.',
     'Write one sentence explaining why Rowan left.',
     'Write a note addressed to Rowan, thanking Casey for returning the book.',
     'Change the name to Casey.',

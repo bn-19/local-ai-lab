@@ -45,3 +45,32 @@ test('the existing review can correct a draft without reintroducing a code fence
     new AbortController().signal, async () => ({value:{verdict:'replace',evidence:['Expected 3'],text:'```js\nconst n = 3;\n```'},elapsedMs:1}));
   assert.equal(rv.text, 'const n = 3;');
 });
+
+test('an explicit ban on code fences still allows safe single-wrapper removal', () => {
+  const wrapper = 'FENCEpython\nprint(1)\nFENCE'.replaceAll('FENCE', String.fromCharCode(96).repeat(3));
+  const request = 'Return plain Python code. Do not use Markdown code fences.';
+  assert.equal(normalizePlainCode(request, wrapper), 'print(1)');
+  assert.equal(normalizePlainCode('Return plain Python code. Do not use Markdown code fences or include explanations.', wrapper), 'print(1)');
+  assert.equal(normalizePlainCode('Return plain Python code. Keep backticks inside string literals.', wrapper), 'print(1)');
+  const literal = 'print("'+String.fromCharCode(96)+'")';
+  const fence = String.fromCharCode(96).repeat(3);
+  assert.equal(normalizePlainCode('Return plain Python code. Keep backticks inside string literals.', fence+'python\n'+literal+'\n'+fence),literal);
+
+  assert.equal(normalizePlainCode(request + ' Then show the code in a Markdown code block.', wrapper), wrapper);
+  assert.equal(normalizePlainCode('Return plain Python code. Use a Markdown code fence.', wrapper), wrapper);
+  assert.equal(normalizePlainCode('Return plain Python code. Do not include an explanation, but use a code block.', wrapper), wrapper);
+  assert.equal(normalizePlainCode('Return plain Python code. Fence the code.', wrapper), wrapper);
+  assert.equal(normalizePlainCode(request, wrapper + '\nSample explanation.'), wrapper + '\nSample explanation.');
+});
+
+test('keeping string literals and the surrounding Markdown fences preserves the wrapper', () => {
+  const literal = 'print("' + String.fromCharCode(96) + '")';
+  const fence = String.fromCharCode(96).repeat(3);
+  const wrapper = fence + 'python\n' + literal + '\n' + fence;
+  const request = 'Return plain Python code. Keep the backticks in string literals';
+  assert.equal(normalizePlainCode(request + '.', wrapper), literal);
+  assert.equal(normalizePlainCode(request + ' and the surrounding Markdown code fences.', wrapper), wrapper);
+  assert.equal(normalizePlainCode('Return plain Python code. Keep backticks in code fences and in string literals.', wrapper), wrapper);
+  assert.equal(normalizePlainCode(request + ' and an explanation.', wrapper), wrapper);
+  assert.equal(normalizePlainCode(request + '. Do not keep the surrounding Markdown code fences.', wrapper), literal);
+});

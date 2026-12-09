@@ -252,6 +252,7 @@ export function conversationWorkspace(
     canDraftEmail = () => true,
     canMakeImage = () => false,
     canResearch = () => false,
+    canFactCheck = () => false,
     canPlanTrip = () => false,
     canPlanTasks = () => false,
     chatSetupOffer = () => null,
@@ -552,6 +553,7 @@ export function conversationWorkspace(
           ? 'Local model · New cities use public guide, venue and map services'
           : '';
     }
+    if (!canFactCheck()) lookupPending = null;
     const lookup = lookupPending && chatFactCheck(lookupPending);
     skipLookup.hidden = !lookup;
     skipLookup.disabled = working;
@@ -898,7 +900,11 @@ export function conversationWorkspace(
       const lookup = !tuning && !nextFresh && !pendingGuideText && task?.recipeKind === 'general' ? chatFactCheck(request) : null;
       if (lookup?.error) throw Error(lookup.error);
       if (lookup) {
-        if (!canResearch() || !task.prepared || task.reviewRestoredModel || task.weightsReleased)
+        if (!canFactCheck()) {
+          lookupPending = null;
+          throw Error('Update the local companion to check public sources inside this chat.');
+        }
+        if (!task.prepared || task.reviewRestoredModel || task.weightsReleased)
           throw Error('A public lookup needs a network-enabled companion and your existing local model ready.');
         if (lookupPending !== request) {
           lookupPending = request;
@@ -927,12 +933,13 @@ export function conversationWorkspace(
       if (!lookup && !monthly && (!task?.prepared || task.reviewRestoredModel || task.weightsReleased || kind === 'image' || (task.taskPlan && task.status === 'failed')) && !approval && !replay) {
         setStatus('Getting the model ready…');
         const setup = canPlanTasks()
-          ? await api.post('/api/conversations/plan', { kind, request, ...(!task && profiles.selected()?{profileId:profiles.selected().id}:{}), ...(task ? { taskId: task.id } : {}) })
+          ? await api.post('/api/conversations/plan', { kind, request, instantReplyVersion:1, ...(!task && profiles.selected()?{profileId:profiles.selected().id}:{}), ...(task ? { taskId: task.id } : {}),
+            ...(tuning || nextFresh || pendingGuideText || selectedGuide || profiles.input().report ? { allowInstant:false } : {}) })
           : await api.get('/api/conversations/setup' + (kind ? '?kind=' + kind : ''));
         if (stamp !== version) return;
         if (setup.error) throw Error(setup.error);
         if (setup.plan) { preview = { request, kind, plan: setup.plan, setupJobId:setup.setupJobId }; showPlan(setup.plan); }
-        if ((!setup.modelCached || !setup.runtimeReady) && !setup.setupJobId) {
+        if (setup.instantReply !== true && (!setup.modelCached || !setup.runtimeReady) && !setup.setupJobId) {
           approval = true;
           const size = Number.isFinite(setup.downloadGB) ? `about ${setup.downloadGB.toFixed(2)} GB` : 'additional files';
           setStatus(`First-time setup needs ${size}. Approve the download to continue. You can stop it after it starts.`);

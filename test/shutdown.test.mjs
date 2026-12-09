@@ -14,3 +14,8 @@ test('stopping the actual worker drains detached work and persists cancellation 
 test('unconfirmed durable cleanup prevents a successful shutdown result',()=>{
  const result=spawnSync(process.execPath,['--experimental-test-module-mocks',fileURLToPath(new URL('./fixtures/worker-shutdown.mjs',import.meta.url)),'--fail-finish'],{encoding:'utf8',timeout:10000});assert.equal(result.status,0,result.stderr+result.stdout);
 });
+
+test('restart fences stale recovery, recovers the owning profile job and preserves ambiguous checks', () => {
+ const result=spawnSync(process.execPath,['--experimental-test-module-mocks',fileURLToPath(new URL('./fixtures/worker-recovery.mjs',import.meta.url))],{encoding:'utf8',timeout:15000});
+ assert.equal(result.status,0,result.stdout+result.stderr);
+});
