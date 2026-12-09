@@ -83,6 +83,34 @@ export class Project extends Actor {
     this.state = JSON.stringify(s);
     return JSON.stringify(task);
   }
+  // Save the reply and its idempotency receipt together, without acquiring
+  // or interacting with a Device reservation. Only bounded arithmetic and
+  // authored tutoring rules can call this path from conversation admission.
+  async finishInstantConversation(id: string, input: string): Promise<string> {
+    const records = JSON.parse(this.state), { initialTask, job, turn } = JSON.parse(input);
+    const key = 'task:' + id;
+    if (records['forgottenChat:' + id]) throw Error('This conversation was deleted.');
+    if (job.taskId !== id || job.kind !== 'conversation-turn' || job.status !== 'ready' ||
+        job.transport !== 'local-instant' || turn.id !== job.payload.turnId ||
+        turn.request !== job.payload.request || turn.modelMs !== 0 || turn.answer?.kind !== 'text')
+      throw Error('Invalid immediate reply.');
+    const jobs = Object.entries<any>(records).filter(([k,j])=>k.startsWith('job:') && j.taskId===id && j.kind==='conversation-turn');
+    const existing = jobs.find(([,j])=>j.payload.turnId===turn.id)?.[1];
+    if (existing) {
+      if (JSON.stringify(existing.payload)!==JSON.stringify(job.payload))
+        throw Error('This turn ID already belongs to another message.');
+      return JSON.stringify(existing);
+    }
+    const task = records[key] ?? initialTask;
+    if (!task || task.id!==id || task.kind!=='conversation' || task.recipeKind!=='general' ||
+        (task.turns.at(-1)?.id??null)!==job.payload.parent || jobs.some(([,j])=>['queued','running'].includes(j.status)))
+      throw Error('This conversation changed. Reopen it before sending another message.');
+    if (records['job:'+job.id]) throw Error('Immediate reply already exists.');
+    records[key]={...task,status:'ready',error:null,turns:[...task.turns,turn]};
+    records['job:'+job.id]=job;
+    this.state=JSON.stringify(records);
+    return JSON.stringify(job);
+  }
   async routeJob(id: string, input: string): Promise<string> {
     const s = JSON.parse(this.state), job = s['job:' + id];
     if (!job || job.status !== 'queued') return JSON.stringify(job ?? null);
@@ -110,6 +138,7 @@ export class Device extends Actor {
       )
     ) {
       s.queue.push({ ...job, status: "queued" });
+      if(job.kind === "conversation-turn" && s.active?.kind === "profile-adapt")s.active.cancel=true;
       this.state = JSON.stringify(s);
       if (job.notBefore > Date.now()) await this.alarm.set(job.notBefore);
     }
@@ -126,7 +155,7 @@ export class Device extends Actor {
       return confirmedReport === reportOnly && (!j.notBefore || j.notBefore <= Date.now());
     };
     // A waiting conversation gets the device before an idle model check.
-    let index = s.queue.findIndex(j => j.kind !== 'model-check' && eligible(j));
+    let index = s.queue.findIndex(j => !['model-check','profile-adapt'].includes(j.kind) && eligible(j));
     if (index < 0) index = s.queue.findIndex(eligible);
     if (index < 0) return "null";
     const [job] = s.queue.splice(index, 1);

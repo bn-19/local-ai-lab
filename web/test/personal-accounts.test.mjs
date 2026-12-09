@@ -155,7 +155,7 @@ test('the paired workspace signs in before reading private state and opens the s
   await settle();
   assert.equal(document.getElementById('conversation-view').hidden, false);
   assert.equal(document.getElementById('account-link').textContent, 'River');
-  document.querySelector('.recent-work-link').click();
+  document.querySelector('[data-chat-id]').click();
   await settle();
   assert.equal(document.querySelector('.chat-answer').textContent, 'Welcome back.');
   assert.equal(document.querySelector('.chat-settings').hidden, false);

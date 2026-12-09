@@ -76,7 +76,8 @@ export function chatSettings(api, { openChat, deleted }) {
   );
   let loaded = false;
   function disabled() {
-    copy.disabled = confirm.disabled = remove.disabled = busy || working;
+    confirm.disabled = remove.disabled = busy || working;
+    copy.disabled = busy || working || Boolean(target?.personalProfile);
     memory.disabled = notes.disabled = memorySave.disabled = busy || !loaded;
   }
   async function action(work) {
@@ -167,7 +168,8 @@ export function chatSettings(api, { openChat, deleted }) {
       message.textContent = memoryStatus.textContent = notes.value = '';
       memory.checked = false;
       useMemory.checked = true;
-      const supported = ['general', 'email'].includes(task?.recipeKind);
+      const supported = !task?.personalProfile && ['general', 'email'].includes(task?.recipeKind);
+      if(task?.personalProfile)message.textContent='This profile uses approved preferences only, never other-chat memory. Use New chat and choose the profile explicitly.';
       memoryBox.hidden = include.hidden = !supported;
       scope.textContent = task
         ? 'For your local account and ' +

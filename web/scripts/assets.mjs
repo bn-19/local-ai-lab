@@ -1,7 +1,7 @@
 export const publicFiles = [
   'src/google-account.js',
   'index.html', 'favicon.svg', 'src/styles.css', 'src/app.js', 'src/api.js',
-  'src/account-return.js', 'src/accounts.js', 'src/chat-settings.js', 'src/conversation.js', 'src/task-routing.js', 'src/task-examples.js',
+  'src/account-return.js', 'src/accounts.js', 'src/chat-settings.js', 'src/chat-history.js', 'src/personal-profiles.js', 'src/conversation.js', 'src/task-routing.js', 'src/task-examples.js',
   'src/model-checks.js', 'src/share-response.js', 'src/recent-work.js', 'src/tools.js', 'src/tool-build.js', 'src/trends.js',
   'src/model-inventory.js', 'src/activity.js', 'src/activity-state.js', 'src/dashboard.js',
 ];

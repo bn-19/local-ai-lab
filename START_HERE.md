@@ -2,6 +2,10 @@
 
 Open **Conversation** and describe what you want to accomplish. Local Lab checks the request against this Mac and its reviewed models. Review any download, get the first result and continue the conversation. Open **Local model setup** to see the resource requirements and the requested deliverable. On a compatible Mac, **Tune with examples** lets you teach repeatable input/output behavior and test whether different weights help.
 
+### Verify a public fact without leaving a text chat
+
+In an existing text conversation with its model ready, try “Verify the Apollo 11 lunar landing date with NASA.” Local Lab shows the exact lookup words and the publisher before it connects. Choose **Search NASA** to continue or **Cancel lookup** to leave the conversation unchanged. The draft and earlier messages stay on your Mac. The result appears as a separate cited message, so you can review the source and then ask for a local revision. This flow supports explicit NASA or Wikipedia lookups, not arbitrary websites.
+
 ## Reviewing the project
 
 1. Read the [README](README.md) for the available Mac download and the current source features.

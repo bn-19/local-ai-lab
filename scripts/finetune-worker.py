@@ -195,7 +195,7 @@ def _evaluate(mode, run, manifest, model_path, mx):
 
 
 def _run(run, manifest):
-    if manifest.get('requireCriticalGate') and manifest.get('baselineAdapter') is not None:
+    if manifest.get('requireCriticalGate') and not manifest.get('personalProfile') and manifest.get('baselineAdapter') is not None:
         raise ValueError('Reviewed tool training baseline must be the unchanged foundation model')
     started = time.monotonic()
     phases = [
@@ -206,7 +206,7 @@ def _run(run, manifest):
     for phase, message in phases:
         _announce(message)
         subprocess.run([sys.executable, '-I', __file__, phase, str(run)], check=True, timeout=max(1, 900-(time.monotonic()-started)))
-        if phase == 'baseline' and manifest.get('profile') == 'conversation-examples':
+        if phase == 'baseline' and manifest.get('profile') == 'conversation-examples' and not manifest.get('personalProfile'):
             baseline = _json_load(run / 'baseline.json')
             if baseline['score'] == len(baseline['cases']):
                 _write_json(run / 'result.json', {'baseline':baseline,'adapted':None,'selected':'baseline','model':manifest['model']})

@@ -196,6 +196,14 @@ const server = createServer(async (req, res) => {
     }
     async function handleWorkspace() {
       if(req.method==='POST' && (await state()).accountDeletion)throw Error('Account deletion is in progress. Retry deletion from Account & storage.');
+      if(pathname==='/api/profiles' && req.method==='POST') {
+        const {editProfile}=await import('./lib/personal-profiles.mjs');return send(200,await editProfile(null,await jsonBody(req),enqueue,cancelJob));
+      }
+      const personalProfile=pathname.match(/^\/api\/profiles\/([a-f0-9-]{36})$/);
+      if(personalProfile && req.method==='POST') {
+        const {editProfile}=await import('./lib/personal-profiles.mjs');return send(200,await editProfile(personalProfile[1],await jsonBody(req),enqueue,cancelJob));
+      }
+
       if (req.method === 'POST' && ['/api/workspace/export', '/api/workspace/restore'].includes(pathname)) {
         if (origin && origin !== localOrigin) return send(403, { error: 'Open Account & storage on this Mac.' });
         if (!accountStatus(sessionToken).account) return send(401, { error: 'Sign in to transfer a workspace.' });
@@ -292,6 +300,8 @@ const server = createServer(async (req, res) => {
         const s = await state(),
           d = JSON.parse(await device.read());
         return send(200, {
+          profileKinds:(await import('./lib/profile-policy.mjs')).profileKinds,
+          profiles:Object.entries(s).filter(([k])=>k.startsWith('profile:')).map(([,v])=>v),
           modelCheckVersion: MODEL_QUALIFICATION_VERSION,
           datasets: Object.entries(s)
             .filter(([k]) => k.startsWith("dataset:"))

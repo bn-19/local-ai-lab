@@ -60,3 +60,23 @@ export function conversationKind(request, available = { general: true, image: tr
   if (available.image && looksLikePicture(text, !available.general)) return 'image';
   return available.general ? 'general' : null;
 }
+
+// Only a bounded, explicitly requested public query may leave an existing chat.
+// The draft, previous turns and a model's proposed query are never network inputs.
+export function chatFactCheck(request) {
+  const text = request.trim();
+  const action = /^(?:(?:please|can you|could you|now)\s+)*(?:verify|fact[- ]check|look up|check)\s+(?:the\s+)?/i.exec(text);
+  if (!action) return null;
+  const remaining = text.slice(action[0].length);
+  const source = /^(.+?)\s+(?:with|from|using|on|against|in)\s+(NASA|Wikipedia)(?:['’]s (?:website|site))?[.!?]*$/i.exec(remaining);
+  if (!source) return /\b(?:online|the web|website|NASA|Wikipedia)\b|https?:\/\//i.test(remaining)
+    ? { error: 'To check a public fact here, name the fact and ask to verify it with NASA or Wikipedia. Other websites and combined rewrite requests are not supported in this step.' }
+    : null;
+  const query = source[1].trim().replace(/\s+/g, ' ');
+  if (query.length > 120 || query.split(' ').length > 14 ||
+      !/^[\p{L}\p{N}][\p{L}\p{N}'’– -]*$/u.test(query) ||
+      /\b(?:private|confidential|internal|password|secret)\b/i.test(query) ||
+      /\b(?:and|then)\s+(?:add|rewrite|revise|update|insert|change|send)\b/i.test(query))
+    return { error: 'Use a short public topic for the lookup, without private details or draft instructions.' };
+  return { query, provider: source[2].toLowerCase() === 'nasa' ? 'NASA' : 'Wikipedia' };
+}

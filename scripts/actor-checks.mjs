@@ -64,6 +64,19 @@ await d.finish('background','{"status":"ready"}');
 assert.equal(JSON.parse(await d.reserve('owner','next-model')).id,otherModel);
 await d.finish('next-model','{"status":"ready"}');
 
+const backgroundProfile=randomUUID(), foregroundProfile=randomUUID(), interruptingReply=randomUUID();
+await d.enqueue(JSON.stringify({id:backgroundProfile,kind:'profile-adapt'}));
+await d.enqueue(JSON.stringify({id:foregroundProfile,kind:'conversation-turn'}));
+assert.equal(JSON.parse(await d.reserve('owner','profile-foreground')).id,foregroundProfile);
+await d.finish('profile-foreground','{"status":"ready"}');
+assert.equal(JSON.parse(await d.reserve('owner','profile-background')).id,backgroundProfile);
+await d.enqueue(JSON.stringify({id:interruptingReply,kind:'conversation-turn'}));
+assert.equal(JSON.parse(await d.read()).active.cancel,true);
+assert.equal(await d.reserve('owner','no-overlap'),'null');
+await d.finish('profile-background','{"status":"cancelled"}');
+assert.equal(JSON.parse(await d.reserve('owner','profile-reply')).id,interruptingReply);
+await d.finish('profile-reply','{"status":"ready"}');
+
 const idleCheck = randomUUID(), followUp = randomUUID();
 await d.enqueue(JSON.stringify({ id:idleCheck, kind:'model-check' }));
 await d.enqueue(JSON.stringify({ id:followUp, kind:'conversation-turn' }));

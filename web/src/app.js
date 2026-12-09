@@ -19,7 +19,7 @@ const supports = feature => health?.features?.[feature] === true;
 const hasConversations = () => ['generalConversations','emailConversations','imageConversations','tripConversations','researchConversations','salesConversations'].some(supports);
 const conversation=conversationWorkspace(api,{
   onChatSelected: id => {
-    displayedChat = id;
+    displayedChat = id; currentTask = id; taskLoad++; selectActivityTask(id);
     if (health?.accounts?.account) void api.post('/api/accounts/last-chat', { chatId: id }).catch(error => notify(error.message, true));
   },
   chatSetupOffer:()=>api.connected && !api.needsSignIn ? health?.chatSetup : null,
@@ -35,7 +35,7 @@ const conversation=conversationWorkspace(api,{
 $('conversation-view').append(conversation.element);
 const trends=trendWorkspace(api,{onTask:id=>{currentTask=id;selectActivityTask(id);},onSaved:refreshSavedCount});$('trends-view').append(trends.element);
 const recentWork=recentWorkView({onOpen:id=>run(()=>openSavedTask(id)),onReuse:tool=>run(()=>useTrendTool(tool))});
-conversation.element.append(recentWork.element);
+conversation.content.append(recentWork.element);
 const toolJob=async created=>{currentTask=created.taskId;taskLoad++;selectActivityTask(currentTask);await watchJob(created.jobId,currentTask);};
 const toolBuilder=toolBuilderView(api,{getDataset:()=>dataset,getCapabilities:()=>health?.features??{},onKindChange:kind=>{document.querySelector('.file-zone').hidden=kind==='email';document.querySelector('.quick-task').hidden=kind==='email';},onJob:toolJob,onError:message=>notify(message,true),onReview:reviewed=>{$('workspace-heading').hidden=reviewed;$('setup-workbench').dataset.reviewed=String(reviewed);},onBuild:async(body,context)=>{showBuild();await toolBuild.start(body,context);}});
 $('tool-builder-slot').append(toolBuilder);
@@ -138,7 +138,7 @@ function disconnect(force = false) {
   accounts.render(null);
   hideBuild();toolBuilder.resetReview();
   selection=null;selectionKey='';
-  epoch++;conversation.reset();api.disconnect();clearTimeout(timer);health=null;dataset=null;currentTask=null;activeJob=null;busy=false;
+  epoch++;displayedChat=null;conversation.reset();api.disconnect();clearTimeout(timer);health=null;dataset=null;currentTask=null;activeJob=null;busy=false;
   $('csv').value='';$('pair-token').value='';$('task').value='';$('saved-count').textContent='0';
   for(const id of ['profile','runtime-panel','job-panel','dashboard']) {$(id).hidden=true;$(id).replaceChildren();}
   $('setup-workbench').hidden=false;$('workspace-heading').hidden=false;$('edit-setup').hidden=true;
@@ -337,7 +337,7 @@ function renderDashboard(data,filterValue='',fineTune=null,liveReport=null) {
 }
 function updateSaved(state) {
   $('saved-count').textContent=String((state.tasks?.length||0)+(state.trendTools?.length||0));
-  recentWork.update(state);
+  recentWork.update({...state, tasks:(state.tasks || []).filter(task=>task.kind !== 'conversation')});
 }
 observeLocalActivity(event => {
   if (event.type === 'account-locked') { disconnect(true); window.location.reload(); return; }
