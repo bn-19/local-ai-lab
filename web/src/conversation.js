@@ -18,6 +18,8 @@ export function conversationTitle(kind) {
 function progressLabel(job) {
   const stage = (job.stage || job.status).trim();
   if (/^(?:queued|queued locally)$/i.test(stage)) return 'Waiting for this Mac…';
+  if (stage.startsWith('Preparing ') && / · \d+ of \d+ MB$/.test(stage))
+    return 'Downloading local model · ' + stage.match(/\d+ of \d+ MB$/)[0];
   if (stage === 'Responding on this Mac') return 'Writing a reply…';
   if (stage === 'Understanding the task and configuring the local model') return 'Getting the model ready…';
   const evaluation = /^Evaluating (?:the )?(unchanged base model|trained candidate)/i.exec(stage);
@@ -932,7 +934,8 @@ export function conversationWorkspace(
         if (setup.plan) { preview = { request, kind, plan: setup.plan, setupJobId:setup.setupJobId }; showPlan(setup.plan); }
         if ((!setup.modelCached || !setup.runtimeReady) && !setup.setupJobId) {
           approval = true;
-          setStatus(`To answer on this Mac, Local Lab needs a ${setup.downloadGB.toFixed(2)} GB download.`);
+          const size = Number.isFinite(setup.downloadGB) ? `about ${setup.downloadGB.toFixed(2)} GB` : 'additional files';
+          setStatus(`First-time setup needs ${size}. Approve the download to continue. You can stop it after it starts.`);
           return;
         }
       }

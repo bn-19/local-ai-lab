@@ -25,7 +25,7 @@ export function modelCheckPanel(api) {
     note.textContent = startError || (running ? pending : checkJob?.status === 'failed' ? checkJob.error :
       checkJob?.status === 'cancelled' ? 'Model checks stopped.' : scores?.length
       ? 'These scores measure the original models on local examples of this kind of work. New chats use them to choose a model.'
-      : 'After the first reply, this Mac checks its installed base models on sample tasks. Your conversation keeps its selected model.');
+      : 'Optional: compare your installed models on sample tasks when you’re done chatting. Checks use this Mac until they finish or you stop them.');
     const unavailable = result?.unavailable || [];
     const scoreKey = JSON.stringify([scores, unavailable]);
     if (renderedScores !== scoreKey) {

@@ -48,7 +48,7 @@ Pass the absolute path of the test runtime’s `.local-lab` directory. The runne
 node scripts/everyday-acceptance.mjs "/absolute/path/to/test/Runtime/.local-lab"
 ```
 
-The script starts Terse on 7101 and Ollama on 11436, waits for an actor read, then starts the companion on 4174. It submits each new request to `/api/conversations/plan`, uses its returned kind and plan key, and declines downloads. It reads back every answer from the saved chat. It observes automatic qualification after the first reply, requests a repeat check for cache reuse, and verifies that later plans expose the current scores. A separate isolated Device actor tests that a waiting foreground turn takes precedence even when a model check is already eligible. At shutdown the script drains the executor, stops its service groups and checks all three ports. [Headless runner](../scripts/everyday-acceptance.mjs)
+The script starts Terse on 7101 and Ollama on 11436, waits for an actor read, then starts the companion on 4174. It submits each new request to `/api/conversations/plan`, uses its returned kind and plan key, and declines downloads. It reads back every answer from the saved chat. It verifies that the first replies do not start a benchmark, then explicitly requests a model check and a repeat for cache reuse, and verifies that later plans expose the current scores. A separate isolated Device actor tests that a waiting foreground turn takes precedence even when a model check is already eligible. At shutdown the script drains the executor, stops its service groups and checks all three ports. [Headless runner](../scripts/everyday-acceptance.mjs)
 
 ## Compare the artifacts
 

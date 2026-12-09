@@ -121,8 +121,8 @@ test('model setup overlaps verified weights and runtime with ordered progress', 
     await report(100_000_000);
   });
   assert.equal(installed,'managed runtime');
-  assert.ok(stages.some(s=>s.includes('50 MB received') && s.includes('Installing local Python')));
-  assert.ok(stages.some(s=>s.includes('100 MB received')));
+  assert.ok(stages.some(s=>s.includes('50 of about 2263 MB received') && s.includes('Installing local Python')));
+  assert.ok(stages.some(s=>s.includes('100 of about 2263 MB received')));
 });
 
 test('failed model download drains runtime cleanup before the Device can be released', async () => {

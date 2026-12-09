@@ -34,15 +34,14 @@ export async function evaluateEveryday({ api, storage, report, signal }) {
   }, signal);
 
   async function checkQualification(chat) {
-    const scheduled = await until('the automatic qualification job', async () =>
-      (await api('state')).jobs.find(job => job.kind === 'model-check' && job.taskId === chat.chatId), signal, 15_000);
-    const measured = await waitJob(scheduled.id);
-    report.qualification = { automatic: { ...receipt(measured), result: measured.result } };
-    verify('Automatic qualification became eligible after the first reply and its idle delay',
-      measured.notBefore >= measured.createdAt + 15_000 && measured.createdAt >= chat.turns[0].job.finishedAt &&
-      measured.startedAt >= measured.notBefore);
-    verify('The immediate foreground revision finished before qualification reserved the Device',
-      chat.turns[1]?.job?.finishedAt <= measured.startedAt);
+    const before = await api('state');
+    verify('The first reply and immediate revision never queued a model check',
+      !before.jobs.some(job => job.kind === 'model-check'));
+    const scheduled = await api('conversations/' + chat.chatId + '/model-checks', {});
+    const measured = await waitJob(scheduled.jobId);
+    report.qualification = { requested: { ...receipt(measured), result: measured.result } };
+    verify('Qualification reserved the Device only after an explicit request',
+      measured.createdAt >= chat.turns[1].job.finishedAt && measured.startedAt >= measured.createdAt);
     assert.equal(measured.status, 'ready', measured.error);
     const scores = measured.result.scores;
     verify('Current criteria measured each ready candidate from scratch',
@@ -148,14 +147,14 @@ export async function evaluateEveryday({ api, storage, report, signal }) {
   report.device = { active: state.device.active, activeReport: state.device.activeReport,
     queued: state.device.queue.length, history };
   const jobs = [...report.cases.flatMap(chat => chat.turns.map(turn => turn.job)),
-    report.qualification?.automatic, report.qualification?.repeat];
+    report.qualification?.requested, report.qualification?.repeat];
   verify('All conversations and checks completed under exclusive local Device reservations',
     jobs.length === history.length && jobs.every(job => job?.status === 'ready' && job.transport === 'local-durable' &&
       history.some(slot => slot.id === job.id && slot.attempt && slot.attempt === job.attempt && slot.status === job.status)) &&
     history.every((slot, index) => slot.startedAt <= slot.finishedAt && (!index || history[index - 1].finishedAt <= slot.startedAt)));
   const first = report.cases[0].selection?.modelCheck;
   verify('Fresh selection had no cached scores', first?.pending && first.version === MODEL_QUALIFICATION_VERSION && first.scores.length === 0);
-  const scores = report.qualification?.automatic?.result?.scores;
+  const scores = report.qualification?.requested?.result?.scores;
   verify('Later independent conversations used current measured selection',
     scores?.length && report.cases.slice(1).every(({ selection }) => {
       const checks = selection?.modelCheck;

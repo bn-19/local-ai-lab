@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { catalog } from '../lib/model-catalog.mjs';
 import { selectTextSetup } from '../lib/conversation-model.mjs';
 import { conversationPlan } from '../lib/conversations.mjs';
-import { checkResponseFormat, conversationMessages, fitHistory, generationBudget, keepRequestedWording, normalizeLabelledRows, makeTaskPlan, responseTokens, reviewExactAnswer, understandTask } from '../lib/task-plan.mjs';
+import { checkResponseFormat, conversationMessages, fitHistory, generationBudget, keepRequestedWording, normalizeLabelledRows, makeTaskPlan, responseGuidance, responseTokens, reviewExactAnswer, understandTask } from '../lib/task-plan.mjs';
 import { checkedExamples } from '../lib/task-tuning.mjs';
 import { conversationKind } from '../web/src/task-routing.js';
 
@@ -122,4 +122,31 @@ test('normalizes repeated numeric field prefixes without changing amounts', () =
  assert.equal(normalizeLabelledRows(request,'Project: Orchid, 8\nProject: Orchid, 1'),'Project: Orchid, 8\nProject: Orchid, 1');
  assert.equal(normalizeLabelledRows(request,'Project: 8\nOther: 5'),'Project: 8\nOther: 5');
  assert.equal(checkResponseFormat('I subtracted 2. Give me the next hint.', 'After subtracting 2, what would be the next step?')[0].passed,false);
+});
+
+
+test('short direct drafts keep the requested name with Unicode-aware exact boundaries', () => {
+  assert.equal(responseGuidance('Write one brief thank-you sentence to Rowan for returning my book.').oneSentence,true);
+  const prompt = 'Write a warm one-sentence note to Amélie for watering the plants.';
+  assert.equal(responseGuidance(prompt).recipient, 'Amélie');
+  for (const [answer, expected] of [
+    ['Amélie, thanks for watering the plants!', true],
+    ['Ame\u0301lie, thanks for watering the plants!', true],
+    ['Amélien, thanks for watering the plants!', false],
+    ['Thanks for watering the plants!', false],
+  ]) assert.equal(checkResponseFormat(prompt, answer)[0].passed, expected, answer);
+  assert.equal(responseGuidance('Draft a short message for Samira Chen inviting her to the Cedar Room on Friday.').recipient,'Samira Chen');
+  assert.equal(responseGuidance('Write exactly one sentence addressed to Rowan by name, thanking Rowan for returning my book. Start with Rowan’s name. No subject line.').recipient,'Rowan');
+  assert.deepEqual(checkResponseFormat(prompt, 'Amélie, thank you for watering the plants. I appreciate it.').map(c=>c.passed),[true,false]);
+  const opening = 'Write one sentence to Rowan for returning my book. Start with Rowan’s name.';
+  assert.equal(checkResponseFormat(opening, 'Thanks, Rowan!')[0].passed, false);
+  assert.equal(checkResponseFormat(opening, 'Rowan, thanks!')[0].passed, true);
+  for (const request of [
+    'Write a note for Monday announcing the change.',
+    'Write a note to Rowan and Casey for lending me a book.',
+    'Write a note to Rowan for returning the book. Do not use a name.',
+    'Write one sentence explaining why Rowan left.',
+    'Write a note addressed to Rowan, thanking Casey for returning the book.',
+    'Change the name to Casey.',
+  ]) assert.equal(responseGuidance(request).recipient,null,request);
 });
