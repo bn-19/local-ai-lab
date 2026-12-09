@@ -42,5 +42,7 @@ test('validates the entire equation before offering a deterministic hint', () =>
    '2x + 5 = 17 +', '2x + 5 = 17 and 3x + 5', '2x + 5 = 17\\sqrt{2}', '2x + 5 = 17.5',
  ]) assert.equal(algebraHint('Give me a hint for '+expression+'.'), null, expression);
  assert.match(algebraHint('Give me a hint for '+String.fromCharCode(96)+'2x − 5 = 17'+String.fromCharCode(96)+'.'), /add 5/);
+ assert.match(algebraHint('Give me a hint: 2x + 5 = 17'), /subtract 5/);
+ assert.equal(algebraHint('Give me a hint: 3 + 2x + 5 = 17'),null);
  assert.match(algebraHint('Give me a hint for (2x + 5 = 17), as a question, no answer.'), /subtract 5/);
 });

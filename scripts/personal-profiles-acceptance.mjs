@@ -220,10 +220,10 @@ try {
     const active=p.activeVersion, versions=p.versions.length;
     p=await call('profiles/'+p.id,{approved:true,revision:p.revision,action:'train'});
     let job;
-    for(const deadline=Date.now()+120000;;){job=await call('jobs/'+p.lastJobId);if(job.status==='running'&&await exists(path.join(storage,'finetune-active.json')))break;if(!['queued','running'].includes(job.status)||Date.now()>deadline)throw Error('Training did not reach running worker: '+JSON.stringify(job));await delay(100);}
+    for(const deadline=Date.now()+120000;;){job=await call('jobs/'+p.lastJobId);if(job.status==='running'&&Object.values((await call('state')).device.active?.processes??{}).some(Number.isInteger))break;if(!['queued','running'].includes(job.status)||Date.now()>deadline)throw Error('Training did not reach running worker: '+JSON.stringify(job));await delay(100);}
     const reply=await makeChat(null,'Return exactly FOREGROUND.');
     job=await call('jobs/'+p.lastJobId);assert.equal(job.status,'cancelled');
-    assert.equal(await exists(path.join(storage,'finetune-active.json')),false);
+    assert.notEqual((await call('state')).device.active?.id,job.id);
     let current=(await call('state')).profiles.find(q=>q.id===p.id);assert.equal(current.activeVersion,active);assert.equal(current.versions.length,versions);
     report.verification.push({foregroundPreemption:true,trainingJob:job.id,status:job.status,reply:reply.turns[0].answer.text});
     p=await call('profiles/'+p.id,{approved:true,revision:p.revision,action:'train'});

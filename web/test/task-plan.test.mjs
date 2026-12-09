@@ -93,6 +93,7 @@ test('an instant plan submits from the ordinary composer without granting setup 
   };
   await submit(prompt);
   assert.equal(posts.length,2);
+  assert.equal(posts[0].body.instantReplyVersion,1);
   assert.match(posts[1].path,/\/turns$/);
   assert.equal(posts[1].body.allowSetup,false);
   assert.equal(posts[1].body.planKey,undefined);

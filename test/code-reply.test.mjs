@@ -50,6 +50,12 @@ test('an explicit ban on code fences still allows safe single-wrapper removal', 
   const wrapper = 'FENCEpython\nprint(1)\nFENCE'.replaceAll('FENCE', String.fromCharCode(96).repeat(3));
   const request = 'Return plain Python code. Do not use Markdown code fences.';
   assert.equal(normalizePlainCode(request, wrapper), 'print(1)');
+  assert.equal(normalizePlainCode('Return plain Python code. Do not use Markdown code fences or include explanations.', wrapper), 'print(1)');
+  assert.equal(normalizePlainCode('Return plain Python code. Keep backticks inside string literals.', wrapper), 'print(1)');
+  const literal = 'print("'+String.fromCharCode(96)+'")';
+  const fence = String.fromCharCode(96).repeat(3);
+  assert.equal(normalizePlainCode('Return plain Python code. Keep backticks inside string literals.', fence+'python\n'+literal+'\n'+fence),literal);
+
   assert.equal(normalizePlainCode(request + ' Then show the code in a Markdown code block.', wrapper), wrapper);
   assert.equal(normalizePlainCode('Return plain Python code. Use a Markdown code fence.', wrapper), wrapper);
   assert.equal(normalizePlainCode('Return plain Python code. Do not include an explanation, but use a code block.', wrapper), wrapper);

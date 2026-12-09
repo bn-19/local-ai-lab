@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, rm, unlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { mock } from 'node:test';
@@ -19,15 +19,20 @@ const records = new Map([[legacyOwner, {}], [otherOwner, {}]]);
 const state = async () => structuredClone(records.get(accountId()));
 const save = async (key, value) => { records.get(accountId())[key] = structuredClone(value); };
 const queue = [];
-let active = null;
+let active = null, retryOnFinish;
 const device = {
   read:async () => JSON.stringify({active, queue}),
   enqueue:async item => { queue.push(JSON.parse(item)); },
   reserve:async () => 'null',
   reconcile:async prior => { assert.equal(prior, 'fixture-executor'); assert.equal(active, null); },
   cancel:async id => { const i=queue.findIndex(job=>job.id===id); if (i>=0) queue.splice(i,1); },
-  finish:async (attempt, value) => {
-    assert.equal(attempt, active.attempt);
+  finish:async (attempt, value, proof) => {
+    if (retryOnFinish) {
+      active = retryOnFinish;
+      retryOnFinish = undefined;
+    }
+    if (attempt !== active.attempt) throw Error('Stale attempt fenced');
+    assert.deepEqual(JSON.parse(proof),{executor:active.executor,processes:active.processes ?? null});
     const saved = records.get(active.accountId ?? legacyOwner)['job:' + active.id];
     assert.equal(saved.status, 'interrupted', 'persist a terminal job before releasing the slot');
     assert.equal(JSON.parse(value).status, 'interrupted');
@@ -62,20 +67,41 @@ try {
     records.get(owner)['profile:' + profileId] = profile;
     records.get(owner)[key] = job;
     active = {...job, executor:executor.executor, attempt:crypto.randomUUID()};
-    if (owner !== legacyOwner) {
+    const marker = '.local-lab/finetune-active.json';
+    if (owner === legacyOwner) {
+      await assert.rejects(recover(), /without a process marker/);
+      assert.equal(records.get(owner)[key].status,'running');
+      await writeFile(marker, JSON.stringify({pid:deadExecutor.pid, jobId}));
+    } else {
+      const launch = crypto.randomUUID();
+      active.processes = {[launch]:null};
       child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {detached:true,stdio:'ignore'});
       await once(child, 'spawn');
-      await writeFile('.local-lab/training-runtime-active.json', JSON.stringify({pid:child.pid, jobId}));
+      // Model the crash after spawn but before Device receives the PID.
       await assert.rejects(recover(), /cleanup could not be confirmed/);
-      assert.equal(active.id, jobId);
+      process.kill(-child.pid,0);
+      assert.equal(records.get(owner)[key].status,'running');
+      active.processes[launch] = child.pid;
+      await assert.rejects(recover(), /cleanup could not be confirmed/);
+      assert.equal(active.id,jobId);
       assert.equal(records.get(owner)[key].status,'running');
       const ended = once(child,'exit');
       child.kill();
       await ended;
       child = null;
+      const previous = active;
+      retryOnFinish = {...active, id:crypto.randomUUID(), executor:'new-runner', attempt:crypto.randomUUID(), processes:{[crypto.randomUUID()]:null}};
+      await writeFile(marker, JSON.stringify({jobId:retryOnFinish.id, pid:deadExecutor.pid}));
+      await assert.rejects(recover(), /Stale attempt fenced/);
+      assert.equal(active.executor,'new-runner');
+      assert.equal(JSON.parse(await readFile(marker,'utf8')).jobId,active.id);
+      assert.deepEqual(Object.values(active.processes),[null]);
+      active = previous;
     }
     await recover();
     assert.equal(active,null);
+    assert.ok(await readFile(marker,'utf8'),'recovery leaves shared legacy paths intact');
+    await unlink(marker);
     assert.deepEqual(records.get(other),beforeOther);
     const retried = await withAccount(owner, () => editProfile(profileId,{approved:true,revision:1,action:'train'},
       async (kind,taskId,payload) => {
@@ -97,17 +123,29 @@ try {
     payload:{capability:'general-text', ...(trigger ? {trigger} : {})},
     transport:'local-durable', viaRelay:false, createdAt:now, notBefore:now+delta,
   });
-  const automatic = makeCheck(otherOwner,15001);
+  const ambiguous = makeCheck(otherOwner,15001);
   const explicit = makeCheck(legacyOwner,0);
   const marked = makeCheck(otherOwner,15001,'user-v1');
-  for (const job of [automatic, explicit, marked]) records.get(job.accountId)['job:' + job.id] = job;
-  queue.push(automatic);
+  for (const job of [ambiguous, explicit, marked]) records.get(job.accountId)['job:' + job.id] = job;
+
   const worker = await import('../../lib/jobs.mjs');
   await worker.initializeWorker();
   try {
-    assert.equal(records.get(otherOwner)['job:' + automatic.id].status,'cancelled');
+    assert.equal(records.get(otherOwner)['job:' + ambiguous.id].status,'queued');
     assert.equal(records.get(legacyOwner)['job:' + explicit.id].status,'queued');
-    assert.deepEqual(queue.map(job=>job.id),[explicit.id,marked.id]);
+    assert.deepEqual(queue.map(job=>job.id),[explicit.id,ambiguous.id,marked.id]);
+    const {queueModelCheck}=await import('../../lib/conversation-model-checks.mjs');
+    const conversation = id => ({id, recipeKind:'general', turns:[{}], taskPlan:{modelCheck:{capability:'general-text'}}});
+    records.get(otherOwner)['task:' + ambiguous.taskId]=conversation(ambiguous.taskId);
+    const same = await withAccount(otherOwner,()=>queueModelCheck(ambiguous.taskId,assert.fail));
+    assert.equal(same.id,ambiguous.id);
+    const newId=crypto.randomUUID();
+    records.get(otherOwner)['task:' + newId]=conversation(newId);
+    await withAccount(otherOwner,()=>queueModelCheck(newId,async (kind, taskId, payload)=>{
+      assert.equal(kind,'model-check');
+      assert.equal(taskId,newId);
+      assert.deepEqual(payload,{capability:'general-text',trigger:'user-v1'});
+    }));
   } finally {
     await worker.stopWorker();
   }

@@ -87,7 +87,7 @@ export class Project extends Actor {
   // or interacting with a Device reservation. Only bounded arithmetic and
   // authored tutoring rules can call this path from conversation admission.
   async finishInstantConversation(id: string, input: string): Promise<string> {
-    const records = JSON.parse(this.state), { initialTask, taskPlan, job, turn } = JSON.parse(input);
+    const records = JSON.parse(this.state), { initialTask, job, turn } = JSON.parse(input);
     const key = 'task:' + id;
     if (records['forgottenChat:' + id]) throw Error('This conversation was deleted.');
     if (job.taskId !== id || job.kind !== 'conversation-turn' || job.status !== 'ready' ||
@@ -106,10 +106,7 @@ export class Project extends Actor {
         (task.turns.at(-1)?.id??null)!==job.payload.parent || jobs.some(([,j])=>['queued','running'].includes(j.status)))
       throw Error('This conversation changed. Reopen it before sending another message.');
     if (records['job:'+job.id]) throw Error('Immediate reply already exists.');
-    if (!task.request && !task.turns.length) {
-      task.request = job.payload.request;
-      if (taskPlan) task.taskPlan = taskPlan;
-    }
+    if (!task.request && !task.turns.length) task.request = job.payload.request;
     records[key]={...task,status:'ready',error:null,turns:[...task.turns,turn]};
     records['job:'+job.id]=job;
     this.state=JSON.stringify(records);
@@ -170,16 +167,47 @@ export class Device extends Actor {
       startedAt: Date.now(),
       status: "running",
       cancel: false,
+      ...(reportOnly ? {} : { processes: {} }),
     };
     this.state = JSON.stringify(s);
     return JSON.stringify(s[slot]);
   }
-  async finish(attempt: string, result: string): Promise<string> {
+  async updateProcess(attempt: string, change: string): Promise<string> {
+    const s = JSON.parse(this.state);
+    const { action, token, pid } = JSON.parse(change);
+    if (!s.active || s.active.attempt !== attempt || !s.active.processes)
+      throw Error('Stale process attempt fenced');
+    if (typeof token !== 'string' || !/^[a-f0-9-]{36}$/.test(token))
+      throw Error('Invalid local process token');
+    const processes = s.active.processes;
+    if (action === 'begin') {
+      if (!Object.hasOwn(processes, token)) processes[token] = null;
+    } else if (action === 'launched') {
+      if (!Number.isInteger(pid) || pid < 2 ||
+          (processes[token] !== null && processes[token] !== pid))
+        throw Error('Local process launch was not recorded');
+      processes[token] = pid;
+    } else if (action === 'finished') {
+      delete processes[token];
+    } else throw Error('Invalid local process update');
+    this.state = JSON.stringify(s);
+    return 'ok';
+  }
+  async finish(attempt: string, result: string, recovery?: string): Promise<string> {
     const s = JSON.parse(this.state);
     const slot = s.activeReport?.attempt === attempt ? 'activeReport' : 'active';
     if (!s[slot] || s[slot].attempt !== attempt) {
       if (s.history.some((j) => j.attempt === attempt)) return this.state;
       throw new Error("Stale attempt fenced");
+    }
+    const processes = s[slot].processes ?? null;
+    if (recovery) {
+      const proof = JSON.parse(recovery);
+      if (slot !== 'active' || proof.executor !== s[slot].executor ||
+          JSON.stringify(proof.processes) !== JSON.stringify(processes))
+        throw Error('Stale process recovery fenced');
+    } else if (Object.keys(processes ?? {}).length) {
+      throw Error('Local process cleanup is unconfirmed');
     }
     s.history = [
       ...s.history,
@@ -220,18 +248,16 @@ export class Device extends Actor {
     this.state = JSON.stringify(s);
     return 'ok';
   }
-  // Caller must prove the owning executor stopped. No timeout steals an active GPU job.
+  // A report runs in-process. Model recovery uses the attempt-fenced finish method.
   async reconcile(executor: string): Promise<string> {
     const s = JSON.parse(this.state);
-    for (const slot of ['active','activeReport']) {
-      if (!s[slot] || s[slot].executor !== executor) continue;
-      s.history = [
-        ...s.history,
-        { ...s[slot], status: "interrupted", finishedAt: Date.now() },
-      ].slice(-200);
-      s[slot] = null;
-      this.state = JSON.stringify(s);
-    }
+    if (s.activeReport?.executor !== executor) return this.state;
+    s.history = [
+      ...s.history,
+      { ...s.activeReport, status: "interrupted", finishedAt: Date.now() },
+    ].slice(-200);
+    s.activeReport = null;
+    this.state = JSON.stringify(s);
     return this.state;
   }
   async onAlarm(): Promise<void> {

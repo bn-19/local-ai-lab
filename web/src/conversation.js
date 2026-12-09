@@ -933,7 +933,7 @@ export function conversationWorkspace(
       if (!lookup && !monthly && (!task?.prepared || task.reviewRestoredModel || task.weightsReleased || kind === 'image' || (task.taskPlan && task.status === 'failed')) && !approval && !replay) {
         setStatus('Getting the model ready…');
         const setup = canPlanTasks()
-          ? await api.post('/api/conversations/plan', { kind, request, ...(!task && profiles.selected()?{profileId:profiles.selected().id}:{}), ...(task ? { taskId: task.id } : {}),
+          ? await api.post('/api/conversations/plan', { kind, request, instantReplyVersion:1, ...(!task && profiles.selected()?{profileId:profiles.selected().id}:{}), ...(task ? { taskId: task.id } : {}),
             ...(tuning || nextFresh || pendingGuideText || selectedGuide || profiles.input().report ? { allowInstant:false } : {}) })
           : await api.get('/api/conversations/setup' + (kind ? '?kind=' + kind : ''));
         if (stamp !== version) return;

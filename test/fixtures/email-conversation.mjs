@@ -34,7 +34,11 @@ let failGate = true,
   reviewAttempts = 0, malformed = 0, malformedReview = 0, repairs = 0;
 const authorRequest = 'Write a reply confirming a visit to Fir Park.';
 const calls = [];
-const noteRequest='Write a warm one-sentence note to Amélie for watering the plants.';
+const noteRequests = [
+ 'Write a warm one-sentence note to Amélie for watering the plants.',
+ 'Can you write a short note to Amélie for watering the plants?',
+ 'Write a short note to Amélie. Do not include a subject line.',
+];
 let dropRecipient = true;
 mock.module('../../lib/model.mjs', {
   namedExports: {
@@ -57,10 +61,10 @@ mock.module('../../lib/model.mjs', {
           (input.request.includes('keep the reference') && input.candidate.includes('processing'))
             ? { verdict: 'revise', reason: 'Remove the promise.' }
             : { verdict: 'accept', reason: '' };
-      } else if (input.request === noteRequest) {
+      } else if (noteRequests.includes(input.request)) {
         assert.match(system,/Amélie/);
-        value = {kind:'draft', text: input.requiredCorrection && !dropRecipient
-          ? 'Amélie, thanks for watering the plants!' : 'Thanks for watering the plants!'};
+        const body = input.request.includes('watering') ? 'Thanks for watering the plants!' : 'I hope you’re well.';
+        value = {kind:'draft', text: input.requiredCorrection && !dropRecipient ? 'Amélie, ' + body : body};
       } else {
         const choices = [
           ['keep the reference', 'Lee, we are processing ID TX-832. Do you have the receipt?'],
@@ -179,12 +183,15 @@ task.prepared = { ...first.prepared, recipeId: 'unknown-recipe' };
 await assert.rejects(run(), /email checks changed/);
 
 const {conversationKind}=await import('../../web/src/task-routing.js');
-assert.equal(conversationKind(noteRequest),'email');
-const noteTask={model:plan.model,turns:[],incoming:'',prepared:first.prepared};
-const noteJob={id:'named-note',payload:{request:noteRequest,allowSetup:false}};
-const runNote=()=>emailTurn(noteJob,noteTask,signal,async()=>{});
-await assert.rejects(runNote(), /did not pass/);
-dropRecipient=false;
-const named=await runNote();
-assert.equal(named.answer.text,'Amélie, thanks for watering the plants!');
-assert.equal(calls.at(-1).candidate,named.answer.text);
+for (const request of noteRequests) {
+  assert.equal(conversationKind(request),'email');
+  const noteTask={model:plan.model,turns:[],incoming:'',prepared:first.prepared};
+  const noteJob={id:'named-note',payload:{request,allowSetup:false}};
+  const runNote=()=>emailTurn(noteJob,noteTask,signal,async()=>{});
+  dropRecipient=true;
+  await assert.rejects(runNote(), /did not pass/);
+  dropRecipient=false;
+  const named=await runNote();
+  assert.match(named.answer.text,/^Amélie, /);
+  assert.equal(calls.at(-1).candidate,named.answer.text);
+}
