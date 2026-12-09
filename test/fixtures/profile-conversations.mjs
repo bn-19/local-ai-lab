@@ -1,0 +1,13 @@
+import assert from 'node:assert/strict';import {mock} from 'node:test';
+const records={};let generated=[];
+mock.module('../../lib/actors.mjs',{namedExports:{state:async()=>records,save:async(k,v)=>records[k]=v}});
+mock.module('../../lib/conversation-model.mjs',{namedExports:{localTextSetup:async()=>{},textModelBinding:async()=>({prepared:null,binding:{base:{},adapter:null}}),generateText:async(_j,_m,_b,brief,_s,system,_f,_t,messages)=>{generated.push({brief,system,messages});return {value:'warm',elapsedMs:1};}}});
+const {generalTurn}=await import('../../lib/general-conversation.mjs');
+const profile={id:'p',kind:'writing',preferences:{tone:'warm',format:'paragraph'},binding:null};
+const answer=await generalTurn({id:'j',payload:{request:'State my tone.',mode:'respond'}},{id:'a',request:'State my tone.',taskPlan:{},model:{runtime:'mlx',context:8192},personalProfile:profile,turns:[]},new AbortController().signal,()=>{});
+assert.equal(answer.answer.text,'warm');assert.equal(generated.length,1,'Profile instructions bypass inferred task-brief generation');
+assert.match(generated[0].system,/tone: warm/);assert.deepEqual(generated[0].brief.history,[]);
+const {supportsMemory,newChatWithSetup}=await import('../../lib/chat-settings.mjs');
+assert.equal(supportsMemory({recipeKind:'general',personalProfile:profile}),false);
+records['task:a']={id:'a',kind:'conversation',recipeKind:'general',personalProfile:profile};
+await assert.rejects(newChatWithSetup('a'),/explicitly choose/);

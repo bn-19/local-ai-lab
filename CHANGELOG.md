@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Keep multiple local conversations available with searchable, account-scoped history.
+- Add optional personal profiles and opt-in text adapter training with held-out promotion and rollback.
+- Improve explicit reply formats, draft revisions, and no-spoiler algebra hints.
+- Run supported inline CSV totals and algebra hints without waiting for inference; case-scoped email reviews still run.
+- Keep public fact checks explicit and avoid treating local image hue coverage as object recognition.
+
 ## 0.8.0.0 — Hosted and source release (2026-12-08)
 
 - Add the local conversation workspace, repeatable model checks, saved CSV trends and draft-only email clarification in the source build.

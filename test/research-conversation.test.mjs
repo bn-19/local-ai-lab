@@ -102,3 +102,28 @@ test('a date reference stays in the same excerpt as the event and an unrelated o
     [source],
   );
 });
+
+test('an explicit publisher gets only the approved query and cannot fall back to another publisher', async t => {
+  const original = globalThis.fetch; t.after(() => { globalThis.fetch = original; });
+  const calls = [];
+  globalThis.fetch = async (input, { signal, redirect }) => {
+    const url = new URL(input);
+    calls.push(url);
+    assert.equal(redirect, 'error');
+    assert.equal(signal.aborted, false);
+    if (url.hostname === 'www.nasa.gov') throw Error('NASA unavailable');
+    return Response.json({ query:{ pages:[], search:[] } });
+  };
+  const signal = new AbortController().signal;
+  await assert.rejects(researchSources({
+    provider:'NASA', query:'Apollo 11 landing date', subject:'Apollo 11 landing date',
+    question:'Apollo 11 landing date', context:'Private draft canary',
+  }, signal), /from NASA/);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].hostname, 'www.nasa.gov');
+  assert.equal(calls[0].searchParams.get('search'), 'Apollo 11 landing date');
+  assert.doesNotMatch(decodeURIComponent(calls[0].href), /Private|canary/i);
+  await researchSources({ provider:'Wikipedia', space:true, query:'Apollo 11', subject:'Apollo 11', question:'Apollo 11' }, signal);
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].hostname, 'en.wikipedia.org');
+});

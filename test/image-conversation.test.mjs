@@ -9,6 +9,7 @@ import {
   guideRecolor,
   hueCoverage,
   subjectColor,
+  splitImageExclusions,
   weights,
 } from '../lib/image-recipe.mjs';
 import { savedImage } from '../lib/image-conversation.mjs';
@@ -96,4 +97,15 @@ test('an image read needs a saved turn in the correct recipe and weights require
   ]) {
     assert.throws(() => verifiedWeights({ ...weights, url }, 'unused'), /Invalid image model pin/);
   }
+});
+
+test('move only explicit, unscoped picture exclusions out of positive conditioning', () => {
+  assert.deepEqual(splitImageExclusions('A yellow umbrella on a blue bench. No people, no text'),{
+    text:'A yellow umbrella on a blue bench',omit:['people, person, human figure','text, letters, captions'],
+  });
+  const scoped='Paint a sign, no text on the wall';
+  assert.deepEqual(splitImageExclusions(scoped),{text:scoped,omit:[]});
+  const quoted='Draw an empty box labeled "no people, no text"';
+  assert.deepEqual(splitImageExclusions(quoted),{text:quoted,omit:[]});
+  assert.deepEqual(splitImageExclusions('a cloud over a lake. Without cars'),{text:'a cloud over a lake',omit:['cars, vehicles']});
 });

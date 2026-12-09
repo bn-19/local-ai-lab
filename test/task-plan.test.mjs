@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { catalog } from '../lib/model-catalog.mjs';
 import { selectTextSetup } from '../lib/conversation-model.mjs';
 import { conversationPlan } from '../lib/conversations.mjs';
-import { checkResponseFormat, conversationMessages, fitHistory, generationBudget, keepRequestedWording, makeTaskPlan, responseTokens, reviewExactAnswer, understandTask } from '../lib/task-plan.mjs';
+import { checkResponseFormat, conversationMessages, fitHistory, generationBudget, keepRequestedWording, normalizeLabelledRows, makeTaskPlan, responseTokens, reviewExactAnswer, understandTask } from '../lib/task-plan.mjs';
 import { checkedExamples } from '../lib/task-tuning.mjs';
 import { conversationKind } from '../web/src/task-routing.js';
 
@@ -101,4 +101,25 @@ test('task tuning uses separate examples and rejects duplicate test requests', (
   assert.deepEqual(checkedExamples(pairs),pairs);
   assert.throws(()=>checkedExamples(pairs.slice(0,4)),/6 to 12/);
   assert.throws(()=>checkedExamples([...pairs,{...pairs[0],request:' PART  0 '}]),/different request/);
+});
+
+test('checks discrete numeric rows only for explicit output lines', () => {
+  const request = 'Return only two lines in the format Item: total.';
+  assert.deepEqual(checkResponseFormat(request, 'Red: 8\nBlue: -1.25').map(c=>c.passed), [true,true]);
+  assert.deepEqual(checkResponseFormat(request, 'Item: Red 8, Blue -1.25').map(c=>c.passed), [false,false]);
+  assert.deepEqual(checkResponseFormat('Print JSON. Read only two lines of the file.', '{}'), []);
+});
+
+test('flags a generic tutoring prompt only when the learner asked for a hint', () => {
+  assert.equal(checkResponseFormat('Give me the first hint as a question.', 'What is the first step you would take?')[0].passed,false);
+  assert.deepEqual(checkResponseFormat('Give me the first hint as a question.', 'Which number could you subtract from both sides?').map(c=>c.passed),[true,true]);
+  assert.deepEqual(checkResponseFormat("Don't give hints. Solve it.", 'The answer is 3.'),[]);
+});
+
+test('normalizes repeated numeric field prefixes without changing amounts', () => {
+ const request='Return only two lines in the format Project: total.';
+ assert.equal(normalizeLabelledRows(request,'Project: Orchid, 8\nProject: Maple, -6.25'),'Orchid: 8\nMaple: -6.25');
+ assert.equal(normalizeLabelledRows(request,'Project: Orchid, 8\nProject: Orchid, 1'),'Project: Orchid, 8\nProject: Orchid, 1');
+ assert.equal(normalizeLabelledRows(request,'Project: 8\nOther: 5'),'Project: 8\nOther: 5');
+ assert.equal(checkResponseFormat('I subtracted 2. Give me the next hint.', 'After subtracting 2, what would be the next step?')[0].passed,false);
 });

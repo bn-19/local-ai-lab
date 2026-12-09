@@ -5,11 +5,19 @@ let cached = false;
 const model = { id:'local-coder', digest:'fixture', runtime:'ollama', context:8192 };
 const starter={id:'starter-chat',runtime:'mlx',revision:'a'.repeat(40),context:8192};
 let selection=model;
-mock.module('../../lib/actors.mjs',{namedExports:{state:async()=>store,save:async(k,v)=>{store[k]=v;}}});
+mock.module('../../lib/actors.mjs',{namedExports:{state:async()=>store,save:async(k,v)=>{store[k]=v;},project:{finishInstantConversation:async (id,value)=>{
+  const {initialTask,job,turn}=JSON.parse(value);
+  const task=store['task:'+id]??initialTask;
+  assert.equal(task.id,id);
+  assert.equal(task.turns.at(-1)?.id??null,job.payload.parent);
+  store['task:'+id]={...task,status:'ready',turns:[...task.turns,turn]};
+  store['job:'+job.id]=job;
+  return JSON.stringify(job);
+}}}});
 mock.module('../../lib/quarter-sales.mjs',{namedExports:{salesColumns:()=>{},salesPeriods:()=>{}}});
 mock.module('../../lib/tool-artifacts.mjs',{namedExports:{trainingModel:{repository:starter.id,revision:starter.revision}}});
 mock.module('../../lib/general-conversation.mjs',{namedExports:{
-  generalSetup: async (request,bound) => {assert.match(request,/Python/);if(bound)assert.deepEqual(bound,selection);
+  generalSetup: async (request,bound) => {assert.match(request,/Python|first hint/);if(bound)assert.deepEqual(bound,selection);
     return {model:selection,downloadGB:cached?0:1,modelCached:cached,runtimeReady:true};},generalTurn:async()=>{},
 }});
 const {conversationPlan,queueConversation}=await import('../../lib/conversations.mjs');
@@ -60,3 +68,19 @@ const completed=await conversationPlan({request});
 assert.equal(completed.plan.key,pending.plan.key); // completion between preview and submit
 assert.equal((await queueConversation(crypto.randomUUID(),joined,enqueue)).payload.setupJobId,setupJob.id);
 cached=false;assert.equal((await conversationPlan({request})).setupJobId,undefined); // weights released
+
+cached=true;
+const local='Give a first hint to solve 5x + 3 = 18.';
+const instantId=crypto.randomUUID();
+const p=await conversationPlan({kind:'general',request:local});
+const instant={kind:'general',request:local,allowSetup:false,turnId:crypto.randomUUID(),mode:'respond',parent:null,planKey:p.plan.key,setupJobId:p.setupJobId};
+const deviceBefore=count;
+const [direct,replay]=await Promise.all([queueConversation(instantId,instant,enqueue),queueConversation(instantId,instant,enqueue)]);
+assert.equal(direct.id,replay.id);
+assert.equal(direct.transport,'local-instant');
+assert.equal(direct.status,'ready');
+assert.equal(count,deviceBefore);
+assert.equal(store['task:'+instantId].turns.length,1);
+assert.match(store['task:'+instantId].turns[0].answer.text,/subtract 3/);
+await assert.rejects(queueConversation(instantId,{...instant,request:local+' Different.'},enqueue),/another message/);
+await assert.rejects(queueConversation(instantId,{...instant,turnId:crypto.randomUUID()},enqueue),/conversation changed/i);

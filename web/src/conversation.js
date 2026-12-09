@@ -1,5 +1,7 @@
+import {personalProfiles} from './personal-profiles.js';
+import { chatHistory } from './chat-history.js';
 import { element as el } from './dashboard.js';
-import { conversationKind } from './task-routing.js';
+import { chatFactCheck, conversationKind } from './task-routing.js';
 import { chatSettings } from './chat-settings.js';
 import { taskExamples } from './task-examples.js';
 import { modelCheckPanel } from './model-checks.js';
@@ -15,6 +17,9 @@ export function conversationTitle(kind) {
 
 function progressLabel(job) {
   const stage = (job.stage || job.status).trim();
+  if (/^(?:queued|queued locally)$/i.test(stage)) return 'Waiting for this Mac…';
+  if (stage === 'Responding on this Mac') return 'Writing a reply…';
+  if (stage === 'Understanding the task and configuring the local model') return 'Getting the model ready…';
   const evaluation = /^Evaluating (?:the )?(unchanged base model|trained candidate)/i.exec(stage);
   if (evaluation) {
     const model = evaluation[1] === 'trained candidate' ? 'tuned' : 'original';
@@ -252,13 +257,14 @@ export function conversationWorkspace(
     onChatSelected = () => {},
   } = {},
 ) {
+  const profiles=personalProfiles(api,{changed:()=>{preview=replay=null;approval=false;controls();}});
   const settings = chatSettings(api, { openChat: record => { open(record); prompt.focus(); }, deleted: () => { reset(); prompt.focus(); } });
   const openingTitle = 'What would you like to work on?';
   const title = el('h1', {}, openingTitle);
   const fresh = el(
     'button',
-    { type: 'button', class: 'text-button', hidden: true },
-    'New conversation',
+    { type: 'button', class: 'secondary new-chat' },
+    'New chat',
   );
   const file = el('input', {
     type: 'file',
@@ -290,9 +296,19 @@ export function conversationWorkspace(
     'aria-label': 'Your question',
     placeholder: firstQuestion,
   });
-  const send = el('button', { type: 'submit', class: 'primary' }, 'Ask');
+  const send = el('button', { type: 'submit', class: 'primary' }, 'Send');
+  const skipLookup = el('button', { type:'button', class:'secondary', hidden:true }, 'Cancel lookup');
+  let lookupPending = null;
+  skipLookup.addEventListener('click', () => {
+    lookupPending = null;
+    replay = null;
+    setStatus('Lookup canceled. Nothing was sent.');
+    controls();
+    prompt.focus();
+  });
   const stop = el('button', { type: 'button', class: 'secondary', hidden: true }, 'Stop');
   const status = el('p', { role: 'status', class: 'chat-status' });
+  send.title = 'Enter to send · Shift+Enter for a new line';
   const setupMessage = el('span', {role:'status'});
   const setupAction = el('button', {type:'button',class:'text-button'});
   const setupBar = el('div', {class:'chat-preparation',hidden:true},setupMessage,setupAction);
@@ -350,8 +366,15 @@ export function conversationWorkspace(
     { class: 'chat-composer' },
     prompt,
     el('div', { class: 'composer-toolbar' }, attachments,
-      el('div', { class: 'composer-actions' }, stop, send)),
+      el('div', { class: 'composer-actions' }, stop, skipLookup, send)),
   );
+  // Do not turn the send shortcut into approval for a model download.
+  prompt.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter' || event.shiftKey || event.altKey || event.ctrlKey ||
+        event.metaKey || event.isComposing || event.keyCode === 229) return;
+    event.preventDefault();
+    if (!event.repeat && !approval && !lookupPending && !send.disabled) form.requestSubmit();
+  });
   let tuningAction = null;
   function submitTuning(mode, examples) {
     if (submitting || active(job)) return;
@@ -400,10 +423,11 @@ export function conversationWorkspace(
   }
   const csvStarter = el('button', { type: 'button', onClick: () => openCsvTrends?.() }, 'Monthly CSV report');
   starters.append(csvStarter);
-  const element = el(
-    'section',
-    { class: 'conversation-workspace', 'data-new': 'true' },
-    el('header', {}, title, fresh),
+  const content = el(
+    'div',
+    { class: 'chat-main' },
+    el('header', {}, title),
+    profiles.element,
     source,
     turns,
     stylePanel,
@@ -420,6 +444,11 @@ export function conversationWorkspace(
     privacyLabel,
     settings.element,
   );
+  const element = el('section', {class:'conversation-workspace', 'data-new':'true'}, content);
+  const drafts = new Map(), submissions = new Map();
+  let workspaceEpoch = 0;
+  const history = chatHistory({newButton:fresh, onOpen:selectChat});
+  element.prepend(history.element);
   let id,
     task,
     dataset,
@@ -437,6 +466,7 @@ export function conversationWorkspace(
   function requestKind(request) {
     request = request.trim();
     if (task) return task.recipeKind ?? null;
+    if (profiles.selected())return profiles.selected().kind==='image'?'image':'general';
     if (selectedGuide) return selectedGuide.kind;
     if (dataset || file.files?.[0]) return null;
     if (chosen?.available()) return chosen.kind;
@@ -467,7 +497,7 @@ export function conversationWorkspace(
       setupAction.textContent = preparing ? 'Stop download' : retrySetup ? 'Retry chat setup' : 'Prepare chat · ' + offer.downloadGB.toFixed(2) + ' GB';
       setupAction.disabled = setupBusy;
     }
-    tuner.update(task, working);
+    tuner.update(task?.personalProfile?null:task, working);
     settings.update(personalChats() ? task : null, working);
     privacyLabel.hidden = !personalChats() || Boolean(task || job); privacy.disabled = working;
     const idle = !(task || job || working || chosen || approval || prompt.value || incoming.value || file.files?.length);
@@ -492,7 +522,9 @@ export function conversationWorkspace(
     nextUpdate.hidden = !task?.writingStyle || task.recipeKind === 'email';
     guideText.textContent = task?.writingStyle?.text || '';
     if (task?.writingStyle?.version === 'weekly-source-v1') guideText.textContent += ' Your original teaching is saved on this Mac.';
-    prompt.disabled = file.disabled = incoming.disabled = working;
+    // Keep keyboard focus in the composer while a request is running.
+    prompt.readOnly = working;
+    file.disabled = incoming.disabled = working;
     send.disabled = working || !(prompt.value || '').trim();
     incoming.readOnly = Boolean(task && task.request !== '');
     const kind = requestKind(prompt.value || '');
@@ -506,8 +538,9 @@ export function conversationWorkspace(
     attachment.hidden = Boolean(task || chosen) || !(canUseSalesCsv() || canReviewCsv());
     attachments.hidden = attachment.hidden && original.hidden && autoMode.hidden;
     stop.hidden = !active(job);
-    fresh.hidden = !id && !task && !job && !dataset;
-    fresh.disabled = working;
+    fresh.hidden = false;
+    fresh.disabled = false;
+    history.update(snapshot, id, [...submissions.values()]);
     const searching = kind === 'research';
     if (!task) {
       source.hidden = !searching && kind !== 'trip';
@@ -517,25 +550,37 @@ export function conversationWorkspace(
           ? 'Local model · New cities use public guide, venue and map services'
           : '';
     }
-    send.textContent = approval
+    const lookup = lookupPending && chatFactCheck(lookupPending);
+    skipLookup.hidden = !lookup;
+    skipLookup.disabled = working;
+    if (lookup) {
+      source.hidden = false;
+      source.textContent = 'Only “' + lookup.query + '” will be sent to ' + lookup.provider + '. The draft and chat history stay on this Mac.';
+    } else if (task?.recipeKind === 'general') {
+      source.textContent = 'Text conversation on this Mac';
+    }
+    send.title = lookup ? 'Approve these public search terms' : approval ? 'Approve the download and continue' : 'Enter to send · Shift+Enter for a new line';
+    send.textContent = lookup ? 'Search ' + lookup.provider : approval
       ? 'Download and prepare'
       : kind === 'trip' && !task
         ? 'Plan trip'
         : searching
           ? 'Search online'
-          : task?.turns.length
-            ? 'Send'
-            : 'Ask';
+          : 'Send';
   }
   function reset() {
+    profiles.reset();
     nextFresh = false;
+    tuningAction = null;
     privacy.checked = false;
     selectedGuide = null;
     pendingGuideText = null; guideDirty = false;
     version++;
     id = null;
     task = dataset = job = replay = chosen = null;
+    lookupPending = null;
     approval = submitting = false;
+    stop.disabled = false;
     preview = null;
     showPlan(null);
     shownCount = -1;
@@ -557,6 +602,7 @@ export function conversationWorkspace(
     if (task?.id !== record.id) onChatSelected(record.id);
     if (record.writingStyle?.savedAt !== task?.writingStyle?.savedAt) guideDirty = false;
     task = record;
+    profiles.update(snapshot,task);
     showPlan(record.taskPlan, record.prepared?.taskBrief);
     id = record.id;
     source.hidden = false;
@@ -589,7 +635,7 @@ export function conversationWorkspace(
         if (draft)
           article.append(el('span', { class: 'muted' }, hasDraft ? 'Revised draft' : 'Draft'));
         if (trip) article.append(tripView(turn.answer));
-        else if (research) article.append(researchView(turn.answer));
+        else if (turn.answer.kind === 'research') article.append(researchView(turn.answer));
         else if (image) article.append(pictureView(api, record.id, turn));
         else {
           const answer = el('p', { class: 'chat-answer' }, turn.answer.text);
@@ -679,6 +725,10 @@ export function conversationWorkspace(
   }
   function observe(state) {
     snapshot = state;
+    profiles.update(state,task);
+    for (const [key, submission] of submissions) {
+      if (state.jobs?.some(j=>j.taskId === key && (j.id === submission.jobId || j.payload?.turnId === submission.payload.turnId)) || state.tasks?.some(t=>t.id === key && t.turns?.some(turn=>turn.id === submission.payload.turnId))) submissions.delete(key);
+    }
     backgroundSetup = (state.jobs || []).filter(j => j.kind === 'chat-setup').sort((a,b) => b.createdAt-a.createdAt)[0];
     const available = new Map();
     for (const record of state.tasks || []) {
@@ -706,7 +756,7 @@ export function conversationWorkspace(
     if (!id) return;
     const record = state.tasks?.find((t) => t.id === id);
     const latest = state.jobs
-      ?.filter((j) => j.kind === 'conversation-turn' && j.taskId === id)
+      ?.filter((j) => j.kind === 'conversation-turn' && j.taskId === id).reverse()
       .sort((a, b) => b.createdAt - a.createdAt)[0];
     if (record && (shownCount < 0 || record.turns.length >= shownCount)) draw(record);
     if (
@@ -730,21 +780,55 @@ export function conversationWorkspace(
     }
     controls();
   }
+  function saveDraft() {
+    if (id && !active(job) && !submitting) drafts.set(id, {prompt:prompt.value, incoming:incoming.value});
+  }
   function open(record) {
+    if (record.turns?.some(turn=>turn.id === submissions.get(record.id)?.payload.turnId)) submissions.delete(record.id);
+    saveDraft();
     reset();
     draw(record);
+    const draft = drafts.get(record.id);
+    if (draft) { prompt.value = draft.prompt; incoming.value = draft.incoming; }
     if (snapshot) observe(snapshot);
+    showSubmission(record.id);
     controls();
+  }
+  function showSubmission(chatId) {
+    const item = submissions.get(chatId);
+    if (!item) return;
+    id = chatId;
+    job = item.state === 'unknown' ? null : {id:item.jobId, status:'queued', awaiting:true};
+    submitting = item.state === 'sending';
+    replay = item.payload;
+    pending.hidden = false; pending.textContent = item.payload.request;
+    setStatus(item.state === 'unknown' ? 'Submission could not be confirmed. Check this chat before retrying.' : 'Sending to this Mac…');
+    if (item.state === 'unknown') prompt.value = item.payload.request;
+  }
+  function selectChat(chatId) {
+    const record = snapshot?.tasks?.find(t=>t.id === chatId && t.kind === 'conversation');
+    if (record) open(record);
+    else if (submissions.has(chatId)) { saveDraft(); reset(); showSubmission(chatId); controls(); onChatSelected(chatId); }
+    else return;
+    prompt.focus();
+  }
+  function newChat() {
+    const privateChat = task ? task.useModelMemory === false : privacy.checked === true;
+    saveDraft(); reset(); privacy.checked = privateChat;
+    onChatSelected(null); controls(); prompt.focus();
+  }
+  function resetWorkspace() {
+    workspaceEpoch++; profiles.reset(true); snapshot = undefined; backgroundSetup = undefined;
+    drafts.clear(); submissions.clear(); history.reset();
+    for (const button of guideButtons.values()) button.remove();
+    guideButtons.clear(); reset();
   }
   newWithGuide.addEventListener('click', () => {
     if (!task?.writingStyle || active(job) || submitting) return;
     const picked = { id: task.writingStyle.id || task.id, kind: task.recipeKind, label: task.writingStyle.text.slice(0,80) };
     reset(); selectedGuide = picked; controls(); prompt.focus();
   });
-  fresh.addEventListener('click', () => {
-    reset();
-    prompt.focus();
-  });
+  fresh.addEventListener('click', newChat);
   file.addEventListener('change', () => {
     dataset = replay = null;
     approval = false;
@@ -755,6 +839,8 @@ export function conversationWorkspace(
     field.addEventListener('input', () => {
       approval = false;
       replay = null;
+      if (lookupPending) setStatus('');
+      lookupPending = null;
       preview = null;
       if (!task) { showPlan(null); setStatus(''); }
       controls();
@@ -800,12 +886,27 @@ export function conversationWorkspace(
     tuningAction = null;
     if (!tuning && ['tune','restore-base'].includes(replay?.mode)) replay = null;
     if (submitting || active(job) || (!tuning && !prompt.value.trim())) return;
-    const stamp = version,
+    const stamp = version, scope = workspaceEpoch,
       request = tuning ? (tuning.mode === 'tune' ? 'Test and tune the model with my examples.' : 'Use the original model for this conversation.') : prompt.value.trim();
     submitting = true;
+    let submission;
     controls();
     try {
       const kind = requestKind(request);
+      const lookup = !tuning && !nextFresh && !pendingGuideText && task?.recipeKind === 'general' ? chatFactCheck(request) : null;
+      if (lookup?.error) throw Error(lookup.error);
+      if (lookup) {
+        if (!canResearch() || !task.prepared || task.reviewRestoredModel || task.weightsReleased)
+          throw Error('A public lookup needs a network-enabled companion and your existing local model ready.');
+        if (lookupPending !== request) {
+          lookupPending = request;
+          replay = preview = null;
+          approval = false;
+          setStatus('Review the public search terms before continuing.');
+          return;
+        }
+        lookupPending = null;
+      }
       if (!kind && !task && !dataset && !file.files?.[0]) {
         const available = choices.filter(choice => choice.available()).map(choice => choice.title.toLowerCase());
         if (canUseSalesCsv() || canReviewCsv()) available.push('attach a CSV');
@@ -821,17 +922,17 @@ export function conversationWorkspace(
       if (preview && (preview.request !== request || preview.kind !== kind)) {
         preview = null; approval = false; replay = null;
       }
-      if (!monthly && (!task?.prepared || task.reviewRestoredModel || task.weightsReleased || kind === 'image' || (task.taskPlan && task.status === 'failed')) && !approval && !replay) {
-        setStatus('Checking this Mac…');
+      if (!lookup && !monthly && (!task?.prepared || task.reviewRestoredModel || task.weightsReleased || kind === 'image' || (task.taskPlan && task.status === 'failed')) && !approval && !replay) {
+        setStatus('Getting the model ready…');
         const setup = canPlanTasks()
-          ? await api.post('/api/conversations/plan', { kind, request, ...(task ? { taskId: task.id } : {}) })
+          ? await api.post('/api/conversations/plan', { kind, request, ...(!task && profiles.selected()?{profileId:profiles.selected().id}:{}), ...(task ? { taskId: task.id } : {}) })
           : await api.get('/api/conversations/setup' + (kind ? '?kind=' + kind : ''));
         if (stamp !== version) return;
         if (setup.error) throw Error(setup.error);
         if (setup.plan) { preview = { request, kind, plan: setup.plan, setupJobId:setup.setupJobId }; showPlan(setup.plan); }
         if ((!setup.modelCached || !setup.runtimeReady) && !setup.setupJobId) {
           approval = true;
-          setStatus(`${setup.plan?.modelId || 'Local setup'} requires a download of about ${setup.downloadGB.toFixed(2)} GB.`);
+          setStatus(`To answer on this Mac, Local Lab needs a ${setup.downloadGB.toFixed(2)} GB download.`);
           return;
         }
       }
@@ -850,6 +951,7 @@ export function conversationWorkspace(
       }
       id ??= crypto.randomUUID();
       replay ??= {
+        ...profiles.input(),
         request,
         ...(['general','email'].includes(kind) ? { mode: pendingGuideText ? 'save-guide' : request === 'Save the writing style and corrections from this conversation for future updates.' ? 'save-style' : nextFresh ? 'fresh' : 'respond' } : {}),
         ...(kind
@@ -861,12 +963,24 @@ export function conversationWorkspace(
         ...(!task && selectedGuide ? { guideId: selectedGuide.id } : {}),
         parent: task?.turns.at(-1)?.id ?? null,
         allowSetup: approval,
+        ...(lookup ? {confirmPublicLookup:true} : {}),
         ...(preview ? { planKey: preview.plan.key } : {}),
         ...(preview?.setupJobId ? {setupJobId:preview.setupJobId} : {}),
         turnId: crypto.randomUUID(),
       };
-      const made = await api.post('/api/conversations/' + id + '/turns', replay);
-      if (stamp !== version) return;
+      const submittedId = id;
+      submission = {id:submittedId, payload:replay, createdAt:Date.now(), state:'sending'};
+      submissions.set(submittedId, submission); controls();
+      const made = await api.post('/api/conversations/' + submittedId + '/turns', replay);
+      if (scope !== workspaceEpoch) return;
+      submission.state = 'queued'; submission.jobId = made.jobId;
+      drafts.delete(submittedId);
+      if (stamp !== version) {
+        if (id === submittedId) { submitting = false; showSubmission(submittedId); controls(); }
+        const latest = await api.get('/api/state');
+        if (scope === workspaceEpoch) observe(latest);
+        return;
+      }
       job = { id: made.jobId, status: 'queued', awaiting: true };
       if (!tuning) prompt.value = '';
       nextFresh = false;
@@ -876,10 +990,15 @@ export function conversationWorkspace(
       replay = null;
       pending.hidden = false;
       pending.textContent = request;
-      setStatus('Queued on this Mac');
+      setStatus('Waiting for this Mac…');
       const latest = await api.get('/api/state');
       if (stamp === version) observe(latest);
     } catch (error) {
+      if (submission && scope === workspaceEpoch && submissions.has(submission.id)) {
+        submission.state = 'unknown';
+        if (id === submission.id) { submitting = false; showSubmission(id); }
+        controls();
+      }
       if (stamp === version) {
         if (error.message.includes('Local setup changed')) {
           approval = false; preview = replay = null; showPlan(null);
@@ -894,7 +1013,7 @@ export function conversationWorkspace(
     }
   });
   controls();
-  return { element, reset, observe, open, refreshCapabilities: controls };
+  return { element, content, reset:resetWorkspace, newChat, observe, open, refreshCapabilities: controls };
 }
 
 export { conversationWorkspace as salesConversation };

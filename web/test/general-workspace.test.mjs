@@ -79,14 +79,14 @@ test('file-free requests stay local by default and explicit starters keep the ch
   assert.equal(posts.at(-1).body.kind,'research');
   const first=posts.at(-1);
   const saved={ id:first.url.split('/')[3], kind:'conversation', recipeKind:'general', request:'Brainstorm a workshop',
-    turns:[{id:'first',request:'Brainstorm a workshop',answer:{kind:'text',text:'Try a zine workshop.'}}],
+    turns:[{id:first.body.turnId,request:'Brainstorm a workshop',answer:{kind:'text',text:'Try a zine workshop.'}}],
     model:{id:'local'},prepared:{ evidence:{ total:2,checks:[{label:'Writing'},{label:'Revision'}] } } };
   chat.open(saved);
   assert.equal(root.querySelector('h1').textContent,'Local conversation');
   assert.match(root.querySelector('.chat-answer').textContent,/zine/);
   await submit('Write an email invitation for that workshop.');
   assert.equal(posts.at(-1).body.kind,'general');
-  assert.equal(posts.at(-1).body.parent,'first');
+  assert.equal(posts.at(-1).body.parent,first.body.turnId);
 });
 
 test('a general-only companion opens to Conversation and resumes work across task types', async t => {
@@ -111,8 +111,9 @@ test('a general-only companion opens to Conversation and resumes work across tas
     assert.deepEqual([...page.querySelectorAll('.chat-starters button')].filter(b=>!b.hidden).map(b=>b.textContent),['Brainstorm ideas']);
     assert.equal(page.querySelector('.chat-file').hidden,true);
     const rows=[...page.querySelectorAll('.recent-work-link')];
-    assert.deepEqual(rows.map(b=>b.querySelector('strong').textContent),['Plan a workshop','Monthly hours']);
-    rows[0].click(); await flush();
+    assert.deepEqual(rows.map(b=>b.querySelector('strong').textContent),['Monthly hours']);
+    assert.equal(page.querySelector('.chat-history-title').textContent,'Plan a workshop');
+    page.querySelector('[data-chat-id]').click(); await flush();
     assert.match(page.querySelector('.chat-answer').textContent,/introductions/);
   } finally { document.getElementById('disconnect').click(); }
 });

@@ -1,0 +1,10 @@
+import assert from 'node:assert/strict';import {mock} from 'node:test';
+const id=crypto.randomUUID();let sql;
+mock.module('../../lib/actors.mjs',{namedExports:{state:async()=>({['dataset:'+id]:{id,columns:[{name:'value',type:'BIGINT'},{name:'text',type:'VARCHAR'}]}})}});
+mock.module('../../lib/data.mjs',{namedExports:{query:async s=>{sql=s;return [{n:3,median:5,mean:5}];}}});
+const {profileReport}=await import('../../lib/profile-report.mjs');
+let p={kind:'reporting',preferences:{first:'median and sample size',precision:'2 decimals'}};
+const a=await profileReport(p,{datasetId:id,column:'value'});assert.equal(a.text,'Median: 5.00\nSample size: 3\nMean: 5.00');assert.equal(a.calculation.modelGenerated,false);
+assert.equal(sql,`SELECT count("value") AS n, median("value") AS median, avg("value") AS mean FROM "d_${id}"`);
+p={...p,preferences:{first:'mean and sample size',precision:'3 decimals'}};const b=await profileReport(p,{datasetId:id,column:'value'});assert.equal(b.text,'Mean: 5.000\nSample size: 3\nMedian: 5.000');assert.deepEqual(a.calculation,b.calculation);
+for(const input of [{datasetId:crypto.randomUUID(),column:'value'},{datasetId:id,column:'value"; DROP TABLE anything'},{datasetId:id,column:'text'}])await assert.rejects(profileReport(p,input),/validated numeric/);

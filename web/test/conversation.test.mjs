@@ -37,10 +37,10 @@ test('the first answer waits for checks, retry keeps the question and follow-up 
   const selectedChats = [];
   const chat = salesConversation(api, { onChatSelected: id => selectedChats.push(id) });
   document.body.append(chat.element);
-  const file = chat.element.querySelector('input');
+  const file = chat.element.querySelector('[aria-label="CSV file"]');
   const prompt = chat.element.querySelector('[aria-label="Your question"]');
   const send = chat.element.querySelector('[type=submit]');
-  const status = chat.element.querySelector('[role=status]');
+  const status = chat.element.querySelector('.chat-status');
   const submit = async () => {
     chat.element
       .querySelector('form')
@@ -63,6 +63,7 @@ test('the first answer waits for checks, retry keeps the question and follow-up 
   const current = { id: 'job-1', createdAt: 1, payload: posts[0] };
   update({ ...current, status: 'running', stage: 'Testing the local model' });
   assert.equal(send.disabled, true);
+  assert.equal(prompt.readOnly, true, 'keep keyboard focus while the local model is working');
   assert.equal(chat.element.querySelector('.chat-answer'), null);
   update({ ...current, status: 'failed', error: 'Model checks did not pass' });
   assert.equal(prompt.value, posts[0].request);
@@ -128,7 +129,7 @@ test('a monthly CSV question carries its original attachment into the report rev
     },
   );
   document.body.append(chat.element);
-  Object.defineProperty(chat.element.querySelector('input'), 'files', { value: selected });
+  Object.defineProperty(chat.element.querySelector('[aria-label="CSV file"]'), 'files', { value: selected });
   chat.element.querySelector('[aria-label="Your question"]').value = 'Total hours each month';
   chat.element
     .querySelector('form')
@@ -168,7 +169,7 @@ test('a plain-language email starts without a file and reopened replies keep the
     root.querySelector('form').dispatchEvent(new window.Event('submit', { cancelable: true }));
     await new Promise((resolve) => setImmediate(resolve));
   };
-  assert.equal(root.querySelector('input[type=file]').hasAttribute('required'), false);
+  assert.equal(root.querySelector('[aria-label="CSV file"]').hasAttribute('required'), false);
   quote.value = 'Which day works?';
   await submit('Reply to Kim that Friday works.');
   assert.equal(lookups[0], '/api/conversations/setup?kind=email');
@@ -210,4 +211,54 @@ test('a plain-language email starts without a file and reopened replies keep the
   assert.equal(requests[1].input.kind, 'email');
   assert.equal(requests[1].input.incoming, undefined);
   assert.equal(lookups.filter((p) => p.includes('/setup')).length, 1);
+});
+
+test('Enter sends a chat, but Shift+Enter, IME composition and model approval never auto-send', async (t) => {
+  const { window, document } = parseHTML('<html><body></body></html>');
+  const previous = [globalThis.document, globalThis.Node];
+  globalThis.document = document;
+  globalThis.Node = window.Node;
+  t.after(() => {
+    if (previous[0] === undefined) delete globalThis.document; else globalThis.document = previous[0];
+    if (previous[1] === undefined) delete globalThis.Node; else globalThis.Node = previous[1];
+  });
+  const posts = [];
+  let setupChecks = 0;
+  const api = {
+    get: async path => {
+      if (path.includes('/setup')) { setupChecks++; return { runtimeReady: true, modelCached: false, downloadGB: 2.5 }; }
+      return { tasks: [], jobs: [] };
+    },
+    post: async (path, input) => { posts.push(input); return { jobId:'job-enter' }; },
+  };
+  const chat = salesConversation(api, { canChat: () => true });
+  document.body.append(chat.element);
+  const prompt = chat.element.querySelector('[aria-label="Your question"]');
+  const form = chat.element.querySelector('.chat-composer');
+  const send = form.querySelector('[type=submit]');
+  form.requestSubmit = () => form.dispatchEvent(new window.Event('submit', { cancelable:true }));
+  prompt.value = 'Help me brainstorm some workshop ideas.';
+  prompt.dispatchEvent(new window.Event('input'));
+  const key = async (values = {}) => {
+    const event = new window.Event('keydown', { cancelable:true });
+    Object.assign(event, { key:'Enter', ...values });
+    prompt.dispatchEvent(event);
+    await new Promise(resolve => setImmediate(resolve));
+    return event.defaultPrevented;
+  };
+  assert.equal(send.textContent, 'Send');
+  assert.equal(await key({shiftKey:true}), false);
+  assert.equal(await key({isComposing:true}), false);
+  assert.equal(await key({repeat:true}), true);
+  assert.equal(setupChecks, 0);
+  assert.equal(await key(), true);
+  assert.equal(setupChecks, 1);
+  assert.equal(send.textContent, 'Download and prepare');
+  assert.equal(await key(), true);
+  assert.equal(posts.length, 0);
+  assert.equal(prompt.value, 'Help me brainstorm some workshop ideas.');
+  form.requestSubmit();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(posts.length, 1);
+  assert.equal(posts[0].allowSetup, true);
 });

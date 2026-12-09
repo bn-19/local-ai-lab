@@ -1,0 +1,14 @@
+import assert from 'node:assert/strict';import {mock} from 'node:test';import {randomUUID} from 'node:crypto';
+const records={};let captured;
+mock.module('../../lib/actors.mjs',{namedExports:{state:async()=>records,save:async(k,v)=>records[k]=v}});
+mock.module('../../lib/image-conversation.mjs',{namedExports:{imageSetup:async()=>({model:{id:'test-image',runtime:'image',revision:'fixed'},modelCached:true,runtimeReady:true,downloadGB:0}),imageTurn:async(_j,task)=>{captured=structuredClone(task);return {prepared:{},answer:{kind:'image',prompt:'synthetic output'}};}}});
+const {queueConversation,runConversation}=await import('../../lib/conversations.mjs');
+const id=randomUUID();records['profile:'+id]={id,name:'Visual',kind:'image',revision:1,preferences:{style:'flat comic',palette:'teal and gold'},activeVersion:'original',binding:null};
+const enqueue=async(kind,taskId,payload)=>{const job={id:randomUUID(),kind,taskId,payload,status:'queued'};records['job:'+job.id]=job;return job;};
+const input=request=>({kind:'image',profileId:id,request,parent:null,turnId:randomUUID(),allowSetup:false});
+let job=await queueConversation(randomUUID(),input('Draw a boat'),enqueue);await runConversation(job,new AbortController().signal,()=>{});job.status='ready';
+records['profile:'+id]={...records['profile:'+id],revision:2,preferences:{style:'watercolor',palette:'black and white'}};
+job=await queueConversation(randomUUID(),input('Draw a bird'),enqueue);await runConversation(job,new AbortController().signal,()=>{});
+assert.equal(captured.turns.length,0);assert.equal(captured.request,'Draw a bird');assert.equal(captured.personalProfile.preferences.style,'watercolor');assert.equal(captured.personalProfile.revision,2);assert.equal(captured.incoming,undefined);
+const writer=randomUUID();records['profile:'+writer]={id:writer,kind:'writing',preferences:{tone:'direct',format:'paragraph'}};
+await assert.rejects(queueConversation(randomUUID(),{...input('Draw a bird'),profileId:writer},enqueue),/supported|fresh ordinary/);

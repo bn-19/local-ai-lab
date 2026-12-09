@@ -32,6 +32,7 @@ test('open-ended chat reviews the actual request, invalidates consent on edits a
   chat.open(record);type(field,'Keep the same musicians and try a later start.');await submit();
   assert.equal(calls.length,4);assert.equal(calls[3].body.parent,queued.body.turnId);
   assert.equal(calls[3].body.planKey,undefined);
+  record.turns.push({id:calls[3].body.turnId,request:calls[3].body.request,answer:{kind:'text',text:'Later schedule.'}});
   chat.open(record);type(field,'An unfinished follow-up');
   const req=chat.element.querySelector('[aria-label="Example request"]'),answer=chat.element.querySelector('[aria-label="Preferred answer"]');
   const button=name=>[...chat.element.querySelectorAll('button')].find(b=>b.textContent===name);

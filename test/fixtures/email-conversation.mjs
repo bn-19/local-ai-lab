@@ -31,7 +31,7 @@ mock.module('../../lib/tool-setup.mjs', {
 let failGate = true,
   cancelReview = false,
   rejectRevision = false,
-  reviewAttempts = 0;
+  reviewAttempts = 0, malformed = 0, malformedReview = 0, repairs = 0;
 const authorRequest = 'Write a reply confirming a visit to Fir Park.';
 const calls = [];
 mock.module('../../lib/model.mjs', {
@@ -40,6 +40,11 @@ mock.module('../../lib/model.mjs', {
       assert.equal(model.id, candidate.id);
       signal.throwIfAborted();
       calls.push(input);
+      if (/exactly these keys/.test(system)) repairs++;
+      if (!input.sentences && (input.candidate ? malformedReview > 0 : malformed > 0)) {
+        if (input.candidate) malformedReview--; else malformed--;
+        throw Error('The model returned an unreadable response. Retry the request.');
+      }
       let value;
       if (input.sentences) value = { drop: [1] };
       else if (input.candidate) {
@@ -53,6 +58,7 @@ mock.module('../../lib/model.mjs', {
       } else {
         const choices = [
           ['keep the reference', 'Lee, we are processing ID TX-832. Do you have the receipt?'],
+          ['placeholder greeting', "Hi [Manager's Name], confirmed for Fir Park."],
           ['Spruce Hall', failGate ? 'Tuesday in the park.' : 'Tuesday at Spruce Hall.'],
           ['Keep the venue', 'Thursday at Spruce Hall.'],
           ['Leave out the venue', 'Confirmed for Thursday.'],
@@ -95,6 +101,19 @@ const second = await run();
 assert.equal(second.answer.kind, 'draft');
 assert.equal(calls.filter((c) => c.request?.includes('Spruce Hall')).length, gated);
 assert.deepEqual(calls.at(-1).history, task.turns);
+malformed = 1;
+const recovered = await run();
+assert.equal(recovered.answer.kind,'draft');
+assert.equal(repairs,1);
+malformedReview = 1;
+const reviewed = await run();
+assert.equal(reviewed.answer.kind,'draft');
+assert.equal(repairs,2);
+// Draft and review share one repair budget; do not release unchecked output.
+malformed = 1;
+malformedReview = 1;
+await assert.rejects(run(), /unreadable response/);
+assert.equal(repairs,3);
 cancelReview = true;
 await assert.rejects(run(), /Cancelled/);
 cancelReview = false;
@@ -117,6 +136,27 @@ assert.match(cleaned.answer.text, /TX-832/);
 assert.doesNotMatch(cleaned.answer.text, /processing/);
 assert.match(cleaned.answer.text, /Lee/);
 assert.ok(calls.some((c) => c.sentences?.length === 2));
+
+task.turns = [{request:'Confirm Fir Park.',answer:{kind:'draft',text:'Confirmed for Fir Park.'}}];
+job.payload.request='Make it more casual.';
+await assert.rejects(run(), /revision did not pass/);
+task.turns = [];
+job.payload.request='Confirm Fir Park, omit any placeholder greeting.';
+const cleanGreeting=await run();
+assert.equal(cleanGreeting.answer.text,'confirmed for Fir Park.');
+
+// New chats reuse only the tested model identity in the current owner's
+// session, while the user's actual draft is still reviewed.
+task.prepared=undefined;
+const countBeforeReuse=calls.filter(c=>c.request?.includes('Spruce Hall')).length;
+const reviewedBeforeReuse=reviewAttempts;
+const reused=await run();
+assert.equal(reused.prepared.evidence.reused,true);
+assert.equal(calls.filter(c=>c.request?.includes('Spruce Hall')).length,countBeforeReuse);
+assert.equal(reviewAttempts-reviewedBeforeReuse,1);
+const {withAccount}=await import('../../lib/personal-accounts.mjs');
+const isolated=await withAccount('another-test-owner',()=>run());
+assert.equal(isolated.prepared.evidence.reused,undefined);
 
 const oldChecks = 'cf516aa0ee697dd23e3ceae98cfe8c842c5f990f8a8bb258c876850d5f0a3447';
 task.prepared = { ...first.prepared, recipeId: oldChecks };

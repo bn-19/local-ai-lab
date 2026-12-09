@@ -661,3 +661,44 @@ main:focus { outline:none; }
 .chat-settings-body textarea { width: 100%; margin: .35rem 0; }
 .chat-settings-body .checkbox-field, .account-form .checkbox-field { display: flex; gap: .5rem; align-items: baseline; }
 #account-link { overflow-wrap: anywhere; }
+
+/* A persistent chat list, beside the draft on Mac and above it on narrow windows. */
+.conversation-workspace { max-width:1120px; display:grid; grid-template-columns:224px minmax(0,1fr); gap:32px; align-items:start; }
+.conversation-workspace[data-new=true] { padding-top:0; }
+.chat-main { min-width:0; max-width:740px; width:100%; margin-inline:auto; }
+.chat-main > header h1 { margin:0; }
+.conversation-workspace[data-new=true] .chat-main { padding-top:clamp(16px,7vh,64px); }
+.chat-history { position:sticky; top:24px; display:flex; flex-direction:column; gap:12px; min-width:0; padding:14px; border:1px solid var(--line); border-radius:12px; background:var(--rail); }
+.chat-history .new-chat { width:100%; text-align:left; color:var(--ink); }
+.chat-history input { width:100%; min-width:0; font:inherit; font-size:14px; }
+.chat-history h2 { margin:4px 0 0; font-size:13px; font-weight:600; color:var(--muted); }
+.chat-history-list { list-style:none; padding:0; margin:0; max-height:calc(100vh - 300px); overflow-y:auto; }
+.chat-history-list button { display:grid; gap:4px; width:100%; min-width:0; padding:10px; border:0; background:transparent; text-align:left; }
+.chat-history-title { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; overflow-wrap:anywhere; font-size:14px; font-weight:500; color:var(--ink); }
+.chat-history-status,.chat-history-note,.chat-history-empty { margin:0; font-size:12px; color:var(--muted); }
+.chat-history-list button:hover,.chat-history-list button[aria-current=page] { background:var(--soft); }
+.chat-history-list button[aria-current=page] { box-shadow:inset 0 0 0 1px var(--line); }
+.chat-history-list button[data-status=running] .chat-history-status,.chat-history-list button[data-status=queued] .chat-history-status { color:var(--accent); }
+.chat-history-list button[data-status=failed] .chat-history-status,.chat-history-list button[data-status=unknown] .chat-history-status { font-weight:600; }
+@media(max-width:800px) {
+ .conversation-workspace { grid-template-columns:minmax(0,1fr); gap:24px; }
+ .chat-history { position:static; display:grid; grid-template-columns:1fr 1fr; }
+ .chat-history h2,.chat-history-list,.chat-history-empty { grid-column:1 / -1; }
+ .chat-history-list { max-height:160px; }
+ .chat-history-note { display:none; }
+ .conversation-workspace[data-new=true] .chat-main { padding-top:0; }
+}
+.personal-profiles { margin: 14px 0 20px; font-size: 13px; }
+.personal-profiles > label { display:flex; gap:12px; align-items:center; }
+.personal-profiles select { max-width:100%; padding:6px 8px; }
+.personal-profiles .muted { font-size:12px; margin:8px 0; }
+.profile-editor { border:1px solid var(--line); border-radius:8px; padding:10px; margin-top:10px; }
+.profile-editor > input, .profile-editor > select { margin:10px 8px 10px 0; }
+.profile-fields { display:flex; flex-wrap:wrap; gap:12px; margin-bottom:12px; }
+.profile-editor textarea { display:block; width:100%; min-height:60px; margin:10px 0; }
+.profile-editor h3 { font-size:14px; margin:18px 0 8px; }
+.profile-editor button { margin:8px 8px 8px 0; }
+.profile-examples { max-height:180px; overflow:auto; padding-left:20px; }
+.profile-report { margin:12px 0; padding:12px; background:var(--soft); border-radius:8px; }
+.profile-report input { display:block; margin-bottom:10px; }
+.profile-status { white-space:pre-wrap; }
