@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Keep requested names and exact sentence counts in short drafts, and run installed-model comparisons only when requested.
+- Show download approval and progress during first model setup.
+- Return plain source without a single wrapping Markdown fence when explicitly requested, preserving the enclosed code.
+
 - Keep multiple local conversations available with searchable, account-scoped history.
 - Add optional personal profiles and opt-in text adapter training with held-out promotion and rollback.
 - Improve explicit reply formats, draft revisions, and no-spoiler algebra hints.

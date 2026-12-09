@@ -254,6 +254,7 @@ test('Enter sends a chat, but Shift+Enter, IME composition and model approval ne
   assert.equal(await key(), true);
   assert.equal(setupChecks, 1);
   assert.equal(send.textContent, 'Download and prepare');
+  assert.match(chat.element.textContent, /First-time setup needs about 2\.50 GB\. Approve the download to continue\./);
   assert.equal(await key(), true);
   assert.equal(posts.length, 0);
   assert.equal(prompt.value, 'Help me brainstorm some workshop ideas.');

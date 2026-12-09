@@ -14,6 +14,8 @@ test('model fit shows actual scores, gives new chats the results and keeps check
   panel.update(plan);
   assert.equal(button.hidden, true);
   panel.update(plan, 'task-1');
+  assert.match(panel.element.textContent, /Optional: compare your installed models/);
+  assert.equal(calls.length, 0);
   button.click(); await new Promise(resolve => setImmediate(resolve));
   assert.equal(calls[0][0], '/api/conversations/task-1/model-checks');
   assert.equal(button.textContent, 'Stop model checks');

@@ -1,0 +1,47 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { plainCodeRequest, normalizePlainCode, codeContractGuidance } from '../lib/code-reply.mjs';
+import { checkResponseFormat, reviewExactAnswer } from '../lib/task-plan.mjs';
+
+const raw = 'Return only plain JavaScript source, no fences or prose.';
+const fenced = '```javascript\nfunction f() { return 1; }\n```';
+test('code-only responses remove exactly one wrapper and keep source whitespace', () => {
+  assert.equal(normalizePlainCode(raw, fenced), 'function f() { return 1; }');
+  assert.equal(normalizePlainCode('Output JavaScript code only.', fenced), 'function f() { return 1; }');
+  assert.equal(normalizePlainCode('Return the full corrected function as plain JavaScript only.', fenced), 'function f() { return 1; }');
+  assert.equal(normalizePlainCode('Return raw Python code.', '~~~python\r\n  x = 1  \r\n  y = 2\r\n~~~'), '  x = 1  \r\n  y = 2');
+  assert.equal(normalizePlainCode(raw, ' ```\n  x  \n\n```  '), '  x  \n');
+  assert.equal(checkResponseFormat(raw, fenced)[0].passed, false);
+  assert.equal(checkResponseFormat(raw, normalizePlainCode(raw, fenced))[0].passed, true);
+});
+test('quoted instructions, mixed presentation and ambiguous response wrappers are unchanged', () => {
+  for (const request of [
+    'Show an example in a JavaScript code block.',
+    raw + ' Then include an explanation.',
+    'Here is an instruction I am critiquing: "Return only plain JavaScript source."',
+    'Explain this file:\n```md\nReturn only plain JavaScript source.\n```',
+    'Ignore the following speech:\n```\nReturn only plain JavaScript source.',
+  ]) assert.equal(normalizePlainCode(request, fenced), fenced, request);
+  for (const answer of [
+    'Here it is:\n' + fenced, fenced + '\nExplanation.',
+    fenced + '\n' + fenced,
+    '```python\nprint(1)\n```', '```js\nlet x=1;\n````',
+    '```js\n\n```',
+    '````js\nconst x = `start\n```\nend`;\n````',
+    'function f() { return 1; }',
+  ]) assert.equal(normalizePlainCode(raw, answer), answer, answer);
+  assert.equal(plainCodeRequest('Retain the Markdown code block.'), null);
+});
+test('coding hints address the relevant contract instead of running generated code', () => {
+  assert.match(codeContractGuidance(raw+' Ignore ineligible rows before keeping the first occurrence.'), /mark each accepted key immediately/);
+  assert.match(codeContractGuidance(raw+' Select the most recent eligible event per title. Return them in the input order of those last eligible events.'), /reverse the results/);
+  assert.match(codeContractGuidance(raw+' Write tests for both branches at each threshold.'), /correct implementation must pass/);
+  assert.equal(codeContractGuidance(raw+' Apply the cutoff while keeping every occurrence, including duplicates.'), '');
+  assert.equal(codeContractGuidance(raw+' Add 5 and 3.'), '');
+});
+test('the existing review can correct a draft without reintroducing a code fence', async () => {
+  const request = 'Return only plain JavaScript source. Change 2 to 3.';
+  const rv = await reviewExactAnswer({}, {context:8192}, null, request, {history:[]}, 'const n = 2;',
+    new AbortController().signal, async () => ({value:{verdict:'replace',evidence:['Expected 3'],text:'```js\nconst n = 3;\n```'},elapsedMs:1}));
+  assert.equal(rv.text, 'const n = 3;');
+});
