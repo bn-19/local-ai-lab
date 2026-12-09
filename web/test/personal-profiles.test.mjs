@@ -30,3 +30,15 @@ test('creating a new profile submits only named reviewed fields',async t=>{
  [...panel.element.querySelectorAll('button')].find(b=>b.textContent==='Approve and save preferences').click();await new Promise(r=>setImmediate(r));
  assert.equal(body.kind,'writing');assert.deepEqual(body.preferences,{tone:'direct',format:'paragraph'});assert.equal(body.approved,true);
 });
+
+test('older companions do not show profile controls or advertise unsupported profile mutations',async t=>{
+ dom(t);
+ let calls=0;
+ const panel=personalProfiles({get:assert.fail,post:async()=>{calls++;}});
+ const normal={tasks:[],jobs:[],datasets:[]};
+ panel.update(normal);assert.equal(panel.element.hidden,true);
+ [...panel.element.querySelectorAll('button')].find(x=>x.textContent==='Approve and save preferences').click();
+ await new Promise(r=>setImmediate(r));assert.equal(calls,0);assert.deepEqual(panel.input(),{});
+ panel.update({...normal,profileKinds:kinds,profiles:[]});assert.equal(panel.element.hidden,false);
+ panel.update(normal);assert.equal(panel.element.hidden,true);
+});

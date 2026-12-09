@@ -23,7 +23,7 @@ export function personalProfiles(api,{changed=()=>{}}={}) {
  const editor=el('details',{class:'profile-editor'},el('summary',{},'Personal profile settings'),name,kind,fields,save,fresh,adaptation,message);
  const data=el('select',{'aria-label':'Reporting CSV'}),column=el('select',{'aria-label':'Reporting column'}),upload=el('input',{type:'file',accept:'.csv','aria-label':'Upload reporting CSV'});
  const reporting=el('section',{class:'profile-report',hidden:true},el('p',{},'CSV summary · validated calculations, never model-generated numbers'),upload,data,column);
- const element=el('section',{class:'personal-profiles'},el('label',{},'Use in this chat ',picker),caption,editor,reporting);
+ const element=el('section',{class:'personal-profiles',hidden:true},el('label',{},'Use in this chat ',picker),caption,editor,reporting);
  function profile(){return snapshot.profiles?.find(p=>p.id===selected)||null;}
  function populateFields(type,preferences={}) {
   fields.replaceChildren();
@@ -52,7 +52,7 @@ export function personalProfiles(api,{changed=()=>{}}={}) {
   stop.hidden=!active;stop.disabled=busy;save.disabled=busy;restore.disabled=busy||!p;fresh.disabled=busy;picker.disabled=Boolean(locked)||busy;
  }
  async function action(path,body){
-  if(busy)return;busy=true;message.textContent='';renderStatus();const epoch=stamp;
+  if(busy||element.hidden)return;busy=true;message.textContent='';renderStatus();const epoch=stamp;
   try{const result=await api.post(path,body);if(epoch!==stamp)return;
    const state=await api.get('/api/state');if(epoch!==stamp)return;update(state,locked);if(state.profiles?.some(p=>p.id===result.id)){selected=result.id;choose(picker,selected);edit(result);changed();}
   }catch(error){if(epoch===stamp)message.textContent=error.message;}
@@ -74,6 +74,7 @@ export function personalProfiles(api,{changed=()=>{}}={}) {
  upload.addEventListener('change',async()=>{if(!upload.files?.[0])return;const epoch=stamp;try{const dataset=await api.upload(upload.files[0]);if(epoch!==stamp)return;update(await api.get('/api/state'),locked);choose(data,dataset.id);columns();}catch(error){if(epoch===stamp)message.textContent=error.message;}});
  function update(state={},task=null){
   snapshot=state;locked=task;
+  element.hidden=!state.profileKinds||Object.keys(state.profileKinds).length===0;
   const key=JSON.stringify([state.profiles?.map(p=>[p.id,p.name]),state.profileKinds]);
   if(picker.dataset.options!==key){picker.dataset.options=key;picker.replaceChildren(el('option',{value:''},'Default · no personal profile'),...(state.profiles||[]).map(p=>el('option',{value:p.id},p.name+' · '+state.profileKinds?.[p.kind]?.label)));kind.replaceChildren(...Object.entries(state.profileKinds||{}).map(([k,v])=>el('option',{value:k},v.label)));if(!record){choose(kind,kind.options[0]?.value);populateFields(kind.value);}}
   if(task?.personalProfile){if(record?.id!==task.personalProfile.id)edit(snapshot.profiles?.find(p=>p.id===task.personalProfile.id)||null);selected=task.personalProfile.id;caption.textContent=task.personalProfile.name+' · saved preferences v'+task.personalProfile.revision+' · '+(task.personalProfile.activeVersion==='original'?'original weights':'accepted adapter')+'. Changes apply to fresh chats.';}
