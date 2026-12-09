@@ -21,12 +21,16 @@ The WKWebView navigates only to `http://127.0.0.1:4173/app` and its subpaths. A 
 
 ## Build and test
 
+The [Mac build workflow](../.github/workflows/mac-build.yml) compiles the three Swift executables and runs the headless checks with the built process helper on a GitHub-hosted Apple Silicon runner. It runs for Swift package and native source changes, and is available under **Actions → Mac build** for manual runs. GUI and WKWebView behavior, installer packaging and signing, and local model inference require separate verification.
+
 An optional fourth argument to `macos/package_app.sh` is an absolute cache directory containing the pinned public MLX model and the original Python and wheel archives. This also produces `Local-Lab-Mac-with-Chat.zip`. The packager copies and verifies an explicit list of public files. The app verifies them again at installation. The two downloads contain the same signed app.
 
 ```sh
+swift build --package-path macos --product LocalLabMac
 swift build --package-path macos --product LocalLabProcessHelper
 swift build --package-path macos --product LocalLabHeadlessChecks
-"$(swift build --package-path macos --show-bin-path)/LocalLabHeadlessChecks" "$(swift build --package-path macos --show-bin-path)/LocalLabProcessHelper"
+bin_dir=$(swift build --package-path macos --show-bin-path)
+"$bin_dir/LocalLabHeadlessChecks" "$bin_dir/LocalLabProcessHelper"
 npm run check
 npm test
 npm --prefix web test

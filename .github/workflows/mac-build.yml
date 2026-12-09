@@ -1,0 +1,53 @@
+name: Mac build
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/mac-build.yml'
+      - 'macos/Package.swift'
+      - 'macos/Package.resolved'
+      - 'macos/Sources/**'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/mac-build.yml'
+      - 'macos/Package.swift'
+      - 'macos/Package.resolved'
+      - 'macos/Sources/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  mac-build:
+    runs-on: macos-15
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Verify Apple Silicon runner
+        run: |
+          if [[ "$(uname -m)" != arm64 ]]; then
+            echo 'The Mac build requires an arm64 runner.' >&2
+            exit 1
+          fi
+          swift --version
+
+      - name: Build native Swift products
+        run: |
+          swift build --package-path macos --product LocalLabMac
+          swift build --package-path macos --product LocalLabProcessHelper
+          swift build --package-path macos --product LocalLabHeadlessChecks
+
+      - name: Run headless checks with the process helper
+        run: |
+          bin_dir=$(swift build --package-path macos --show-bin-path)
+          "$bin_dir/LocalLabHeadlessChecks" "$bin_dir/LocalLabProcessHelper"
