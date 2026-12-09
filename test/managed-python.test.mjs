@@ -19,7 +19,10 @@ test('cold managed setup pins complete wheel-only closure and never probes legac
   await assert.rejects(readFile('legacy-used'),{code:'ENOENT'});
   // Never adopt or overwrite an unmarked directory merely because its name matches a pin.
   await mkdir(spec.root,{recursive:true});await writeFile(path.join(spec.root,'user-file'),'preserve');
-  await assert.rejects(bootstrapTrainingRuntime(new AbortController().signal,async()=>{}),/ownership record is missing/);
+  assert.match((await managedRuntimeStatus()).error,/ownership record is missing/);
+  // Setup itself is gated to Apple Silicon macOS; elsewhere it must refuse before touching the directory.
+  const appleSilicon=process.platform==='darwin'&&process.arch==='arm64';
+  await assert.rejects(bootstrapTrainingRuntime(new AbortController().signal,async()=>{}),appleSilicon?/ownership record is missing/:/supports Apple Silicon macOS/);
   assert.equal(await readFile(path.join(spec.root,'user-file'),'utf8'),'preserve');
  }finally{process.chdir(before);await rm(root,{recursive:true,force:true});}
 });
