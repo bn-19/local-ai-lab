@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto';
 import { documentChunks, extractDocument } from '../lib/documents.mjs';
 
 const directory = '.local-lab/pdf-acceptance';
-const origin = 'https://local-lab-bn-19s-projects.vercel.app';
+const origin = process.env.LOCAL_LAB_ACCEPTANCE_ORIGIN ?? 'http://127.0.0.1:4173';
 const fixtures = {
   webb: {
     sha256: '84933f93b67aacaf2871ced720d76cd18d1637fde65ae9c561282ddfc692c71e',
@@ -54,7 +54,7 @@ async function request(route, body, extra = {}) {
 async function api(route, body, headers) {
   const response = await request(route, body, headers);
   assert.ok(response.status >= 200 && response.status < 300, `${route}: ${response.status} ${JSON.stringify(response.value)}`);
-  assert.equal(response.cors, origin, 'Exact hosted origin must be accepted');
+  assert.equal(response.cors, origin, 'Exact acceptance origin must be accepted');
   return response.value;
 }
 const terminal = new Set(['ready', 'failed', 'cancelled', 'interrupted']);

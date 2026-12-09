@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { parseHTML } from 'linkedom';
 import { LocalAPI, LOOPBACK, observeLocalActivity } from '../src/api.js';
 const response=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{'Content-Type':'application/json'}});
 test('hosted adapter sends nothing before explicit pairing, then only direct authenticated loopback',async()=>{
@@ -58,4 +60,19 @@ test('a queued conversation wakes the idle poll and returns to idle after its re
     t.mock.timers.tick(3900); await flush();
     assert.equal(reads,3);
   } finally {release();api.disconnect();}
+});
+
+test('companion setup opts in to the hosted origin documented in the README', async () => {
+  const [readme, html] = await Promise.all([
+    readFile(new URL('../../README.md', import.meta.url), 'utf8'),
+    readFile(new URL('../index.html', import.meta.url), 'utf8'),
+  ]);
+  const hosted = readme.match(/\[hosted workspace\]\((https:\/\/[^)]+)\)/)?.[1];
+  assert.ok(hosted, 'The README links to the public hosted workspace');
+  const { document } = parseHTML(html);
+  const setup = document.querySelector('#pair-options .instructions');
+  const commands = [...setup.querySelectorAll('code')].map(node => node.textContent);
+  assert.ok(commands.includes('LOCAL_LAB_ORIGIN=' + new URL(hosted).origin + ' npm run dev'));
+  assert.ok(commands.includes('npm run dev'));
+  assert.equal(setup.querySelector('a').getAttribute('href'), LOOPBACK + '/app/');
 });

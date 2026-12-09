@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { api, token } from "./api-client.mjs";
 import { device, save, state } from "../lib/actors.mjs";
 import { randomUUID } from "node:crypto";
-const origin = "https://local-lab-bn-19s-projects.vercel.app";
+const origin = process.env.LOCAL_LAB_ACCEPTANCE_ORIGIN ?? "http://127.0.0.1:4173";
 const request = (route, headers) =>
   fetch("http://127.0.0.1:4173/api/" + route, { headers });
 assert.equal((await request("health", { Origin: origin })).status, 401);
