@@ -1,85 +1,77 @@
 /*
  * Liquid Glass layer. Loaded after styles.css and only restyles surfaces:
- * no layout, copy or state changes. Content stays on solid-enough fills;
- * glass is reserved for navigation, controls and floating panels.
+ * no layout, copy or state changes. Glass is reserved for chrome that floats
+ * over the work (navigation rail, composer, notices, open settings). Content
+ * panels, results and controls sit on solid surfaces with hairline edges.
+ * No coloured glows, sheens or ambient gradients: the material reads through
+ * one top rim, a soft neutral shadow and a light blur.
  * Fallbacks: no backdrop-filter, prefers-reduced-transparency,
  * data-reduce-transparency (set by the Mac app from the macOS setting,
  * which WebKit does not expose as a media query) and
  * prefers-contrast: more all return to opaque surfaces.
  */
 :root {
-  --glass-tint: rgba(255, 255, 255, .58);
-  --glass-tint-strong: rgba(255, 255, 255, .78);
-  --glass-tint-quiet: rgba(255, 255, 255, .36);
-  --glass-rim: rgba(255, 255, 255, .9);
+  --glass-tint: rgba(255, 255, 255, .74);
+  --glass-tint-strong: rgba(255, 255, 255, .88);
+  --glass-tint-quiet: rgba(255, 255, 255, .5);
+  --glass-rim: rgba(255, 255, 255, .7);
   --glass-edge: rgba(28, 41, 51, .10);
-  --glass-shadow: 0 1px 1px rgba(28, 41, 51, .04), 0 10px 30px -8px rgba(28, 41, 51, .16);
-  --glass-shadow-lift: 0 2px 4px rgba(28, 41, 51, .06), 0 18px 44px -12px rgba(28, 41, 51, .24);
-  --glass-specular: inset 0 1px 0 var(--glass-rim), inset 0 -1px 0 rgba(255, 255, 255, .25), inset 0 0 0 1px rgba(255, 255, 255, .35);
-  --glass-blur: blur(22px) saturate(180%);
-  --glass-blur-soft: blur(12px) saturate(160%);
-  --glass-sheen: linear-gradient(160deg, rgba(255, 255, 255, .55) 0%, rgba(255, 255, 255, .08) 38%, rgba(255, 255, 255, 0) 60%, rgba(255, 255, 255, .14) 100%);
-  --ambient-1: rgba(122, 170, 214, .30);
-  --ambient-2: rgba(174, 150, 222, .20);
-  --ambient-3: rgba(140, 206, 196, .22);
+  --glass-shadow: 0 1px 2px rgba(28, 41, 51, .05), 0 8px 24px -14px rgba(28, 41, 51, .16);
+  --glass-specular: inset 0 1px 0 var(--glass-rim);
+  --glass-blur: blur(18px) saturate(120%);
+  --control-shadow: 0 1px 2px rgba(28, 41, 51, .06);
+  --selected-fill: color-mix(in srgb, var(--accent) 10%, var(--surface));
   --radius-panel: 22px;
   --radius-control: 999px;
   --rail-inset: 12px;
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --glass-tint: rgba(38, 46, 54, .55);
-    --glass-tint-strong: rgba(40, 48, 57, .78);
-    --glass-tint-quiet: rgba(48, 58, 68, .34);
-    --glass-rim: rgba(255, 255, 255, .16);
-    --glass-edge: rgba(0, 0, 0, .45);
-    --glass-shadow: 0 1px 1px rgba(0, 0, 0, .25), 0 12px 32px -8px rgba(0, 0, 0, .55);
-    --glass-shadow-lift: 0 2px 4px rgba(0, 0, 0, .3), 0 20px 48px -12px rgba(0, 0, 0, .65);
-    --glass-specular: inset 0 1px 0 var(--glass-rim), inset 0 -1px 0 rgba(255, 255, 255, .04), inset 0 0 0 1px rgba(255, 255, 255, .06);
-    --glass-sheen: linear-gradient(160deg, rgba(255, 255, 255, .14) 0%, rgba(255, 255, 255, .02) 40%, rgba(255, 255, 255, 0) 62%, rgba(255, 255, 255, .05) 100%);
-    --ambient-1: rgba(70, 120, 170, .28);
-    --ambient-2: rgba(110, 86, 170, .20);
-    --ambient-3: rgba(52, 130, 124, .18);
+    --glass-tint: rgba(32, 38, 45, .74);
+    --glass-tint-strong: rgba(36, 43, 50, .88);
+    --glass-tint-quiet: rgba(48, 58, 68, .4);
+    --glass-rim: rgba(255, 255, 255, .07);
+    --glass-edge: rgba(255, 255, 255, .08);
+    --glass-shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 10px 28px -14px rgba(0, 0, 0, .5);
+    --control-shadow: none;
+    --selected-fill: color-mix(in srgb, var(--accent) 14%, var(--surface));
   }
 }
 
-/* Ambient field the glass refracts. Static: no idle motion. */
-html { background: var(--bg); }
-body {
-  min-height: 100vh;
-  background:
-    radial-gradient(60vmax 50vmax at 8% -6%, var(--ambient-1), transparent 62%),
-    radial-gradient(48vmax 42vmax at 96% 4%, var(--ambient-2), transparent 60%),
-    radial-gradient(56vmax 46vmax at 72% 108%, var(--ambient-3), transparent 64%),
-    var(--bg);
-  background-attachment: fixed;
-}
+html, body { background: var(--bg); }
+body { min-height: 100vh; }
 
-/* Shared material. */
+/* Glass: chrome that floats over the work. */
 .rail,
 .chat-composer,
+#notice,
+.chat-settings[open],
+#dashboard .followup {
+  background: var(--glass-tint);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  border: 1px solid var(--glass-edge);
+  box-shadow: var(--glass-specular), var(--glass-shadow);
+}
+
+/* Solid: panels that hold the work itself. */
 .chat-history,
 .job-panel,
 .live-activity,
-#notice,
 .build-status-shell,
 .data-insights,
 .charts > .chart,
 #dashboard .kpis,
-#dashboard .followup,
 .tool-run-form,
 .report-overview,
 .monitor-card,
 #monitor-panel .monitor-metrics,
 .saved-group,
-.chat-settings[open],
 .boundary,
 .instructions {
-  background: var(--glass-sheen), var(--glass-tint);
-  -webkit-backdrop-filter: var(--glass-blur);
-  backdrop-filter: var(--glass-blur);
+  background: var(--surface);
   border: 1px solid var(--glass-edge);
-  box-shadow: var(--glass-specular), var(--glass-shadow);
+  box-shadow: none;
 }
 
 /* Navigation floats as a glass sheet above the canvas. */
@@ -92,100 +84,90 @@ body {
   border-radius: var(--radius-panel);
   overflow-y: auto;
 }
-.nav { border-radius: 12px; transition: background-color .18s ease, color .18s ease, box-shadow .18s ease; }
+.nav { border-radius: 12px; transition: background-color .18s ease, color .18s ease; }
 .nav:hover { background: var(--glass-tint-quiet); color: var(--ink); }
-.nav.active {
-  background: var(--glass-sheen), var(--glass-tint-strong);
-  color: var(--accent);
-  box-shadow: var(--glass-specular), 0 4px 14px -6px rgba(28, 41, 51, .22);
-}
+.nav.active { background: var(--selected-fill); color: var(--accent); }
 .rail-bottom { border-top-color: var(--glass-edge); }
 .device-link { border-radius: 14px; }
 .device-link:hover { background: var(--glass-tint-quiet); }
-.device-link.connected::before { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); }
+.device-link.connected::before { box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 18%, transparent); }
 
-/* Controls: capsules with a specular rim. */
+/* Controls: solid capsules. */
 button, .button {
   border-radius: var(--radius-control);
   border-color: var(--glass-edge);
-  background: var(--glass-sheen), var(--glass-tint);
-  -webkit-backdrop-filter: var(--glass-blur-soft);
-  backdrop-filter: var(--glass-blur-soft);
-  box-shadow: var(--glass-specular), 0 1px 2px rgba(28, 41, 51, .08);
-  transition: background-color .18s ease, box-shadow .18s ease;
+  background: var(--surface);
+  box-shadow: var(--control-shadow);
+  transition: background-color .18s ease, border-color .18s ease;
 }
-button:hover, .button:hover { background: var(--glass-sheen), var(--glass-tint-strong); box-shadow: var(--glass-specular), 0 6px 18px -8px rgba(28, 41, 51, .3); }
-button:active, .button:active { background: var(--glass-sheen), var(--glass-tint-strong); }
+button:hover, .button:hover { background: var(--soft); }
+button:active, .button:active { background: var(--line); }
 button.primary, .button.primary {
-  border-color: color-mix(in srgb, var(--accent) 70%, black);
-  background: linear-gradient(180deg, rgba(255, 255, 255, .22), rgba(255, 255, 255, 0) 55%), var(--accent);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .35), 0 6px 18px -6px color-mix(in srgb, var(--accent) 60%, transparent);
+  border-color: var(--accent);
+  background: var(--accent);
+  box-shadow: var(--control-shadow);
 }
-button.primary:hover, .button.primary:hover { background: linear-gradient(180deg, rgba(255, 255, 255, .26), rgba(255, 255, 255, 0) 55%), var(--accent-hover); }
-.text-button, .text-button:hover, .text-button:active,
-.nav, .device-link, .recent-work-link, .recent-work-link:hover,
-.chat-starters button:not(:hover) {
-  -webkit-backdrop-filter: none; backdrop-filter: none;
-}
+button.primary:hover, .button.primary:hover { border-color: var(--accent-hover); background: var(--accent-hover); }
 .text-button, .text-button:hover, .text-button:active,
 .recent-work-link, .recent-work-link:hover { background: transparent; box-shadow: none; transform: none; }
-.nav:not(.active), .device-link { box-shadow: none; border: 0; }
+.nav, .device-link { box-shadow: none; border: 0; }
 .nav:not(.active):not(:hover), .device-link:not(:hover) { background: transparent; }
-.chat-starters button { border-radius: var(--radius-control); background: var(--glass-tint-quiet); box-shadow: var(--glass-specular); }
-.chat-starters button:hover { background: var(--glass-sheen), var(--glass-tint-strong); }
+.chat-starters button { border-radius: var(--radius-control); background: var(--glass-tint-quiet); box-shadow: none; }
+.chat-starters button:hover { background: var(--surface); }
 
 input, textarea, select {
   border-radius: 12px;
   border-color: var(--glass-edge);
-  background: var(--glass-tint-strong);
-  box-shadow: inset 0 1px 2px rgba(28, 41, 51, .06);
+  background: var(--surface);
+  box-shadow: none;
 }
 input[type=file] { background: transparent; border-color: transparent; box-shadow: none; }
-input::file-selector-button { border-radius: var(--radius-control); background: var(--glass-tint-strong); border-color: var(--glass-edge); }
+input::file-selector-button { border-radius: var(--radius-control); background: var(--surface); border-color: var(--glass-edge); }
 
 /* Panels. */
 .chat-composer, .job-panel, .live-activity, .build-status-shell, .tool-run-form, .data-insights, .charts > .chart { border-radius: var(--radius-panel); }
-.chat-composer { padding: 14px; transition: box-shadow .2s ease, border-color .2s ease; }
-.chat-composer:focus-within { border-color: color-mix(in srgb, var(--accent) 55%, transparent); box-shadow: var(--glass-specular), var(--glass-shadow-lift), 0 0 0 4px color-mix(in srgb, var(--accent) 16%, transparent); }
+.chat-composer { padding: 14px; transition: border-color .2s ease, box-shadow .2s ease; }
+.chat-composer:focus-within,
+#dashboard .followup:focus-within {
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  box-shadow: var(--glass-specular), var(--glass-shadow), 0 0 0 3px color-mix(in srgb, var(--accent) 12%, transparent);
+}
 .chat-composer > textarea:focus-visible { outline: 0; }
 .chat-composer > textarea { background: transparent; box-shadow: none; }
 .chat-file { border-radius: var(--radius-control); border-color: var(--glass-edge); background: var(--glass-tint-quiet); }
 .chat-history { border-radius: var(--radius-panel); }
 .conversation-workspace .chat-question {
   border-radius: 18px 18px 6px 18px;
-  background: var(--glass-sheen), color-mix(in srgb, var(--accent) 16%, var(--glass-tint-strong));
-  box-shadow: var(--glass-specular), 0 4px 14px -8px rgba(28, 41, 51, .25);
+  background: var(--selected-fill);
+  box-shadow: none;
 }
 .chat-picture img { border-radius: 18px; }
 #notice { border-radius: 16px; }
-#notice.error { background: var(--glass-sheen), color-mix(in srgb, var(--amber-bg) 85%, transparent); }
+#notice.error { background: color-mix(in srgb, var(--amber-bg) 92%, transparent); }
 .boundary, .instructions { border-radius: var(--radius-panel); padding: 22px; }
-.instructions code { border-radius: 10px; background: var(--glass-tint-strong); border-color: var(--glass-edge); }
+.instructions code { border-radius: 10px; background: var(--rail); border-color: var(--glass-edge); }
 .recent-work li { border-top-color: var(--glass-edge); }
 #saved-list .task-row { border-top-color: var(--glass-edge); }
 
-/* Saved tools inside the activity column already sit on glass. */
-.task-activity-layout:has(.saved-tool) .live-activity { -webkit-backdrop-filter: none; backdrop-filter: none; box-shadow: none; background: transparent; }
+/* Saved tools inside the activity column already sit on a panel. */
+.task-activity-layout:has(.saved-tool) .live-activity { box-shadow: none; background: transparent; border-color: transparent; }
 
-/* Dashboard on glass. */
+/* Dashboard. */
 #dashboard .kpis, .report-overview, .monitor-card, #monitor-panel .monitor-metrics, .saved-group { border-radius: var(--radius-panel); }
 #dashboard .followup { border-radius: var(--radius-control); }
-#dashboard .followup:focus-within { border-color: color-mix(in srgb, var(--accent) 55%, transparent); box-shadow: var(--glass-specular), var(--glass-shadow-lift), 0 0 0 4px color-mix(in srgb, var(--accent) 16%, transparent); }
 #dashboard .followup input { background: transparent; box-shadow: none; }
 
-/* Conversation results on glass. */
-article[data-answer=draft] .chat-answer, .research-citation, .trip-day { background: var(--glass-sheen), var(--glass-tint-strong); border-color: var(--glass-edge); box-shadow: var(--glass-specular), var(--glass-shadow); }
-.chat-source:not([hidden]) { background: var(--glass-tint); box-shadow: var(--glass-specular); }
+/* Conversation results. */
+article[data-answer=draft] .chat-answer, .research-citation, .trip-day { background: var(--surface); border-color: var(--glass-edge); box-shadow: none; }
+.chat-source:not([hidden]) { background: var(--surface); box-shadow: none; }
 .chat-history-list button:hover { background: var(--glass-tint-quiet); }
-.chat-history-list button[aria-current=page] { background: var(--glass-sheen), var(--glass-tint-strong); box-shadow: var(--glass-specular), 0 4px 14px -8px rgba(28, 41, 51, .25); }
-.chat-turns article > .text-button, .chat-history-list button { -webkit-backdrop-filter: none; backdrop-filter: none; }
+.chat-history-list button[aria-current=page] { background: var(--selected-fill); box-shadow: none; }
 .chat-history-list button:not([aria-current]) { box-shadow: none; }
 .chat-history-list button:not([aria-current]):not(:hover) { background: transparent; }
 
-/* Readable content on top of glass: charts and tables keep solid ink. */
+/* Readable content: charts and tables keep solid ink. */
 .chart svg text { fill: var(--muted); }
 
-/* Accessibility and capability fallbacks. */
 /* Links, account page, the protect-chats prompt and file choices. */
 a:not(.button) { color: var(--accent); text-underline-offset: 2px; }
 a:not(.button):hover { color: var(--accent-hover); }
@@ -193,28 +175,27 @@ a:not(.button):hover { color: var(--accent-hover); }
 .account-workspace > h1 { margin-bottom: 4px; }
 .account-workspace > h2 { margin: 2.25rem 0 .75rem; }
 .account-workspace details > summary { cursor: pointer; font-weight: 600; }
-.account-workspace .task-row { display: grid; gap: 6px; margin: 12px 0; padding: 16px 18px; border: 1px solid var(--glass-edge); border-radius: 16px; background: var(--glass-tint-quiet); }
+.account-workspace .task-row { display: grid; gap: 6px; margin: 12px 0; padding: 16px 18px; border: 1px solid var(--glass-edge); border-radius: 16px; background: var(--surface); }
 .account-workspace .task-row h3 { margin: 0; }
 .account-workspace .task-row p { margin: 0; font-size: 13px; color: var(--muted); }
 .account-workspace .task-row button { justify-self: start; margin-top: 6px; }
-#protect-chats { grid-column: 2; width: 100%; max-width: 740px; margin-inline: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; padding: 14px 16px 14px 20px; border: 1px solid var(--glass-edge); border-radius: var(--radius-panel); background: var(--glass-sheen), var(--glass-tint); box-shadow: var(--glass-specular), var(--glass-shadow); }
+#protect-chats { grid-column: 2; width: 100%; max-width: 740px; margin-inline: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; padding: 14px 16px 14px 20px; border: 1px solid var(--glass-edge); border-radius: var(--radius-panel); background: var(--surface); box-shadow: none; }
 #protect-chats p { margin: 0; flex: 1 1 260px; }
 @media (max-width: 800px) { #protect-chats { grid-column: 1; } }
-.trend-workspace .file-choice { border-radius: var(--radius-control); padding: 6px 16px; border-color: var(--glass-edge); background: var(--glass-sheen), var(--glass-tint); box-shadow: var(--glass-specular), 0 1px 2px rgba(28, 41, 51, .08); }
+.trend-workspace .file-choice { border-radius: var(--radius-control); padding: 6px 16px; border-color: var(--glass-edge); background: var(--surface); box-shadow: var(--control-shadow); }
+
+/* Accessibility and capability fallbacks. */
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   :root { --glass-tint: var(--surface); --glass-tint-strong: var(--surface); --glass-tint-quiet: var(--rail); }
 }
 @media (prefers-reduced-transparency: reduce) {
-  :root { --glass-tint: var(--surface); --glass-tint-strong: var(--surface); --glass-tint-quiet: var(--rail); --glass-sheen: linear-gradient(transparent, transparent); }
-  body { background: var(--bg); }
+  :root { --glass-tint: var(--surface); --glass-tint-strong: var(--surface); --glass-tint-quiet: var(--rail); }
   * { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
 }
-:root[data-reduce-transparency] { --glass-tint: var(--surface); --glass-tint-strong: var(--surface); --glass-tint-quiet: var(--rail); --glass-sheen: linear-gradient(transparent, transparent); }
-:root[data-reduce-transparency] body { background: var(--bg); }
+:root[data-reduce-transparency] { --glass-tint: var(--surface); --glass-tint-strong: var(--surface); --glass-tint-quiet: var(--rail); }
 :root[data-reduce-transparency] * { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
 @media (prefers-contrast: more) {
-  :root { --glass-tint: var(--surface); --glass-tint-strong: var(--surface); --glass-tint-quiet: var(--rail); --glass-edge: var(--control-line); --glass-sheen: linear-gradient(transparent, transparent); }
-  body { background: var(--bg); }
+  :root { --glass-tint: var(--surface); --glass-tint-strong: var(--surface); --glass-tint-quiet: var(--rail); --glass-edge: var(--control-line); }
 }
 @media (prefers-reduced-motion: reduce) {
   button, .button, .nav, .chat-composer { transition: none; }

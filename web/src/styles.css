@@ -519,7 +519,7 @@ main:focus { outline:none; }
 .trend-confirm input { width:16px; min-height:16px!important; height:16px; flex:none; margin:0; accent-color:var(--accent); }
 .trend-status { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-block:12px; font-size:13px; color:var(--muted); }
 .trend-status p { margin:0; }
-.trend-review .trend-status { margin:0; border-left:3px solid var(--accent); border-radius:0 6px 6px 0; padding:8px 12px; background:var(--soft); color:var(--ink); }
+.trend-review .trend-status { margin:0; border:1px solid color-mix(in srgb, var(--accent) 28%, transparent); border-radius:10px; padding:8px 12px; background:var(--soft); color:var(--ink); }
 .trend-review .trend-status button { min-height:32px; padding:5px 12px; }
 .trend-workspace pre { white-space:pre-wrap; overflow-wrap:anywhere; }
 .report-header { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:flex-start; gap:12px 24px; margin-bottom:24px; }
