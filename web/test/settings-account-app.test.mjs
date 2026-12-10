@@ -46,9 +46,12 @@ test('Settings › Account mounts the account workspace, the protect banner open
   $('pair-form').dispatchEvent(new window.Event('submit', {cancelable: true})); await flush();
   assert.equal($('conversation-view').hidden, false);
 
-  // Models: a report opens its CSV report and a tool opens the tool workspace.
+  // Models: a report runs on a new file in a chat card (the CSV trends page is
+  // retired) and a tool opens the tool workspace.
   $('sidebar').querySelector('.sidebar-model-open[data-model-key="report:hours"]').click(); await flush();
-  assert.equal($('trends-view').hidden, false, 'a report model opens CSV trends');
+  assert.equal($('conversation-view').hidden, false, 'a report model opens in the chat');
+  assert.ok($('conversation-view').querySelector('.chat-flow:not([hidden]) .trend-workspace'), 'with Run on a new file in a chat card');
+  assert.match($('conversation-view').querySelector('.chat-flow').textContent, /Run on a new file/);
   $('sidebar').querySelector('.sidebar-model-open[data-model-key="tool:sales-tool"]').click(); await flush();
   assert.equal($('workspace-view').hidden, false, 'a tool model opens the tool workspace');
   assert.ok($('dashboard').querySelector('.saved-tool'), 'with the saved tool');
@@ -69,11 +72,12 @@ test('Settings › Account mounts the account workspace, the protect banner open
 
   // Check connection reports inside This Mac while Settings is open.
   $('settings-tab-mac').click();
-  $('notice').hidden = true;
+  $('notice').textContent = ''; $('notice').className = 'is-idle';
   $('retry-connection').click(); await flush();
-  assert.equal($('connection-detail').hidden, false);
+  assert.equal($('connection-detail').classList.contains('is-idle'), false);
   assert.equal($('connection-detail').textContent, 'Your local companion is reachable.');
-  assert.equal($('notice').hidden, true, 'feedback is not sent behind the modal');
+  assert.equal($('notice').textContent, '', 'feedback is not sent behind the modal');
+  assert.equal($('notice').hasAttribute('hidden'), false, 'the live region stays rendered');
   $('settings-tab-account').click(); await flush();
 
   // Creating an account from Settings closes the dialog.

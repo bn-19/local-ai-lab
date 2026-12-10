@@ -34,8 +34,9 @@ test('saved-task buttons scope Activity, clear old results and fence slow loads'
     await import('../src/app.js');await import('../src/activity.js');
     document.getElementById('pair-token').value='fixture';
     document.getElementById('pair-form').dispatchEvent(new window.Event('submit',{cancelable:true}));await flush();
-    click(document.querySelector('[data-view="saved"]'));await flush();
-    const buttons=document.querySelectorAll('#saved-list button');click(buttons[0]);await flush();
+    // Tools & tasks is retired: one-off results are Other saved work on Models.
+    click(document.querySelector('.sidebar-heading[data-view="models"]'));await flush();
+    const buttons=document.querySelectorAll('#other-work-list button');assert.equal(buttons.length,3);click(buttons[0]);await flush();
     assert.match(document.getElementById('dashboard').textContent,/Result A/);
     assert.match(document.getElementById('live-activity').textContent,/completed/);
     click(buttons[1]);await flush();
@@ -45,7 +46,7 @@ test('saved-task buttons scope Activity, clear old results and fence slow loads'
     delayA=true;click(buttons[0]);await flush();click(buttons[1]);await flush();resolveA();await flush();
     assert.equal(document.getElementById('dashboard').textContent,'');
     assert.match(document.getElementById('live-activity').textContent,/failed/);
-    click(buttons[0]);await flush();click(document.querySelector('[data-view=workspace]'));resolveA();await flush();assert.match(document.getElementById('live-activity').textContent,/No task selected/);
+    click(buttons[0]);await flush();click(document.getElementById('edit-setup'));resolveA();await flush();assert.match(document.getElementById('live-activity').textContent,/No task selected/);
     document.getElementById('task').value='Write a function';
     const submit=()=>document.getElementById('task-form').dispatchEvent(new window.Event('submit',{cancelable:true}));
     submit();await flush();assert.equal(posts.at(-1).url.endsWith('/api/models/recommend'),true);assert.equal(generated,0,'review does not execute a task');
@@ -57,10 +58,10 @@ test('saved-task buttons scope Activity, clear old results and fence slow loads'
     assert.match(document.getElementById('dashboard').textContent,/function sum/);
     click(document.getElementById('disconnect'));delayState=true;document.getElementById('pair-token').value='fixture';document.getElementById('pair-form').dispatchEvent(new window.Event('submit',{cancelable:true}));await flush();
     assert.match(document.getElementById('connection-badge').textContent,/On this Mac/);
-    click(document.querySelector('[data-view="saved"]'));await flush();
+    click(document.querySelector('.sidebar-heading[data-view="models"]'));await flush();
     delayState=false;for(const resolve of pendingState.splice(0))resolve();await flush();
-    assert.equal(document.getElementById('saved-view').hidden,false,'finishing pairing must not override the user navigation');
-    click(document.querySelector('#saved-list button'));await flush();resolveA();await flush();assert.match(document.getElementById('dashboard').textContent,/Result A/);
+    assert.equal(document.getElementById('models-view').hidden,false,'finishing pairing must not override the user navigation');
+    click(document.querySelector('#other-work-list button'));await flush();resolveA();await flush();assert.match(document.getElementById('dashboard').textContent,/Result A/);
   }finally{
     click(document.getElementById('disconnect'));globalThis.fetch=originalFetch;
     delete globalThis.document;delete globalThis.window;delete globalThis.Node;

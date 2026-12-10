@@ -81,7 +81,10 @@ test('the app opens a model page from Models, deletes with a toast and reminds a
     button($('model-view'), 'Delete and free 84 MB').click(); await flush();
     assert.deepEqual(requests.find(([method, path]) => method === 'POST' && path.endsWith('/delete')), ['POST', '/api/models/' + MODEL + '/delete', { deleteChats: false }]);
     assert.equal($('models-view').hidden, false, 'back on Models after deleting');
-    assert.equal($('toast').hidden, false);
+    // The toast is a live region that stays rendered; only its text and class change.
+    assert.equal($('toast').hasAttribute('hidden'), false);
+    assert.equal($('toast').classList.contains('is-visible'), true);
+    assert.equal($('toast').getAttribute('role'), 'status');
     assert.equal($('toast').textContent, 'Deleted Weekly update writer. Freed 84 MB on this Mac.');
   } finally { $('disconnect').click(); }
   assert.equal($('mac-popover').querySelector('.mac-reminder').hidden, true);

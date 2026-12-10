@@ -243,16 +243,18 @@ test('the paired shell opens to a new chat with models, recent chats, the Models
     assert.deepEqual(cards.map(card => card.querySelector('h2').textContent), ['Reply in my tone', 'Hours by month']);
     assert.match(cards[0].textContent, /1 chat/);
     assert.match(cards[0].textContent, /Used today/);
-    assert.ok([...$('models-view').querySelectorAll('button')].some(button => button.textContent === 'Monthly CSV report'));
+    // Create a tool and Monthly CSV report are retired: models are made from a chat.
+    assert.equal([...$('models-view').querySelectorAll('button')].some(button => /Monthly CSV report|Create a tool/.test(button.textContent)), false);
     // A chat opened from the sidebar is marked current.
     sidebar.querySelector('[data-chat-id="quick"]').click(); await flush();
     assert.equal($('conversation-view').hidden, false);
     assert.equal(sidebar.querySelector('[data-chat-id="quick"]').getAttribute('aria-current'), 'page');
     $('new-chat').click();
     assert.equal(sidebar.querySelector('[data-chat-id="quick"]').hasAttribute('aria-current'), false);
-    // Old views stay reachable from More.
-    assert.deepEqual([...document.querySelectorAll('#more-menu [data-view]')].map(button => button.dataset.view), ['workspace', 'trends', 'saved', 'activity']);
-    assert.equal($('trends-nav').hidden, false);
+    // More holds One-time task and Activity; the retired pages live on in the chat and on Models.
+    assert.deepEqual([...document.querySelectorAll('#more-menu [data-view]')].map(button => button.textContent.trim()), ['One-time task', 'Activity']);
+    assert.equal($('trends-nav'), null);
+    assert.equal($('saved-view'), null);
     // Settings: the account button opens it, This Mac shows the connection.
     $('account-link').click();
     assert.equal($('settings-dialog').hasAttribute('open'), true);

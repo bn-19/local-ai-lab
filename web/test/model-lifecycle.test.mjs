@@ -278,3 +278,82 @@ test('New chat in a model sends its id, and the chat pill and ••• menu nam
   chat.newChat();
   assert.equal(root.querySelector('.chat-model-choice').hidden, true);
 });
+
+test('an interrupted delete reads Finishing delete… and only offers Resume, which finishes with the journal’s choice', async t => {
+  dom(t);
+  // GET /api/models/:id for a deleting model: deletePreview is the resumed plan
+  // (keepChats always; deleteChats only when the journal chose to delete chats).
+  const deleting = record({ status: 'deleting', deletion: { pending: true, deleteChats: false, chatsDone: 0, chatCount: 2 },
+    deletePreview: { keepChats: { freedBytes: 84_000_000, released: [{ artifactId: 'adapter:x' }], kept: [], blockedBy: [] } } });
+  const api = fakeApi(deleting);
+  const deleted = [];
+  const page = modelsPage({ api, now: () => NOW, onDeleted: (result, name) => deleted.push(name) });
+  document.body.append(page.element);
+  page.update(indexFromRecords([deleting], []).models, { lifecycle: true });
+  const card = page.element.querySelector('.model-card');
+  assert.equal(card.dataset.status, 'deleting');
+  assert.equal(card.querySelector('.model-card-kind').textContent, 'Finishing delete…');
+  assert.deepEqual([...card.querySelectorAll('.model-card-actions button')].map(node => node.textContent), ['Resume']);
+  assert.equal(card.querySelector('.model-card-actions button').getAttribute('aria-label'), 'Resume deleting Weekly update writer');
+  button(card, 'Resume').click(); await flush();
+  const step = card.querySelector('.model-delete');
+  assert.equal(step.dataset.resume, 'true');
+  assert.equal(step.querySelector('.model-delete-title').textContent, 'Finish deleting Weekly update writer?');
+  assert.equal([...step.querySelectorAll('fieldset label')].filter(label => !label.hidden).length, 1, 'a keep-chats journal cannot widen to deleting chats');
+  assert.equal(step.querySelector('button.danger').textContent, 'Finish and free 84 MB');
+  assert.ok(api.calls.some(([method, path]) => method === 'GET' && path === '/api/models/' + MODEL), 'the plan is read fresh');
+  step.querySelector('button.danger').click(); await flush();
+  assert.deepEqual(api.calls.find(([method, path]) => method === 'POST' && path.endsWith('/delete')), ['POST', '/api/models/' + MODEL + '/delete', { deleteChats: false }]);
+  assert.deepEqual(deleted, ['Weekly update writer']);
+  // The model page: a banner and Resume delete instead of the usual actions.
+  const view = modelPage(fakeApi(deleting), {});
+  document.body.append(view.element);
+  await view.show(MODEL); await flush();
+  assert.equal(view.element.querySelector('.model-page-deleting').hidden, false);
+  assert.equal(button(view.element, 'Resume delete').hidden, false);
+  assert.equal(button(view.element, 'Delete model').hidden, true);
+  assert.equal(button(view.element, 'New chat in this model').hidden, true);
+});
+
+test('Models lists Other saved work, and a model with no files reads plainly', t => {
+  dom(t);
+  const opened = [];
+  const page = modelsPage({ api: fakeApi(), now: () => NOW, onOpenWork: item => opened.push(item.id) });
+  document.body.append(page.element);
+  const empty = record({ id: 'e', name: 'Fresh profile', sizeBytes: 0, chatIds: [], chats: [] });
+  page.update(indexFromRecords([empty], []).models, { lifecycle: true,
+    work: [{ id: 'trend-1', title: 'Hours by month', detail: 'Monthly report · Ready', kind: 'Monthly report', icon: 'trend' },
+      { id: 'dash', title: '<b>Sales</b>', detail: 'Dashboard · Ready', kind: 'Dashboard', icon: 'dashboard' }] });
+  const root = page.element;
+  assert.match(root.querySelector('.model-card-meta').textContent, /No files on this Mac yet/);
+  const work = root.querySelector('.other-work');
+  assert.equal(work.hidden, false);
+  assert.equal(work.querySelector('h2').textContent, 'Other saved work');
+  const rows = [...root.querySelectorAll('#other-work-list .other-work-row')];
+  assert.deepEqual(rows.map(row => row.querySelector('h3').textContent), ['Hours by month', '<b>Sales</b>'], 'titles are text');
+  assert.equal(rows[1].querySelector('b'), null);
+  button(rows[0], 'Open').click();
+  assert.deepEqual(opened, ['trend-1']);
+  page.setFilter('unsaved');
+  assert.equal(work.hidden, true, 'the unsaved review lists models only');
+  page.update(indexFromRecords([empty], []).models, { lifecycle: true, work: [] });
+  assert.equal(work.hidden, true);
+});
+
+test('a saved report’s page offers Run on a new file and shows the run inline', async t => {
+  dom(t);
+  const report = record({ kind: 'report', recipeKind: null, chatIds: [], chats: [], open: { type: 'trend', id: 'hours' }, status: 'saved', unsaved: false });
+  const runs = [];
+  const view = modelPage(fakeApi(report), { onOpenTool: model => runs.push(model.open.id) });
+  document.body.append(view.element);
+  await view.show(MODEL); await flush();
+  const run = button(view.element, 'Run on a new file');
+  assert.equal(run.hidden, false);
+  run.click();
+  assert.deepEqual(runs, ['hours']);
+  const engine = Object.assign(document.createElement('section'), { className: 'trend-workspace' });
+  view.showRun(engine);
+  assert.equal(view.element.querySelector('.model-page-run > .trend-workspace'), engine, 'the run sits on the model page');
+  await view.show(MODEL);
+  assert.equal(view.element.querySelector('.model-page-run').childElementCount, 0, 'reopening the page clears an old run');
+});

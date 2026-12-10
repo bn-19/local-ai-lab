@@ -19,9 +19,9 @@ test('saved CSV dashboards keep their measures and follow-up controls across dat
   document.getElementById('pair-token').value='fixture';document.getElementById('pair-form').dispatchEvent(new window.Event('submit',{cancelable:true}));await flush();
   assert.equal(document.getElementById('workspace-view').hidden,false);
   assert.equal(document.getElementById('mac-download').hidden,true);
-  assert.equal(document.getElementById('tool-builder-slot').hidden,true);assert.equal(document.querySelector('.quick-task').open,true);assert.match(document.getElementById('workspace-heading').textContent,/one-time tasks/);
-  document.querySelector('[data-view=saved]').dispatchEvent(new window.Event('click'));await flush();
-  const buttons=[...document.querySelectorAll('#saved-list button')];
+  assert.equal(document.querySelector('.tool-builder'),null,'reusable models are made from a chat, not this page');assert.equal(document.querySelector('.quick-task').open,true);assert.match(document.getElementById('workspace-heading').textContent,/one-time tasks/);
+  document.querySelector('.sidebar-heading[data-view=models]').dispatchEvent(new window.Event('click'));await flush();
+  const buttons=[...document.querySelectorAll('#other-work-list button')];assert.equal(buttons.length,2);
   for (const [index, button] of buttons.entries()) {
     button.dispatchEvent(new window.Event('click')); await flush();
     assert.ok(document.getElementById('followup'));

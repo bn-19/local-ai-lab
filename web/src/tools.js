@@ -44,6 +44,12 @@ export function toolBuilderView(api,{getDataset,getCapabilities=()=>({}),onKindC
   function reset(){form.hidden=false;setup.hidden=true;setup.replaceChildren();feedback.textContent='';review.disabled=false;onReview(false);refresh();}
   section.resetReview=reset;
   section.chooseKind=value=>{kind.value=value;kind.dispatchEvent(new Event('change'));};
+  // From a chat (redesign phase 4): a sales report built from the person's own request.
+  section.prefill=({request}={})=>{
+    if(kind.value!=='sales'){kind.value='sales';toneField.hidden=true;columns.hidden=false;onKindChange('sales');}
+    reset();
+    if(typeof request==='string'&&request.trim())purpose.value=request.replace(/\s+/g,' ').trim().slice(0,2000);
+  };
   form.addEventListener('submit',async event=>{event.preventDefault();refresh();review.disabled=true;feedback.textContent='Checking local setup…';
     try{
       const body=input(),key=JSON.stringify(body),dataset=getDataset(),plan=await api.post('/api/tools/recommend',body);
@@ -175,7 +181,8 @@ export function savedEmailToolView(tool, result, api, {onJob, onError, onRecreat
         answer.append(el('button', {type:'button', class:'secondary', onClick:()=>facts.focus()}, 'Add the missing detail'));
       }
     }
-    const staleNote = el('p', {role:'status', hidden:true}, 'Saved for previous inputs. A new draft is required to copy these changes.');
+    // Always rendered; its text appears only while the draft is stale.
+    const staleNote = el('p', {role:'status', class:'reply-stale-note'});
     answer.append(staleNote);
     let copy;
     if (result.draft) {
@@ -193,7 +200,8 @@ export function savedEmailToolView(tool, result, api, {onJob, onError, onRecreat
       const stale = !result.input || incoming.value.trim() !== (input.incoming || '').trim() ||
         facts.value.trim() !== (input.facts || '').trim() || commitments.value.trim() !== (input.commitments || '').trim();
       answer.dataset.stale = String(stale);
-      staleNote.hidden = !stale;
+      const note = stale ? 'Saved for previous inputs. A new draft is required to copy these changes.' : '';
+      if (staleNote.textContent !== note) staleNote.textContent = note;
       if (copy) { copy.disabled = stale; if (stale) copy.textContent = 'Copy draft'; }
     };
     updateDraftState();

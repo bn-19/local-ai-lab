@@ -20,6 +20,7 @@ import {hasReleasedWeights} from './lib/personal-storage.mjs';
 import {chatSetupOffer, queueChatSetup, startInstallChatSetup} from './lib/chat-setup.mjs';
 import {modelInventory} from './lib/model-inventory.mjs';
 import {models as modelRecords, modelSummaries} from './lib/model-records.mjs';
+import {modelRoute, PREFLIGHT_HEADERS} from './lib/model-routes.mjs';
 import { extractDocument, documentLimit } from './lib/documents.mjs';
 import { addWebAssets } from './lib/web-assets.mjs';
 import { jsonBody } from './lib/json-body.mjs';
@@ -103,13 +104,7 @@ const server = createServer(async (req, res) => {
     pathname = url.pathname;
   if (pathname.startsWith("/api/")) {
     if (req.method === "OPTIONS") {
-      res.writeHead(204, {
-        ...headers,
-        "Access-Control-Allow-Methods": "GET, POST, PATCH, OPTIONS",
-        "Access-Control-Allow-Headers":
-          "Authorization, Content-Type, X-Filename, X-Local-Lab-Session",
-        "Access-Control-Max-Age": "600",
-      });
+      res.writeHead(204, { ...headers, ...PREFLIGHT_HEADERS });
       return res.end();
     }
     const supplied = String(req.headers.authorization ?? "");
@@ -287,19 +282,9 @@ const server = createServer(async (req, res) => {
         return send(202,{jobId:job.id,taskId:job.taskId});
       }
       // Model records (redesign phase 3). Ids are uuids; bodies are validated in lib/model-records.mjs.
-      if(pathname==='/api/models' && req.method==='GET')return send(200,await (await modelRecords()).list());
-      if(pathname==='/api/models' && req.method==='POST')return send(201,await (await modelRecords()).create(await jsonBody(req)));
-      const modelRoute=pathname.match(/^\/api\/models\/([a-f0-9-]{36})(?:\/(save|delete))?$/);
-      if(modelRoute){
-        const store=await modelRecords(), [,modelId,action]=modelRoute;
-        if(!action && req.method==='GET')return send(200,await store.get(modelId));
-        if(!action && req.method==='PATCH')return send(200,await store.update(modelId,await jsonBody(req)));
-        if(action==='save' && req.method==='POST')return send(200,await store.save(modelId));
-        if(action==='delete' && req.method==='POST'){
-          const dryRun=url.searchParams.get('dryRun')==='1';
-          return send(200,await store.remove(modelId,await jsonBody(req),{dryRun}));
-        }
-        return send(405,{error:'Method not allowed'});
+      if(pathname==='/api/models' || /^\/api\/models\/[a-f0-9-]{36}(?:\/|$)/.test(pathname)){
+        const answer=await modelRoute({method:req.method,pathname,searchParams:url.searchParams,req,store:modelRecords});
+        if(answer)return send(answer.status,answer.body);
       }
       if(pathname==="/api/models/recommend"&&req.method==="POST")return send(200,await recommendation(await jsonBody(req)));
       if(pathname==="/api/models/inventory"&&req.method==="GET")return send(200,await modelInventory(await state()));

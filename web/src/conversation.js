@@ -5,6 +5,7 @@ import { chatSettings } from './chat-settings.js';
 import { taskExamples } from './task-examples.js';
 import { modelCheckPanel } from './model-checks.js';
 import { shareResponseAction } from './share-response.js';
+import { salesResultCard } from './result-card.js';
 // Conversation (redesign phase 2): a docked composer, bubbles for the person's
 // messages, plain replies with an action row, a header with the model pill and
 // a ••• menu, and inline cards for model setup and public lookups. Every
@@ -266,7 +267,13 @@ const chatIcons = {
   more: () => icon(['M5 8.7a1.3 1.3 0 1 1 0 2.6a1.3 1.3 0 1 1 0-2.6z', 'M10 8.7a1.3 1.3 0 1 1 0 2.6a1.3 1.3 0 1 1 0-2.6z', 'M15 8.7a1.3 1.3 0 1 1 0 2.6a1.3 1.3 0 1 1 0-2.6z'], { fill: true }),
   close: () => icon(['M5.5 5.5l9 9M14.5 5.5l-9 9']),
   check: () => icon(['M4.5 10.5l3.5 3.5 7.5-8']),
+  file: () => icon(['M11.5 3.5H6.3c-.7 0-1.3.6-1.3 1.3v10.4c0 .7.6 1.3 1.3 1.3h7.4c.7 0 1.3-.6 1.3-1.3V7z', 'M11.5 3.5V7H15', 'M7.5 10.5h5M7.5 13h3.5']),
 };
+// A repeatable reporting job: the request asks for something to run again on
+// each new export, rather than one answer now.
+export const REPEATABLE_REPORT = /\b(?:every|each)\s+(?:week|month|day|quarter|time|export|file|report)\b|\b(?:weekly|daily|quarterly|recurring|regularly|reusable|repeatable|automate|whenever)\b|\bre-?run\b|\b(?:make|build|create|save)\s+(?:me\s+)?(?:a|an|this|the)?\s*(?:reusable\s+)?(?:tool|report|model)\b/i;
+const ATTACH_NOTE = 'Processed on this Mac · Excluded from training';
+const fileSize = bytes => !Number.isFinite(bytes) ? '' : bytes >= 1e6 ? (Math.round(bytes / 1e5) / 10) + ' MB' : bytes >= 1e3 ? Math.round(bytes / 1e3) + ' KB' : bytes + ' bytes';
 const shortModel = id => String(id || '').split('/').filter(Boolean).pop() || '';
 const runtimeLabel = runtime => ({ mlx:'MLX on this Mac', ollama:'Ollama on this Mac' })[runtime] || 'On this Mac';
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -330,8 +337,15 @@ function popup(button, panel, { menu = false } = {}) {
 export function conversationWorkspace(
   api,
   {
+    // A monthly question with a CSV: returns the review card's element (the
+    // CSV trends engine) to show inline, or nothing for the older contract.
     onMonthlyReport,
-    openCsvTrends,
+    // Make this a reusable model: returns the tool-build card for a CSV and a
+    // repeatable reporting request (features.reusableTools).
+    onReusableModel = null,
+    canBuildTools = () => false,
+    // A card in the chat that must not be dropped yet (a tool build running).
+    flowLocked = () => false,
     canChat = () => false,
     canUseSalesCsv = () => true,
     canReviewCsv = () => Boolean(onMonthlyReport),
@@ -364,7 +378,7 @@ export function conversationWorkspace(
 
   // ── Composer ────────────────────────────────────────────────────────────
   const file = el('input', { type: 'file', accept: '.csv,text/csv', 'aria-label': 'CSV file', class: 'sr-only', tabindex: '-1' });
-  const attachment = el('button', { type: 'button', class: 'chat-file composer-option', role: 'menuitem' }, el('span', {}, 'Attach a CSV'));
+  const attachment = el('button', { type: 'button', class: 'chat-file composer-option', role: 'menuitem' }, el('span', {}, 'Attach file'));
   // Private chat is a checkable menu item; the choice is kept in privateChoice.
   let privateChoice = false;
   const privacyItem = el('button', { type: 'button', role: 'menuitemcheckbox', 'aria-checked': 'false', id: 'private-chat-' + uid, class: 'composer-option chat-privacy' },
@@ -375,8 +389,15 @@ export function conversationWorkspace(
     'aria-haspopup': 'menu', 'aria-expanded': 'false', 'aria-controls': plusMenu.id }, chatIcons.plus());
   const plusPopup = popup(plus, plusMenu, { menu: true });
   attachment.addEventListener('click', () => { plusPopup.close(); file.click(); });
-  const fileChip = el('button', { type: 'button', class: 'composer-chip', hidden: true });
-  fileChip.addEventListener('click', () => { file.value = ''; file.dispatchEvent(new (file.ownerDocument.defaultView?.Event || Event)('change')); prompt.focus(); });
+  // The attached file as a chip: icon, name, size or state, and remove (×).
+  // It uploads to this Mac as soon as it is chosen.
+  const chipName = el('span', { class: 'file-chip-name' });
+  const chipMeta = el('small', { class: 'file-chip-meta' });
+  const chipRemove = el('button', { type: 'button', class: 'file-chip-remove' }, chatIcons.close());
+  const fileChip = el('div', { class: 'composer-chip file-chip', hidden: true, title: ATTACH_NOTE },
+    el('span', { class: 'file-chip-icon', 'aria-hidden': 'true' }, chatIcons.file()), el('span', { class: 'file-chip-text' }, chipName, chipMeta), chipRemove);
+  chipRemove.addEventListener('click', () => { clearAttachment(); prompt.focus(); });
+  const fileNote = el('p', { class: 'composer-file-note', hidden: true }, ATTACH_NOTE);
   const privateChip = el('button', { type: 'button', class: 'composer-chip', hidden: true, 'aria-label': 'Private chat on. Turn off' }, 'Private', chatIcons.close());
   privateChip.addEventListener('click', () => { privateChoice = false; controls(); prompt.focus(); });
   privacyItem.addEventListener('click', () => { if (privacyItem.disabled) return; privateChoice = !privateChoice; controls(); });
@@ -385,6 +406,7 @@ export function conversationWorkspace(
   const original = el('details', { class: 'chat-original' }, originalLabel, incoming);
   const autoMode = el('button', { type: 'button', class: 'composer-chip', hidden: true });
   const chips = el('div', { class: 'composer-chips' }, autoMode, fileChip, privateChip);
+  const dropOverlay = el('div', { class: 'chat-drop', hidden: true, 'aria-hidden': 'true' }, el('span', {}, chatIcons.file(), 'Drop to attach'));
   const source = el('p', { class: 'muted chat-source', hidden: true });
   const prompt = el('textarea', {
     required: true,
@@ -396,7 +418,7 @@ export function conversationWorkspace(
   const sendLabel = el('span', { class: 'sr-only' }, 'Send');
   const send = el('button', { type: 'submit', class: 'primary composer-send' }, chatIcons.send(), sendLabel);
   send.title = 'Enter to send · Shift+Enter for a new line';
-  const form = el('form', { class: 'chat-composer' }, chips, original, prompt,
+  const form = el('form', { class: 'chat-composer' }, chips, fileNote, original, prompt,
     el('div', { class: 'composer-toolbar' }, el('div', { class: 'composer-add' }, plus, plusMenu), file, send));
   const submitForm = () => typeof form.requestSubmit === 'function'
     ? form.requestSubmit()
@@ -571,7 +593,7 @@ export function conversationWorkspace(
   let chosen = null;
   const choices = [
     { kind: 'email', title: 'Write an email', placeholder: 'Who are you writing to, and what should the email say?', available: canDraftEmail },
-    { kind: null, title: 'Analyse a spreadsheet', available: () => Boolean(openCsvTrends) && canReviewCsv(), run: () => openCsvTrends?.() },
+    { kind: null, title: 'Analyse a spreadsheet', available: () => canUseSalesCsv() || canReviewCsv(), run: () => startWithFile('Ask about your file, such as “monthly totals of hours”.') },
     { kind: 'general', title: 'Fix my code', placeholder: 'Paste the code and say what goes wrong.', available: canChat },
     { kind: 'general', title: 'Explain something', placeholder: 'What would you like explained?', available: canChat },
     { kind: 'research', title: 'Research a question', placeholder: 'What should Local Lab look up in public sources?', available: canResearch },
@@ -641,6 +663,9 @@ export function conversationWorkspace(
   const notice = el('div', { class: 'chat-notice', 'data-kind': 'info', 'data-empty': 'true' },
     el('span', { class: 'chat-mark', 'aria-hidden': 'true' }), status, el('div', { class: 'chat-notice-actions' }, stop, retry));
   const tail = el('div', { class: 'chat-tail' }, pending, tailReady, setupCard, lookupCard, notice);
+  // Files in chat (redesign phase 4): a monthly report review or a tool build
+  // runs as an inline card under the question that started it.
+  const flowSlot = el('div', { class: 'chat-flow', hidden: true });
   const content = el(
     'div',
     { class: 'chat-main' },
@@ -648,9 +673,10 @@ export function conversationWorkspace(
     drawer,
     landing,
     turns,
+    flowSlot,
     tail,
   );
-  const element = el('section', {class:'conversation-workspace', 'data-new':'true'}, content, dock, starters);
+  const element = el('section', {class:'conversation-workspace', 'data-new':'true'}, content, dock, starters, dropOverlay);
   const drafts = new Map(), submissions = new Map(), ratings = new Map();
   let workspaceEpoch = 0;
   let id,
@@ -666,7 +692,10 @@ export function conversationWorkspace(
     version = 0,
     shownCount = -1,
     snapshot,
-    replay;
+    replay,
+    attached = null,
+    attachSeq = 0,
+    flow = null;
   const setStatus = (text, kind = 'info') => {
     noticeKind = kind;
     if (status.textContent !== text) status.textContent = text;
@@ -679,7 +708,7 @@ export function conversationWorkspace(
     if (chosenModel) return chosenModel.recipeKind || 'general';
     if (profiles.selected())return profiles.selected().kind==='image'?'image':'general';
     if (selectedGuide) return selectedGuide.kind;
-    if (dataset || file.files?.[0]) return null;
+    if (dataset || attached || chosenFile()) return null;
     if (chosen?.available()) return chosen.kind;
     if (canDraftEmail() && incoming.value?.trim()) return 'email';
     return conversationKind(request, {
@@ -727,6 +756,7 @@ export function conversationWorkspace(
   }
 
   function chatTitleText() {
+    if (flow) return flow.title || flow.request || 'New chat';
     const text = task?.request?.trim() || task?.turns?.[0]?.request || submissions.get(id)?.payload.request || job?.payload?.request || '';
     return text.replace(/\s+/g, ' ').trim() || (task ? conversationTitle(task.recipeKind) : 'New chat');
   }
@@ -820,7 +850,7 @@ export function conversationWorkspace(
     }
     tuner.update(task?.personalProfile?null:task, working);
     settings.update(personalChats() ? task : null, working);
-    const isNew = !task && !job && !id;
+    const isNew = !task && !job && !id && !flow;
     // Private chat is chosen before the first message (composer + menu) and
     // shown, not changed, once the chat exists (••• menu).
     privacyItem.hidden = !personalChats() || !isNew; privacyItem.disabled = working;
@@ -841,7 +871,7 @@ export function conversationWorkspace(
       modelChoice.replaceChildren(el('span', {}, 'New chat in '), el('strong', {}, chosenModel.name));
     }
     privateChip.hidden = !personalChats() || !privateChoice || !isNew;
-    const idle = !(task || job || working || chosen || approval || prompt.value || incoming.value || file.files?.length);
+    const idle = !(task || job || flow || working || chosen || approval || prompt.value || incoming.value || attached || chosenFile());
     element.dataset.new = String(isNew);
     element.dataset.idle = String(idle);
     // The h1 moves between the landing and the header.
@@ -859,11 +889,18 @@ export function conversationWorkspace(
     for (const node of [savedGuides, selectedGuideLabel]) if (node.parentElement !== landing) landing.append(node);
     if (isNew) { drawer.hidden = true; menuPopup.close(); modelPopup.close(); }
     renderModel();
-    const fileName = file.files?.[0]?.name || '';
-    fileChip.hidden = !fileName;
-    if (fileName) {
-      fileChip.replaceChildren(el('span', {}, fileName), chatIcons.close());
-      fileChip.setAttribute('aria-label', 'Remove ' + fileName);
+    const legacy = attached ? null : chosenFile();
+    const current = attached || (legacy ? { name: legacy.name, size: legacy.size, state: 'chosen' } : null);
+    fileChip.hidden = fileNote.hidden = !current;
+    if (current) {
+      fileChip.dataset.state = current.state;
+      if (chipName.textContent !== current.name) chipName.textContent = current.name;
+      const meta = current.state === 'uploading' ? 'Uploading…' : current.state === 'error' ? 'Couldn’t attach' : fileSize(current.size);
+      if (chipMeta.textContent !== meta) chipMeta.textContent = meta;
+      chipRemove.setAttribute('aria-label', 'Remove ' + current.name);
+      chipRemove.disabled = working;
+      fileNote.textContent = current.state === 'error' ? current.error : ATTACH_NOTE;
+      fileNote.dataset.state = current.state === 'error' ? 'error' : '';
     }
     let shownStarters = 0;
     for (const choice of choices) {
@@ -897,7 +934,7 @@ export function conversationWorkspace(
     prompt.readOnly = working;
     file.disabled = incoming.disabled = working;
     // A pending download or lookup is approved on its card, never by Send.
-    send.disabled = working || approval || Boolean(lookupPending && chatFactCheck(lookupPending)) || !(prompt.value || '').trim();
+    send.disabled = working || approval || Boolean(lookupPending && chatFactCheck(lookupPending)) || !(prompt.value || '').trim() || attached?.state === 'uploading';
     incoming.readOnly = Boolean(task && task.request !== '');
     const kind = requestKind(prompt.value || '');
     autoMode.hidden = !chosen || Boolean(task || job);
@@ -907,7 +944,7 @@ export function conversationWorkspace(
       autoMode.setAttribute('aria-label', 'Use automatic task selection instead of ' + chosen.title);
     }
     original.hidden = !canDraftEmail() || (task && task.request !== '' ? !task.incoming : kind !== 'email');
-    attachment.hidden = Boolean(task || chosen) || !(canUseSalesCsv() || canReviewCsv());
+    attachment.hidden = Boolean(task || (chosen && chosen.kind !== null)) || !canAttach();
     attachment.disabled = working;
     plus.hidden = attachment.hidden && privacyItem.hidden;
     if (plus.hidden) plusPopup.close();
@@ -947,6 +984,8 @@ export function conversationWorkspace(
     showPlan(null);
     shownCount = -1;
     file.value = '';
+    attached = null; attachSeq++;
+    clearFlow();
     prompt.value = '';
     prompt.placeholder = firstQuestion;
     incoming.value = '';
@@ -1069,7 +1108,14 @@ export function conversationWorkspace(
         if (trip) body.append(tripView(turn.answer));
         else if (turn.answer.kind === 'research') body.append(researchView(turn.answer));
         else if (image) body.append(pictureView(api, record.id, turn));
-        else {
+        else if (record.recipeKind == null && Array.isArray(turn.answer.leaders) && turn.answer.leaders.length) {
+          // A CSV answer with a table: a result card in the chat.
+          const card = salesResultCard(turn.answer, { actions: [
+            { id: 'save-model', label: 'Save as a model', primary: true, hidden: !onReusableModel || !canBuildTools(), run: (button, view) => saveAsModel(record, view) },
+            { id: 'download-csv', label: 'Download CSV', run: (button, view) => view.setStatus(view.download() ? 'Downloaded the table as CSV.' : 'Downloading is not available here. Select the table to copy it.') },
+          ] });
+          body.append(card ? card.element : el('p', { class: 'chat-answer' }, turn.answer.text));
+        } else {
           answer = el('p', { class: 'chat-answer' }, turn.answer.text);
           body.append(answer);
         }
@@ -1208,6 +1254,15 @@ export function conversationWorkspace(
     }
     controls();
   }
+  // Save as a model from a CSV answer: the same reusable tool build, started
+  // from this chat's file and first question.
+  function saveAsModel(record, view) {
+    if (submitting || active(job)) { view.setStatus('Wait for the reply to finish first.'); return; }
+    const source = snapshot?.datasets?.find(item => item?.id === record.datasetId) || null;
+    const request = record.request || record.turns?.[0]?.request || 'Sales reporting from my CSV';
+    const card = onReusableModel?.(source, request, { name: record.filename || source.name });
+    if (card && typeof card === 'object' && 'nodeType' in card) showFlow({ request, title: request, attachment: { name: record.filename || source.name }, card });
+  }
   function saveDraft() {
     if (id && !active(job) && !submitting) drafts.set(id, {prompt:prompt.value, incoming:incoming.value});
   }
@@ -1260,12 +1315,118 @@ export function conversationWorkspace(
     const picked = { id: task.writingStyle.id || task.id, kind: task.recipeKind, label: task.writingStyle.text.slice(0,80) };
     reset(); selectedGuide = picked; controls(); prompt.focus();
   });
-  file.addEventListener('change', () => {
-    dataset = replay = null;
-    approval = false;
+  file.addEventListener('change', () => { clearedFiles = null; attach(file.files?.[0] || null); });
+  // ── Attachments ──────────────────────────────────────────────────────────
+  // CSV is the file type conversations read today. Other files get a chip in
+  // its error state with a plain reason, and are never uploaded.
+  function canAttach() { return canUseSalesCsv() || canReviewCsv(); }
+  // A file chosen in the input but not attached (older hosts that set files
+  // without a change event). Removed files stay removed even where clearing
+  // the input's value does not clear its file list.
+  let clearedFiles = null;
+  function chosenFile() { return file.files?.length && file.files !== clearedFiles ? file.files[0] : null; }
+  function clearAttachment() {
+    attachSeq++; attached = null; clearedFiles = file.files || null; file.value = '';
+    dataset = replay = null; approval = false; approvalInfo = null; preview = null;
+    setStatus(''); controls();
+  }
+  function attach(picked) {
+    if (!picked) { clearAttachment(); return; }
+    dataset = replay = null; approval = false; approvalInfo = null; preview = null;
     setStatus('');
+    const seq = ++attachSeq;
+    const item = attached = { file: picked, name: String(picked.name || 'file'), size: picked.size, state: 'uploading', seq };
+    const refuse = message => { item.state = 'error'; item.error = message; setStatus(message, 'error'); controls(); };
+    if (!/\.csv$/i.test(item.name)) return refuse('This chat reads CSV files. PDFs, documents and images aren’t supported by this companion yet.');
+    if (picked.size === 0) return refuse('This file is empty.');
     controls();
+    item.upload = (async () => {
+      try {
+        const uploaded = await api.upload(picked, { trend: true });
+        if (attached?.seq !== seq) return null;
+        if (!uploaded || !uploaded.id) throw Error('The companion did not accept this file.');
+        item.state = 'ready'; item.dataset = uploaded;
+        if (Number.isFinite(uploaded.rows)) item.rows = uploaded.rows;
+        controls();
+        return uploaded;
+      } catch (error) {
+        if (attached?.seq === seq) refuse(error.message);
+        return null;
+      }
+    })();
+  }
+  // Files dropped or pasted: one at a time, into a new chat.
+  function takeFiles(list, how) {
+    const files = [...(list || [])];
+    if (!files.length) return false;
+    if (!canAttach()) { setStatus('This companion does not read files in chats.', 'error'); controls(); return true; }
+    if (files.length > 1) { setStatus('Attach one file at a time.', 'error'); controls(); return true; }
+    if (submitting || active(job)) { setStatus('Wait for the reply, then attach the file.', 'error'); controls(); return true; }
+    if (task || flow) {
+      if (flow && flowLocked()) { setStatus('Wait for the model to finish, or stop it, before starting another chat.', 'error'); controls(); return true; }
+      const draft = prompt.value;
+      newChat(); prompt.value = draft;
+      setStatus('Started a new chat for ' + files[0].name + '.');
+    }
+    attach(files[0]);
+    if (how === 'drop') prompt.focus();
+    return true;
+  }
+  function startWithFile(placeholder) {
+    chosen = null; prompt.placeholder = placeholder; setStatus(''); controls();
+    file.click(); prompt.focus();
+  }
+  const hasFiles = event => [...(event.dataTransfer?.types || [])].includes('Files');
+  let dragDepth = 0;
+  element.addEventListener('dragenter', event => {
+    if (!hasFiles(event)) return;
+    event.preventDefault(); dragDepth++;
+    dropOverlay.hidden = false;
   });
+  element.addEventListener('dragover', event => {
+    if (!hasFiles(event)) return;
+    event.preventDefault();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
+    dropOverlay.hidden = false;
+  });
+  element.addEventListener('dragleave', event => {
+    if (!hasFiles(event)) return;
+    dragDepth = Math.max(0, dragDepth - 1);
+    if (!dragDepth || !element.contains(event.relatedTarget)) { dragDepth = 0; dropOverlay.hidden = true; }
+  });
+  element.addEventListener('drop', event => {
+    dragDepth = 0; dropOverlay.hidden = true;
+    if (!event.dataTransfer?.files?.length) return;
+    event.preventDefault();
+    takeFiles(event.dataTransfer.files, 'drop');
+  });
+  prompt.addEventListener('paste', event => {
+    const files = event.clipboardData?.files;
+    if (files?.length && takeFiles(files, 'paste')) event.preventDefault();
+  });
+  // ── Inline cards for files (monthly review, reusable model) ─────────────
+  function clearFlow() {
+    if (!flow) return;
+    flow = null;
+    flowSlot.replaceChildren(); flowSlot.hidden = true;
+  }
+  /**
+   * Show a card under the question that started it, as a chat of its own
+   * (a monthly report or a tool build is a task, not a conversation).
+   * @param {{request: string, title?: string, attachment?: {name: string, size?: number}|null, card: Node}} input
+   */
+  function showFlow({ request = '', title = '', attachment: item = null, card }) {
+    if (task?.id) onChatSelected(null);
+    saveDraft(); reset();
+    flow = { request, title };
+    const bubble = el('div', { class: 'chat-user' },
+      item ? el('p', { class: 'chat-attachment', title: ATTACH_NOTE }, el('span', { 'aria-hidden': 'true' }, chatIcons.file()), el('span', {}, item.name), item.size ? el('small', {}, fileSize(item.size)) : null) : null,
+      request ? el('p', { class: 'chat-question chat-bubble' }, request) : null);
+    flowSlot.replaceChildren(el('article', { class: 'chat-turn chat-flow-turn' }, bubble,
+      el('div', { class: 'chat-reply' }, el('span', { class: 'chat-mark', 'aria-hidden': 'true' }), el('div', { class: 'chat-reply-body' }, card))));
+    flowSlot.hidden = false;
+    controls();
+  }
   for (const field of [prompt, incoming])
     field.addEventListener('input', () => {
       approval = false;
@@ -1332,8 +1493,17 @@ export function conversationWorkspace(
     tuningAction = null;
     if (!tuning && ['tune','restore-base'].includes(replay?.mode)) replay = null;
     if (submitting || active(job) || (!tuning && !prompt.value.trim())) return;
-    const stamp = version, scope = workspaceEpoch,
-      request = tuning ? (tuning.mode === 'tune' ? 'Test and tune the model with my examples.' : 'Use the original model for this conversation.') : prompt.value.trim();
+    // A message sent from under an inline card starts a new chat; the card stays
+    // reachable from Models. A running tool build keeps its card.
+    if (flow) {
+      if (flowLocked()) { setStatus('Wait for the model to finish, or stop it, before starting another chat.', 'error'); controls(); return; }
+      clearFlow();
+    }
+    const request = tuning ? (tuning.mode === 'tune' ? 'Test and tune the model with my examples.' : 'Use the original model for this conversation.') : prompt.value.trim();
+    // An edited message is a new request: the earlier payload (and any download
+    // consent it carried) is dropped, even where no plan preview tracked it.
+    if (!tuning && replay && replay.request !== request) { replay = preview = approvalInfo = null; approval = false; }
+    const stamp = version, scope = workspaceEpoch;
     // A pending download is approved only on its card.
     if (approval && granted !== 'setup' && !tuning) { approve.focus(); return; }
     submitting = true;
@@ -1360,7 +1530,8 @@ export function conversationWorkspace(
         if (granted !== 'lookup') { submitting = false; controls(); lookupConfirm.focus(); return; }
         lookupPending = null;
       }
-      if (!kind && !task && !dataset && !file.files?.[0]) {
+      if (attached?.state === 'error') throw Error(attached.error);
+      if (!kind && !task && !dataset && !attached && !chosenFile()) {
         const available = choices.filter(choice => choice.kind && choice.available()).map(choice => choice.title.toLowerCase());
         if (canUseSalesCsv() || canReviewCsv()) available.push('attach a CSV');
         throw Error(available.length ? 'This companion can help you ' + new Intl.ListFormat('en', {type:'disjunction'}).format([...new Set(available)]) + '.' : 'Connect a companion that supports conversations.');
@@ -1370,12 +1541,14 @@ export function conversationWorkspace(
         !task &&
         onMonthlyReport && canReviewCsv() &&
         /\b(monthly|(?:by|each|every|per) month|month[- ](?:to|over)[- ]month)\b/i.test(request);
-      if (!kind && !monthly && !task && !canUseSalesCsv())
+      // A repeatable reporting job with a CSV: Make this a reusable model.
+      const reusable = !kind && !task && !monthly && Boolean(onReusableModel) && canBuildTools() && REPEATABLE_REPORT.test(request);
+      if (!kind && !monthly && !reusable && !task && !canUseSalesCsv())
         throw Error('This companion can use a CSV for a monthly report. Ask for totals by month.');
       if (preview && (preview.request !== request || preview.kind !== kind)) {
         preview = null; approval = false; replay = null;
       }
-      if (!lookup && !monthly && (!task?.prepared || task.reviewRestoredModel || task.weightsReleased || kind === 'image' || (task.taskPlan && task.status === 'failed')) && !approval && !replay) {
+      if (!lookup && !monthly && !reusable && (!task?.prepared || task.reviewRestoredModel || task.weightsReleased || kind === 'image' || (task.taskPlan && task.status === 'failed')) && !approval && !replay) {
         setStatus('Getting the model ready…', 'progress');
         const setup = canPlanTasks()
           ? await api.post('/api/conversations/plan', { kind, request, instantReplyVersion:1, ...(!task && profiles.selected()?{profileId:profiles.selected().id}:{}), ...(!task && chosenModel?.kind === 'profile' ? { profileId: chosenModel.profileId } : {}), ...(task ? { taskId: task.id } : {}),
@@ -1394,16 +1567,40 @@ export function conversationWorkspace(
         }
       }
       if (!kind && !task && !dataset) {
-        if (!file.files?.[0] || !/\.csv$/i.test(file.files[0].name))
-          throw Error('Attach a CSV file.');
-        setStatus('Reading the CSV on this Mac…', 'progress');
-        const imported = await api.upload(file.files[0], { trend: true });
-        if (stamp !== version) return;
-        dataset = imported;
+        if (attached) {
+          if (attached.state === 'uploading') setStatus('Reading the CSV on this Mac…', 'progress');
+          const ready = attached.state === 'ready' ? attached.dataset : await attached.upload;
+          if (stamp !== version) return;
+          if (!ready) throw Error(attached?.error || 'The file could not be attached. Remove it and try again.');
+          dataset = ready;
+        } else {
+          if (!chosenFile() || !/\.csv$/i.test(chosenFile().name))
+            throw Error('Attach a CSV file.');
+          setStatus('Reading the CSV on this Mac…', 'progress');
+          const imported = await api.upload(chosenFile(), { trend: true });
+          if (stamp !== version) return;
+          dataset = imported;
+        }
       }
+      const source = attached ? { name: attached.name, size: attached.size } : chosenFile() ? { name: chosenFile().name, size: chosenFile().size } : null;
       if (monthly) {
-        onMonthlyReport(dataset, request, file.files);
-        reset();
+        const card = onMonthlyReport(dataset, request, attached ? [attached.file] : file.files, source);
+        if (card && typeof card === 'object' && 'nodeType' in card) showFlow({ request, title: request, attachment: source, card });
+        else reset();
+        return;
+      }
+      if (reusable) {
+        // A reusable sales model needs typed columns (numbers as numbers); the
+        // chat import keeps text, so the same file is read once more for it.
+        let typed = dataset;
+        if (attached?.file && dataset?.columns?.every(column => column.type === 'VARCHAR')) {
+          setStatus('Reading the CSV on this Mac…', 'progress');
+          typed = await api.upload(attached.file);
+          if (stamp !== version) return;
+        }
+        const card = onReusableModel(typed, request, source);
+        if (card && typeof card === 'object' && 'nodeType' in card) showFlow({ request, title: request, attachment: source, card });
+        else reset();
         return;
       }
       id ??= crypto.randomUUID();
@@ -1477,7 +1674,8 @@ export function conversationWorkspace(
   });
   controls();
   return { element, content, banners, reset:resetWorkspace, newChat, selectChat, observe, open, openChatSettings: openDrawer,
-    refreshCapabilities: controls, current: () => id ?? null, chosenModel: () => chosenModel };
+    refreshCapabilities: controls, current: () => id ?? null, chosenModel: () => chosenModel,
+    showFlow, inFlow: () => Boolean(flow), attach, startWithFile };
 }
 
 export { conversationWorkspace as salesConversation };

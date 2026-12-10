@@ -1,42 +1,46 @@
 import { element as el } from './dashboard.js';
 import { icons } from './sidebar.js';
 import { lastUsedLabel } from './models-index.js';
-import { deleteConfirm, formatBytes, statusLabel, canStartChat, openLabel as recordOpenLabel } from './model-page.js';
+import { deleteConfirm, formatBytes, sizeOnMac, statusLabel, canStartChat, openLabel as recordOpenLabel } from './model-page.js';
 
-const legacyOpenLabel = model => model.kind === 'tool' ? 'Open tool' : model.kind === 'report' ? 'Use report'
+const legacyOpenLabel = model => model.kind === 'tool' ? 'Open tool' : model.kind === 'report' ? 'Run on a new file'
   : model.chatCount ? 'Open latest chat' : null;
 const iconFor = kind => (kind === 'report' ? icons.report : kind === 'tool' ? icons.tool : icons.model)();
 
 /**
- * The Models page: a storage bar, one card per model, or a plain empty state.
+ * The Models page: a storage bar, one card per model, or a plain empty state,
+ * then "Other saved work": one-off dashboards, documents, answers and
+ * monthly reports that are neither a model nor a chat.
  * With model records (features.modelLifecycle) each card offers New chat,
  * Save and Delete, and Delete confirms inside the card. Without them, cards
  * open the model's tool, report or latest chat as before.
+ * New models start in a chat (redesign phase 4): the page has no separate
+ * tool or report builders.
  */
-export function modelsPage({ api = null, onOpenModel = () => {}, onNewChat = () => {}, onCreateTool = null, onMonthlyReport = null,
+export function modelsPage({ api = null, onOpenModel = () => {}, onNewChat = () => {}, onOpenWork = () => {},
   onDeleted = () => {}, onChanged = () => {}, now = () => Date.now() } = {}) {
-  const createTool = el('button', {type:'button', class:'secondary', onClick:() => onCreateTool?.()}, 'Create a tool');
-  const monthly = el('button', {type:'button', class:'secondary', onClick:() => onMonthlyReport?.()}, 'Monthly CSV report');
-  const actions = el('div', {class:'models-actions'}, createTool, monthly);
   const storageText = el('p', {class:'models-storage-text'});
   const storageFill = el('span', {class:'models-storage-fill'});
   const storageBar = el('section', {class:'models-storage', 'aria-label':'Storage on this Mac', hidden:true},
     el('span', {class:'models-storage-track', 'aria-hidden':'true'}, storageFill), storageText);
-  const showAll = el('button', {type:'button', class:'text-button', onClick:() => { filter = null; render(true); }}, 'Show all models');
-  const filterNote = el('p', {class:'models-filter', role:'status', hidden:true}, el('span', {}, 'Showing models that are not saved'), showAll);
+  const showAll = el('button', {type:'button', class:'text-button', onClick:() => { filter = null; render(true); status.textContent = 'Showing all models.'; }}, 'Show all models');
+  const filterNote = el('p', {class:'models-filter', hidden:true}, el('span', {}, 'Showing models that are not saved'), showAll);
   const grid = el('ul', {class:'model-grid', role:'list'});
-  const emptyCreate = el('button', {type:'button', class:'primary', onClick:() => onCreateTool?.()}, 'Create a tool');
-  const emptyMonthly = el('button', {type:'button', class:'secondary', onClick:() => onMonthlyReport?.()}, 'Monthly CSV report');
+  const startChat = el('button', {type:'button', class:'primary', onClick:() => onNewChat(null)}, 'Start a chat');
   const empty = el('section', {class:'models-empty', hidden:true, 'aria-labelledby':'models-empty-title'},
     el('span', {class:'models-empty-icon', 'aria-hidden':'true'}, icons.model()),
     el('h2', {id:'models-empty-title'}, 'No models yet'),
-    el('p', {}, 'A model is made for one job, like drafting email replies or a monthly sales report. It runs on this Mac and keeps its chats together.'),
-    el('div', {class:'models-actions'}, emptyCreate, emptyMonthly));
+    el('p', {}, 'A model is made for one job, like drafting email replies or a monthly sales report. Describe the job in a chat, attach a file if it needs one, and Local Lab makes the model on this Mac.'),
+    el('div', {class:'models-actions'}, startChat));
+  const workList = el('ul', {class:'other-work-list', id:'other-work-list', role:'list'});
+  const work = el('section', {class:'other-work', hidden:true, 'aria-labelledby':'other-work-title'},
+    el('h2', {id:'other-work-title'}, 'Other saved work'),
+    el('p', {class:'heading-note'}, 'One-off results that are not a model or a chat.'), workList);
   const status = el('p', {class:'models-status', role:'status'});
   const element = el('div', {class:'models-page'},
     el('header', {class:'models-header'}, el('div', {}, el('h1', {id:'models-heading'}, 'Models'),
-      el('p', {class:'heading-note'}, 'Models made for your work. They run on this Mac.')), actions),
-    storageBar, filterNote, status, grid, empty);
+      el('p', {class:'heading-note'}, 'Models made for your work. They run on this Mac.'))),
+    storageBar, filterNote, status, grid, empty, work);
   let signature = '', latest = new Map(), shown = [], options = {}, filter = null;
   const confirming = new Map();
 
@@ -54,18 +58,21 @@ export function modelsPage({ api = null, onOpenModel = () => {}, onNewChat = () 
     const record = model.record;
     const open = el('button', {type:'button', class:'model-card-open', onClick:() => onOpenModel(latest.get(model.key) || model)}, model.name);
     const meta = [lastUsedLabel(record.lastUsedAt, now()), model.chatCount === 1 ? '1 chat' : `${model.chatCount} chats`,
-      Number.isFinite(record.sizeBytes) ? formatBytes(record.sizeBytes) + ' on this Mac' : null].filter(Boolean);
+      sizeOnMac(record.sizeBytes)].filter(Boolean);
     const buttons = [];
-    if (canStartChat(record)) buttons.push(el('button', {type:'button', class:'secondary', 'aria-label':'New chat in ' + model.name, onClick:() => onNewChat(record)}, 'New chat'));
-    else if (recordOpenLabel(record)) buttons.push(el('button', {type:'button', class:'secondary', 'aria-label':recordOpenLabel(record) + ' · ' + model.name, onClick:() => onOpenModel(latest.get(model.key) || model)}, recordOpenLabel(record)));
-    if (record.status === 'in-use') buttons.push(el('button', {type:'button', class:'secondary', 'aria-label':'Save ' + model.name, onClick:event => save(record, event.currentTarget)}, 'Save'));
-    const remove = el('button', {type:'button', class:'text-button danger-text', 'aria-label':'Delete ' + model.name}, 'Delete');
+    const deleting = record.status === 'deleting';
+    if (!deleting && canStartChat(record)) buttons.push(el('button', {type:'button', class:'secondary', 'aria-label':'New chat in ' + model.name, onClick:() => onNewChat(record)}, 'New chat'));
+    else if (!deleting && recordOpenLabel(record)) buttons.push(el('button', {type:'button', class:'secondary', 'aria-label':recordOpenLabel(record) + ' · ' + model.name, onClick:() => onOpenModel(latest.get(model.key) || model)}, recordOpenLabel(record)));
+    if (!deleting && record.status === 'in-use') buttons.push(el('button', {type:'button', class:'secondary', 'aria-label':'Save ' + model.name, onClick:event => save(record, event.currentTarget)}, 'Save'));
+    const remove = deleting
+      ? el('button', {type:'button', class:'secondary', 'aria-label':'Resume deleting ' + model.name}, 'Resume')
+      : el('button', {type:'button', class:'text-button danger-text', 'aria-label':'Delete ' + model.name}, 'Delete');
     buttons.push(remove);
     const slot = el('div', {class:'model-card-confirm'});
     const card = el('li', {class:'model-card', 'data-model-key':model.key, 'data-model-id':record.id, 'data-kind':model.kind, 'data-status':record.status},
       el('div', {class:'model-card-head'},
         el('span', {class:'model-card-icon', 'aria-hidden':'true'}, iconFor(model.kind)),
-        el('div', {}, el('h2', {}, open), el('p', {class:'model-card-kind'}, model.kindLabel + ' · ' + statusLabel(record.status)))),
+        el('div', {}, el('h2', {}, open), el('p', {class:'model-card-kind'}, deleting ? statusLabel(record.status) : model.kindLabel + ' · ' + statusLabel(record.status)))),
       record.purpose ? el('p', {class:'model-card-description'}, record.purpose) : null,
       el('p', {class:'model-card-meta'}, ...meta.flatMap((item, index) => index ? [el('span', {'aria-hidden':'true'}, '·'), el('span', {}, item)] : [el('span', {}, item)])),
       el('div', {class:'model-card-actions'}, ...buttons), slot);
@@ -91,16 +98,14 @@ export function modelsPage({ api = null, onOpenModel = () => {}, onNewChat = () 
   function render(force = false) {
     const lifecycle = Boolean(options.lifecycle);
     const visible = filter === 'unsaved' ? shown.filter(model => model.record?.status === 'in-use') : shown;
-    const next = JSON.stringify([lifecycle, filter, options.canCreateTool, options.canMonthlyReport, options.storage, visible.map(model =>
+    const next = JSON.stringify([lifecycle, filter, options.storage, options.work, visible.map(model =>
       [model.key, model.name, model.kind, model.description, model.chatCount, lastUsedLabel(model.lastUsed, now()), model.record?.status, model.record?.sizeBytes, model.record?.purpose])]);
     // Polls arrive every few seconds; rebuild only when what is shown changes,
     // so a focused card button keeps focus. An open delete step is never rebuilt away.
     if (next === signature && !force) return;
     if (confirming.size && !force && visible.some(model => confirming.has(model.record?.id))) return;
     signature = next; confirming.clear();
-    createTool.hidden = emptyCreate.hidden = !onCreateTool || !options.canCreateTool;
-    monthly.hidden = emptyMonthly.hidden = !onMonthlyReport || !options.canMonthlyReport;
-    actions.hidden = !shown.length || (createTool.hidden && monthly.hidden);
+    startChat.hidden = options.canChat === false;
     const storage = options.storage;
     storageBar.hidden = !lifecycle || !storage || !Number.isFinite(storage.usedBytes);
     if (!storageBar.hidden) {
@@ -113,19 +118,31 @@ export function modelsPage({ api = null, onOpenModel = () => {}, onNewChat = () 
     grid.replaceChildren(...visible.map(model => lifecycle && model.record ? recordCard(model) : legacyCard(model)));
     grid.hidden = !visible.length;
     empty.hidden = shown.length > 0;
+    const items = filter ? [] : options.work || [];
+    workList.replaceChildren(...items.map(workRow));
+    work.hidden = !items.length;
     if (filter === 'unsaved' && !visible.length) status.textContent = 'Every model is saved.';
+  }
+  function workRow(item) {
+    return el('li', {class:'other-work-row', 'data-task-id':item.id, 'data-kind':item.kind},
+      el('span', {class:'task-icon', 'data-kind':item.icon || item.kind, 'aria-hidden':'true'}),
+      el('div', {}, el('h3', {}, item.title), el('p', {}, item.detail)),
+      el('button', {type:'button', class:'secondary', 'aria-label':'Open ' + item.title, onClick:() => onOpenWork(item)}, 'Open'));
   }
   /**
    * @param models index models (from buildModelsIndex / indexFromRecords)
-   * @param {{canCreateTool?, canMonthlyReport?, lifecycle?, storage?}} next
+   * @param {{lifecycle?, storage?, canChat?, work?: {id,title,detail,kind,icon}[]}} next
    */
   function update(models = [], next = {}) {
-    options = { canCreateTool: true, canMonthlyReport: true, ...next };
+    options = { ...next };
     shown = models;
     latest = new Map(models.map(model => [model.key, model]));
     render();
   }
-  function setFilter(next) { filter = next === 'unsaved' ? 'unsaved' : null; render(true); }
+  function setFilter(next) {
+    filter = next === 'unsaved' ? 'unsaved' : null; render(true);
+    if (filter) status.textContent = 'Showing models that are not saved.';
+  }
   update([]);
   return { element, update, setFilter, filter: () => filter, status };
 }

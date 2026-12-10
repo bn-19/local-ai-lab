@@ -1,6 +1,7 @@
 import {restoreAccount} from './account-return.js';
 import {conversationTitle,conversationWorkspace} from './conversation.js';
-import {trendWorkspace} from './trends.js';
+import {trendWorkspace,trendResultView} from './trends.js';
+import {trendResultCard} from './result-card.js';
 import {toolBuilderView,savedToolView,savedBuildSetup} from './tools.js';
 import {toolBuildView} from './tool-build.js';
 import {accountWorkspace} from './accounts.js';
@@ -22,7 +23,7 @@ const sidebar = chatSidebar({
   onNewChat: () => startNewChat(),
   onOpenChat: id => openChat(id),
   onOpenModel: model => openModel(model),
-  onNewModel: () => { layout.closeOverlay(); newTool(); },
+  onNewModel: () => { layout.closeOverlay(); startNewChat(); },
 });
 $('sidebar-slot').append(sidebar.element);
 const layout = sidebarLayout({shell:document.querySelector('.shell'), sidebar:$('sidebar'), toggle:$('sidebar-toggle'), backdrop:$('sidebar-backdrop'), content:$('main'),
@@ -46,8 +47,7 @@ const models = modelsPage({
   api,
   onOpenModel: model => openModel(model),
   onNewChat: model => startNewChat(model),
-  onCreateTool: () => newTool(),
-  onMonthlyReport: () => { if(!holdActiveBuild()){ trends.beginReport(); view('trends'); } },
+  onOpenWork: item => { void run(() => openSavedTask(item.id)); },
   onDeleted: (result, name) => modelDeleted(result, name),
   onChanged: () => modelsChanged(),
 });
@@ -73,11 +73,8 @@ async function loadModelList() {
   return modelListLoad;
 }
 function renderModels() {
-  // Create a tool is offered wherever More › Create a tool is (older companions
-  // open it as one-time tasks).
-  const createTool = document.querySelector('#more-menu [data-view="workspace"]');
-  models.update(sidebar.models(), {canCreateTool: Boolean(createTool && !createTool.hidden), canMonthlyReport: !api.connected || supports('csvTrends'),
-    lifecycle: lifecycle(), storage: lifecycle() ? modelList?.storage : null});
+  models.update(sidebar.models(), {lifecycle: lifecycle(), storage: lifecycle() ? modelList?.storage : null,
+    canChat: !api.connected || hasConversations(), work: otherWork()});
   markCurrent();
 }
 function reviewUnsaved() {
@@ -94,13 +91,15 @@ function modelDeleted(result, name) {
   if (currentView !== 'models') view('models');
   void modelsChanged();
 }
-const toastBox = el('div', {id:'toast', class:'toast', role:'status', 'aria-live':'polite', hidden:true});
+// The toast is a live region, so it stays rendered: only its text and the
+// is-visible class change (a region toggled hidden is often not announced).
+const toastBox = el('div', {id:'toast', class:'toast', role:'status', 'aria-live':'polite'});
 document.body.append(toastBox);
 let toastTimer = null;
 function toast(message) {
-  toastBox.textContent = message; toastBox.hidden = false;
+  toastBox.textContent = message; toastBox.classList.add('is-visible');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { toastBox.hidden = true; }, 8000);
+  toastTimer = setTimeout(() => { toastBox.classList.remove('is-visible'); toastBox.textContent = ''; }, 8000);
 }
 const modelView = modelPage(api, {
   onOpenChat: id => openChat(id),
@@ -137,6 +136,8 @@ function renderAccountSettings() {
 function startNewChat(model = null) {
   if (holdActiveBuild()) return;
   if (!api.connected) { view('connection'); return; }
+  // Older companions without conversations run one-time tasks instead.
+  if (!hasConversations()) { newTool(); return; }
   view('conversation'); conversation.newChat(model?.id ? {model} : undefined);
 }
 function openChat(id) {
@@ -159,37 +160,88 @@ function openModel(model, {page = true} = {}) {
 const conversation=conversationWorkspace(api,{
   onChatSelected: id => {
     displayedChat = id; currentTask = id; taskLoad++; selectActivityTask(id);
-    if (health?.accounts?.account) void api.post('/api/accounts/last-chat', { chatId: id }).catch(error => notify(error.message, true));
+    if (id && health?.accounts?.account) void api.post('/api/accounts/last-chat', { chatId: id }).catch(error => notify(error.message, true));
   },
   chatSetupOffer:()=>api.connected && !api.needsSignIn ? health?.chatSetup : null,
   personalChats:()=>Boolean(health?.accounts),
-  openCsvTrends:()=>{if(!holdActiveBuild()){trends.beginReport();view('trends');}},
   canChat:()=>supports('generalConversations'), canPlanTasks:()=>supports('taskPlanning'), canUseSalesCsv:()=>supports('salesConversations'),
   canReviewCsv:()=>supports('csvTrends'), canPlanTrip:()=>supports('tripConversations'),
   canResearch:()=>supports('researchConversations'), canFactCheck:()=>supports('chatFactChecks'), canMakeImage:()=>supports('imageConversations'),
   canDraftEmail:()=>supports('emailConversations'), canGiveFeedback:()=>supports('turnFeedback'),
-  onModelsChanged:()=>modelsChanged(), onOpenModel:model=>showModelPage(model.id), onHistory:history=>{sidebar.update(history);renderModels();}, onMonthlyReport:(source,request,files)=>{
-  trends.startMonthly(source,request,files);
-  view('trends');
-}});
+  onModelsChanged:()=>modelsChanged(), onOpenModel:model=>showModelPage(model.id), onHistory:history=>{sidebar.update(history);renderModels();},
+  // Files in chat: a monthly question reviews the report in a chat card; a
+  // repeatable one offers Make this a reusable model. Both return the card.
+  onMonthlyReport:(source,request,files)=>{ trends.startMonthly(source,request,files); return trends.element; },
+  onReusableModel:(source,request)=>toolCardFor(source,request),
+  canBuildTools:()=>supports('reusableTools'),
+  flowLocked:()=>toolBuild.active&&busy,
+});
 $('conversation-view').append(conversation.element);
-const trends=trendWorkspace(api,{onTask:id=>{currentTask=id;selectActivityTask(id);},onSaved:refreshSavedCount});$('trends-view').append(trends.element);
+// The monthly CSV report engine runs inside a chat card (or a model page for
+// Run on a new file); Open full report shows the read-only report view.
+const trends=trendWorkspace(api,{card:true,renderResult:(task,{actions})=>trendResultCard(task,{actions}),onOpenReport:task=>openReport(task),
+  onTask:id=>{currentTask=id;selectActivityTask(id);},onSaved:refreshSavedCount});
+function openReport(task) {
+  if (!task?.trendResult) return;
+  reportReturn = currentView === 'model' ? 'model' : 'conversation';
+  const back = el('button', {type:'button', class:'text-button report-back', onClick:()=>view(reportReturn)}, reportReturn === 'model' ? '← Back to model' : '← Back to chat');
+  $('report-view').replaceChildren(back, trendResultView(task));
+  view('report');
+}
+let reportReturn = 'conversation';
 const toolJob=async created=>{currentTask=created.taskId;taskLoad++;selectActivityTask(currentTask);await watchJob(created.jobId,currentTask);};
-const toolBuilder=toolBuilderView(api,{getDataset:()=>dataset,getCapabilities:()=>health?.features??{},onKindChange:kind=>{document.querySelector('.file-zone').hidden=kind==='email';document.querySelector('.quick-task').hidden=kind==='email';},onJob:toolJob,onError:message=>notify(message,true),onReview:reviewed=>{$('workspace-heading').hidden=reviewed;$('setup-workbench').dataset.reviewed=String(reviewed);},onBuild:async(body,context)=>{showBuild();await toolBuild.start(body,context);}});
-$('tool-builder-slot').append(toolBuilder);
+// Make this a reusable model: the reusable tool build (review, approvals,
+// progress and Stop) in a chat card, fed by the chat's attached CSV.
+let toolDataset=null;
+const toolBuilder=toolBuilderView(api,{getDataset:()=>toolDataset,getCapabilities:()=>health?.features??{},onKindChange:kind=>{toolFileRow.hidden=kind==='email'||Boolean(toolDataset);},onJob:toolJob,onError:message=>notify(message,true),
+  onReview:reviewed=>{toolCard.dataset.reviewed=String(reviewed);},onBuild:async(body,context)=>{showBuild();await toolBuild.start(body,context);}});
 const toolBuild=toolBuildView(api,{
   onBusy:value=>{busy=value;updateConnection();},
   onCreated:created=>{currentTask=created.taskId;taskLoad++;selectActivityTask(currentTask);},
-  onOpen:async id=>{toolBuild.dispose();$('workspace-view').removeAttribute('data-building');await run(async()=>{await loadTask(id);view('workspace');$('dashboard').querySelector('input')?.focus();$('dashboard').scrollIntoView({block:'start'});});},
+  onOpen:async id=>{await run(()=>openBuiltTool(id));},
   onSaved:refreshSavedCount,
-  onEdit:()=>{hideBuild();toolBuilder.resetReview();$('setup-workbench').hidden=false;$('workspace-heading').hidden=false;},
-  onShowSaved:()=>{view('saved');void run(renderSaved);}
+  onEdit:()=>{hideBuild();toolBuilder.resetReview();toolBuilder.hidden=false;toolFileRow.hidden=Boolean(toolDataset);},
+  onShowSaved:()=>{if(!holdActiveBuild())view('models');}
 });
-$('setup-workbench').before(toolBuild.element);
-function showBuild(){
-  $('workspace-view').dataset.building='true';$('setup-workbench').hidden=true;$('workspace-heading').hidden=true;$('dashboard').hidden=true;$('job-panel').hidden=true;$('edit-setup').hidden=true;$('notice').hidden=true;
+// A sales model needs typed columns; a chat's text-only import (or a file no
+// longer at hand) asks for the CSV once more, read on this Mac.
+const toolFile=el('input',{type:'file',accept:'.csv,text/csv','aria-label':'Sales CSV for this model'});
+const toolFileStatus=el('span',{role:'status'});
+const toolFileRow=el('div',{class:'chat-tool-file',hidden:true},
+  el('label',{class:'file-choice'},'Choose the sales CSV',toolFile),toolFileStatus);
+toolFile.addEventListener('change',()=>void run(async()=>{
+  const picked=toolFile.files?.[0];if(!picked)return;
+  if(!/\.csv$/i.test(picked.name)){toolFileStatus.textContent='Choose a .csv file.';return;}
+  toolFileStatus.textContent='Reading the CSV on this Mac…';toolFile.disabled=true;
+  try{toolDataset=await api.upload(picked);toolBuilder.refreshDataset();toolFileStatus.textContent=toolDataset.name+' · ready';}
+  catch(error){toolFileStatus.textContent=error.message;}
+  finally{toolFile.disabled=false;}
+}));
+const toolCard=el('section',{class:'chat-tool-card','aria-labelledby':'tool-card-title'},
+  el('h2',{id:'tool-card-title'},'Make this a reusable model'),
+  el('p',{class:'chat-tool-note'},'Builds a model you can run on every new export. Review the setup before anything is downloaded or trained.'),
+  toolBuild.element,toolFileRow,toolBuilder);
+const typedColumns=source=>Array.isArray(source?.columns)&&!source.columns.every(column=>column.type==='VARCHAR');
+function toolCardFor(source,request){
+  if(toolBuild.active&&busy){toolBuild.focus();return null;}
+  hideBuild();toolBuilder.hidden=false;toolBuilder.resetReview();
+  toolDataset=typedColumns(source)?source:null;
+  toolFile.value='';toolFileStatus.textContent='';toolFileRow.hidden=Boolean(toolDataset)||request==='Work email replies';
+  toolBuilder.refreshDataset();toolBuilder.refreshCapabilities();toolBuilder.prefill({request});
+  return toolCard;
 }
-function hideBuild(){toolBuild.dispose();$('workspace-view').removeAttribute('data-building');}
+function showBuild(){toolBuilder.hidden=true;toolFileRow.hidden=true;hideNotice();}
+function hideBuild(){toolBuild.dispose();}
+// A finished build opens the new model's page (or the saved tool when this
+// companion has no model records).
+async function openBuiltTool(id){
+  const state=await refreshSavedCount();
+  const model=(state.models||[]).find(item=>item?.open?.id===id||item?.sources?.includes?.('task:'+id));
+  if(lifecycle()&&model?.id){hideBuild();showModelPage(model.id);return;}
+  hideBuild();
+  await loadTask(id,true);
+  $('dashboard').querySelector('input')?.focus();$('dashboard').scrollIntoView({block:'start'});
+}
 const accounts = accountWorkspace(api, {
   authenticated: async status => {
     const adoptedChat = health?.accounts && !health.accounts.hasAccounts ? displayedChat : null;
@@ -212,10 +264,27 @@ function mountAccounts(target) {
   if (accounts.element.parentElement !== target) target.append(accounts.element);
 }
 mountAccounts($('account-view'));
-const views=['workspace','saved','activity','connection','trends','conversation','account','models','model'];
-const pageNames={workspace:'Create a tool',saved:'Your tools & tasks',activity:'Activity',trends:'CSV trends',conversation:'Conversation',account:'Account & storage',models:'Models',model:'Model'};
-function notify(message, error=false) { $('notice').textContent=message; $('notice').className=error?'error':''; $('notice').hidden=false; }
+const views=['workspace','activity','connection','report','conversation','account','models','model'];
+const pageNames={workspace:'One-time tasks',activity:'Activity',report:'Report',conversation:'Conversation',account:'Account & storage',models:'Models',model:'Model'};
+// #notice is a live region: it stays rendered and is-idle hides it visually.
+function notify(message, error=false) { $('notice').textContent=message; $('notice').className=error?'error':''; }
+function hideNotice() { $('notice').textContent=''; $('notice').className='is-idle'; }
+// Retired pages: CSV trends and Create a tool start a chat with a file;
+// Tools & tasks is now Other saved work on Models.
+const retired = {trends:'file', 'csv-trends':'file', workspace:'tool', 'create-tool':'tool', saved:'models', tools:'models'};
+function redirectRetired(name) {
+  const target = retired[name];
+  if (!target) return false;
+  if (target === 'models') { view('models'); return true; }
+  if (!api.connected) { view('connection'); return true; }
+  if (!hasConversations()) { newTool(); return true; }
+  startNewChat();
+  if (target === 'file') conversation.startWithFile('Ask about your file, such as “monthly totals of hours”.');
+  else conversation.startWithFile('Describe the report you run every time, such as “weekly sales by product”.');
+  return true;
+}
 function view(name, {focus = true} = {}) {
+  if (name !== 'workspace' && redirectRetired(name)) return;
   if (api.needsSignIn && name !== 'connection') name = 'account';
   if (name === 'account') { settings.close({returnFocus:false}); mountAccounts($('account-view')); }
   currentView = name;
@@ -231,7 +300,7 @@ function view(name, {focus = true} = {}) {
 function markCurrent() {
   const showingTool = currentView === 'workspace' && !$('dashboard').hidden && $('dashboard').querySelector('.saved-tool');
   const toolKey = showingTool && currentTask ? 'tool:' + currentTask : null;
-  const active = toolKey && sidebar.models().some(model => model.key === toolKey) ? null : showingTool ? 'saved' : currentView === 'model' ? 'models' : currentView;
+  const active = showingTool ? null : currentView === 'model' ? 'models' : currentView;
   document.querySelectorAll('[data-view]').forEach(b=>{const on=b.dataset.view===active;b.classList.toggle('active',on);if(on)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');});
   sidebar.setCurrentModel(currentView === 'model' && shownModelId ? 'model:' + shownModelId : toolKey);
 }
@@ -245,8 +314,7 @@ function updateConnection() {
   $('settings-mac-connection').textContent = api.connected ? (api.sameOrigin ? 'Connected on this Mac' : 'Paired with your Mac') : 'Not connected';
   $('settings-mac-machine').textContent = api.connected ? [health?.machine?.chip, Number.isFinite(health?.machine?.memoryGB) ? number(health.machine.memoryGB) + ' GB memory' : null].filter(Boolean).join(' · ') || 'Not reported' : 'Not connected';
   $('settings-connect').hidden = api.connected;
-  $('connection-detail').hidden = !api.connected || !$('connection-detail').textContent;
-  sidebar.newChatButton.hidden = api.connected && !hasConversations();
+  $('connection-detail').classList.toggle('is-idle', !api.connected || !$('connection-detail').textContent);
   renderAccountSettings();
   $('csv').disabled=!api.connected || busy;
   $('create-button').textContent=api.connected?(selection&&selectionKey===requestKey()?'Run task →':'Review setup →'):'Connect your Mac ↗';
@@ -264,16 +332,15 @@ function updateConnection() {
 }
 function renderCompanionCompatibility(){
   conversation.refreshCapabilities();
-  sidebar.newChatButton.hidden = api.connected && !hasConversations();
-  $('trends-nav').hidden=!api.connected||health?.features?.csvTrends!==true;trends.setConnected(api.connected&&health?.features?.csvTrends===true);
-  const legacy=api.connected&&health?.features?.reusableTools!==true;
-  $('tool-builder-slot').hidden=legacy;toolBuilder.refreshCapabilities();
-  const quick=document.querySelector('.quick-task');if(legacy)quick.open=true;
-  $('workspace-heading').querySelector('h1').textContent=legacy?'One-time tasks':'Create a tool';
+  trends.setConnected(api.connected&&health?.features?.csvTrends===true);
+  toolBuilder.refreshCapabilities();
+  // The workspace now holds one-time tasks (companions without chats) and
+  // saved results; reusable models are made from a chat.
+  const legacy=api.connected&&!hasConversations();
+  document.querySelector('.quick-task').open=true;
   const note = $('workspace-heading').querySelector('.heading-note');
   note.hidden = !legacy; note.textContent = legacy ? 'This companion supports one-time tasks.' : '';
-  document.querySelector('.file-zone label').textContent=legacy?'Source file':'Sales CSV';
-  document.querySelector('.file-zone p').textContent=legacy?'CSV or document · On this Mac':'Local file · Used for reporting';
+  $('edit-setup').textContent = legacy || !api.connected ? '← New task' : '← New chat';
 }
 async function pair(token) {
   if(pairing)return;
@@ -288,8 +355,10 @@ async function pair(token) {
   $('pair-token').value='';
   accounts.render(health.accounts);
   renderCompanionCompatibility();updateConnection(); renderRuntime();
-  $('connection-detail').textContent='Connected directly to your Mac. Your files are processed by the local companion.';$('connection-detail').hidden=false;
-  $('notice').hidden=true;view(hasConversations()?'conversation':'workspace');
+  $('connection-detail').textContent='Connected directly to your Mac. Your files are processed by the local companion.';$('connection-detail').classList.remove('is-idle');
+  hideNotice();
+  const deepLink=(globalThis.location?.hash||'').replace(/^#\/?/,'');
+  if(!retired[deepLink]||!redirectRetired(deepLink))view(hasConversations()?'conversation':'workspace');
   if(health.accounts?.account){const saved=await api.get('/api/accounts/last-chat');if(saved.chatId)await openSavedTask(saved.chatId);}
   } finally {pairing=false;submit.disabled=false;}
 }
@@ -297,13 +366,13 @@ function disconnect(force = false) {
   if(force !== true && holdActiveBuild())return;
   settings.close({returnFocus:false});
   accounts.render(null);
-  hideBuild();toolBuilder.resetReview();
+  hideBuild();toolBuilder.resetReview();toolBuilder.hidden=false;toolDataset=null;
   selection=null;selectionKey='';
   epoch++;displayedChat=null;conversation.reset();api.disconnect();clearTimeout(timer);health=null;dataset=null;currentTask=null;activeJob=null;busy=false;
-  $('csv').value='';$('pair-token').value='';$('task').value='';$('saved-count').textContent='0';
+  $('csv').value='';$('pair-token').value='';$('task').value='';
   for(const id of ['profile','runtime-panel','job-panel','dashboard']) {$(id).hidden=true;$(id).replaceChildren();}
   $('setup-workbench').hidden=false;$('workspace-heading').hidden=false;$('edit-setup').hidden=true;
-  $('saved-list').replaceChildren();$('activity-list')?.replaceChildren();latestState=null;modelList=null;modelSignature='';shownModelId=null;mac.update({connected:false,state:{}});mac.setReminder(null);renderCompanionCompatibility();updateConnection();renderModels();
+  $('report-view').replaceChildren();$('activity-list')?.replaceChildren();latestState=null;modelList=null;modelSignature='';shownModelId=null;mac.update({connected:false,state:{}});mac.setReminder(null);renderCompanionCompatibility();updateConnection();renderModels();
   $('connection-detail').textContent='Disconnected. Token and private results cleared from this page.';
   view('connection');
   notify('Disconnected. Running local jobs continue; reconnect to inspect or cancel them.');
@@ -328,7 +397,7 @@ function renderRuntime() {
 }
 async function recommend() {
   const key=requestKey(),generation=epoch;busy=true;updateConnection();notify('Checking your Mac and compatible models…');
-  try {const result=await api.post('/api/models/recommend',{request:$('task').value.trim(),...(dataset?{inputKind:dataset.kind==='document'?'document':'csv'}:{}),preferences:preferences()});if(generation!==epoch||key!==requestKey())return;selection=result;selectionKey=key;renderRuntime();$('notice').hidden=true;}
+  try {const result=await api.post('/api/models/recommend',{request:$('task').value.trim(),...(dataset?{inputKind:dataset.kind==='document'?'document':'csv'}:{}),preferences:preferences()});if(generation!==epoch||key!==requestKey())return;selection=result;selectionKey=key;renderRuntime();hideNotice();}
   finally{if(generation===epoch){busy=false;updateConnection();renderRuntime();}}
 }
 async function install() {
@@ -372,7 +441,7 @@ async function importCSV() {
   toolBuilder.refreshDataset();renderRuntime();updateConnection();
   if(file.size===0){$('csv').value='';throw new Error('The selected file is empty.');}
   const generation=epoch;busy=true;updateConnection();notify(`Importing ${file.name}…`);
-  try {if(/\.(jpe?g|png)$/i.test(file.name))throw Error('Choose a CSV or document for this task.');const result=await api.upload(file);if(generation!==epoch)return;dataset=result;toolBuilder.refreshDataset();if(dataset.kind==='document'){$('profile').hidden=false;$('profile').replaceChildren(el('h3',{},dataset.name));}else renderProfile();$('notice').hidden=true;}
+  try {if(/\.(jpe?g|png)$/i.test(file.name))throw Error('Choose a CSV or document for this task.');const result=await api.upload(file);if(generation!==epoch)return;dataset=result;toolBuilder.refreshDataset();if(dataset.kind==='document'){$('profile').hidden=false;$('profile').replaceChildren(el('h3',{},dataset.name));}else renderProfile();hideNotice();}
   finally{if(generation===epoch){busy=false;updateConnection();}}
 }
 async function createTask(event) {
@@ -428,7 +497,7 @@ async function watchJob(id,taskId=currentTask) {
             health = refreshed; renderRuntime(); updateConnection();
           }
           if(generation!==epoch)return;
-          $('notice').hidden=true;panel.hidden=true;
+          hideNotice();panel.hidden=true;
           if(job.kind==='tool-run'&&!$('workspace-view').hidden) {
             const target=$('dashboard').querySelector('.reply-result h2');
             if(target){target.setAttribute('tabindex','-1');target.focus();}
@@ -443,13 +512,28 @@ async function loadTask(id, openWorkspace=false) {
   if(holdActiveBuild())return;
   const generation=epoch, load=++taskLoad;const task=await api.get(`/api/tasks/${encodeURIComponent(id)}`);if(generation!==epoch||load!==taskLoad)return;
   if(task.kind==='conversation'){currentTask=task.id;selectActivityTask(task.id);conversation.open(task);view('conversation');return;}
-  if(task.kind==='trend'){await trends.open(task);if(generation===epoch&&load===taskLoad)view('trends');return;}
+  if(task.kind==='trend'){
+    await trends.open(task);if(generation!==epoch||load!==taskLoad)return;
+    view('conversation');conversation.showFlow({request:task.request||'',title:task.trendResult?.definition?.metricLabel||task.request||'Monthly report',
+      attachment:task.trendResult?.datasetName?{name:task.trendResult.datasetName}:null,card:trends.element});
+    currentTask=task.id;selectActivityTask(task.id);
+    return;
+  }
+  if(task.kind==='tool'&&!task.toolResult){
+    const state=await api.get('/api/state');if(generation!==epoch||load!==taskLoad)return;
+    const job=(state.jobs||[]).filter(j=>j.taskId===task.id&&j.kind==='tool-build').at(-1);
+    if(!job){notify('No saved creation job was found. Your existing tools are unchanged.',true);return;}
+    const card=toolCardFor(null,task.request||'');if(!card)return;
+    view('conversation');conversation.showFlow({request:task.request||'',title:task.request||'Reusable model',card});
+    currentTask=task.id;selectActivityTask(currentTask);
+    showBuild();const setup=savedBuildSetup(task);toolBuild.resume(job,setup.context,setup.body);
+    return;
+  }
   if(openWorkspace)view('workspace');
-  hideBuild();$('dashboard').replaceChildren();$('dashboard').hidden=true;
+  $('dashboard').replaceChildren();$('dashboard').hidden=true;
   currentTask=task.id;selectActivityTask(currentTask);
 
-  if(task.toolResult){$('dashboard').hidden=false;$('setup-workbench').hidden=true;$('workspace-heading').hidden=true;$('edit-setup').hidden=false;$('dashboard').replaceChildren(savedToolView(task.toolResult,task.toolRun,api,{onJob:toolJob,onError:message=>notify(message,true),preview:task.toolPreview,onRecreate:()=>{if(!busy){newTool();toolBuilder.chooseKind('email');}}}));return;}
-  if(task.kind==='tool'){const state=await api.get('/api/state');if(generation!==epoch||load!==taskLoad)return;const job=(state.jobs||[]).filter(j=>j.taskId===task.id&&j.kind==='tool-build').at(-1);if(job){showBuild();const setup=savedBuildSetup(task);toolBuild.resume(job,setup.context,setup.body);}else notify('No saved creation job was found. Your existing tools are unchanged.',true);return;}
+  if(task.toolResult){$('dashboard').hidden=false;$('setup-workbench').hidden=true;$('workspace-heading').hidden=true;$('edit-setup').hidden=false;$('dashboard').replaceChildren(savedToolView(task.toolResult,task.toolRun,api,{onJob:toolJob,onError:message=>notify(message,true),preview:task.toolPreview,onRecreate:()=>{if(!busy)recreateEmailTool();}}));return;}
   const storedResult = task.visionResult ?? task.pileResult ?? task.pileEstimate;
   if (storedResult) {
     const panel = $('dashboard');
@@ -498,8 +582,8 @@ function renderDashboard(data,filterValue='',fineTune=null,liveReport=null) {
     el('summary', {}, 'Saved reporting result'), el('pre', {}, JSON.stringify(liveReport, null, 2))));
 }
 function updateSaved(state) {
-  $('saved-count').textContent=String((state.tasks?.length||0)+(state.trendTools?.length||0));
-  latestState = state; mac.update({connected:api.connected, machine:health?.machine?.chip || '', state});
+  const workChanged = workSignature(latestState) !== workSignature(state);
+  latestState = state; if (workChanged) renderModels(); mac.update({connected:api.connected, machine:health?.machine?.chip || '', state});
   // Sizes and the unsaved reminder come from GET /api/models; reload it when the models change.
   const signature = Array.isArray(state.models) ? JSON.stringify(state.models.map(model => [model.id, model.status, model.chatIds?.length, model.idle])) : '';
   if (signature !== modelSignature) { modelSignature = signature; if (signature) void loadModelList(); }
@@ -527,10 +611,20 @@ observeLocalActivity(event => {
   if (event.type === 'disconnected') { displayedChat = null; updateSaved({}); }
 });
 async function refreshSavedCount(){const generation=epoch;const state=await api.get('/api/state');if(generation===epoch)updateSaved(state);return state;}
+// Run on a new file: on the model page when it is open, otherwise as a chat card.
 function useTrendTool(tool) {
   if (holdActiveBuild()) return;
   trends.openTool(tool);
-  view('trends');
+  if (currentView === 'model') { modelView.showRun(trends.element); return; }
+  view('conversation');
+  conversation.showFlow({request:'Run ' + tool.title + ' on a new file', title:tool.title, card:trends.element});
+}
+function recreateEmailTool() {
+  if (holdActiveBuild()) return;
+  const card = toolCardFor(null, 'Work email replies');
+  if (!card) return;
+  toolBuilder.chooseKind('email');
+  view('conversation'); conversation.showFlow({request:'Make a reusable email reply model', title:'Email replies', card});
 }
 async function openSavedTask(id) {
   const generation=epoch, load=taskLoad+1;
@@ -543,59 +637,41 @@ async function openSavedTask(id) {
   heading?.focus({preventScroll:true});
   $('dashboard').scrollIntoView({block:'start'});
 }
-async function renderSaved() {
-  const panel=$('saved-list');panel.replaceChildren(el('p',{class:'empty'},api.connected?'Loading saved tasks…':'Connect your Mac'));
-  if(!api.connected){panel.append(el('button',{class:'secondary',onClick:()=>view('connection')},'Connect'));return;}const generation=epoch, state=await refreshSavedCount();if(generation!==epoch||!api.connected)return;panel.replaceChildren();
-  const tools = el('section', {class:'saved-group'}, el('h2', {}, 'Reusable tools'));
-  const tasks = el('section', {class:'saved-group'}, el('h2', {}, 'Tasks'));
-  const activeConversations = new Map((state.jobs || [])
-    .filter(j => j.kind === 'conversation-turn' && ['queued','running'].includes(j.status))
-    .map(j => [j.taskId, j.status]));
-  function row(title, detail, action, open, icon, primary=false) {
-    return el('div', {class:'task-row'},
-      el('span', {class:'task-icon', 'data-kind':icon, 'aria-hidden':'true'}),
-      el('div', {}, el('h3', {}, title), el('p', {}, detail)),
-      el('button', {type:'button', class:primary?'primary':'secondary', onClick:()=>run(open)}, action));
-  }
-  const statusLabel = status => ({ready:'Ready',running:'Running',queued:'Waiting',failed:'Failed',cancelled:'Stopped',interrupted:'Interrupted'})[status] || status;
-  for (const tool of state.trendTools || []) {
-    const range = tool.rangeMode === 'file' ? 'Dates from each CSV' : 'Saved date range';
-    tools.append(row(tool.title, 'CSV trends · ' + range, 'Use tool', () => useTrendTool(tool), 'trend', true));
-  }
-  for (const task of state.tasks || []) {
-    const tool = task.toolResult;
-    const kind = tool ? (tool.recipeKind === 'email' ? 'Email replies' : 'Sales reporting') :
-      (task.kind === 'trend' ? 'CSV trend' : task.kind === 'conversation' ? conversationTitle(task.recipeKind) :
-        task.dashboard ? 'Dashboard' : task.documentResult ? 'Document' : task.textResult ? 'Local answer' : 'Saved task');
-    const icon = tool ? (tool.recipeKind === 'email' ? 'email' : 'tool') : task.kind === 'trend' ? 'trend' :
-      task.kind === 'conversation' ? 'chat' : task.dashboard ? 'dashboard' : 'document';
-    const group = tool ? tools : tasks;
-    group.append(row(task.request || (task.kind === 'conversation' ? 'New ' + kind.toLowerCase() : task.id), kind + ' · ' + statusLabel(activeConversations.get(task.id) || task.status),
-      tool ? 'Use tool' : 'Open', () => openSavedTask(task.id), icon, Boolean(tool)));
-  }
-  if (tools.childElementCount > 1) panel.append(tools);
-  if (tasks.childElementCount > 1) panel.append(tasks);
-  if (!panel.childElementCount) panel.append(el('p', {class:'empty'}, 'No saved tools or tasks'));
+// Other saved work on Models: one-off reports, dashboards, documents and
+// unfinished builds (what Tools & tasks used to list besides chats and models).
+const workSignature = state => JSON.stringify((state?.tasks || []).map(task => [task.id, task.status, task.kind, Boolean(task.toolResult)]));
+function otherWork() {
+  if (!api.connected) return [];
+  const statusLabel = status => ({ready:'Ready',running:'Running',queued:'Waiting',failed:'Failed',cancelled:'Stopped',interrupted:'Interrupted'})[status] || status || 'Saved';
+  return (latestState?.tasks || []).filter(task => task && task.kind !== 'conversation' && !task.toolResult).map(task => {
+    const kind = task.kind === 'trend' ? 'Monthly report' : task.kind === 'tool' ? 'Unfinished model' : task.dashboard ? 'Dashboard' :
+      task.documentResult ? 'Document' : task.textResult ? 'Local answer' : 'Saved task';
+    const icon = task.kind === 'trend' ? 'trend' : task.kind === 'tool' ? 'tool' : task.dashboard ? 'dashboard' : 'document';
+    return {id: task.id, title: task.request || task.trendResult?.definition?.metricLabel || kind, detail: kind + ' · ' + statusLabel(task.status), kind, icon};
+  });
 }
 document.querySelectorAll('[data-view]').forEach(button=>button.addEventListener('click',()=>{
   $('more-menu').open=false;
+  // One-time task: the CSV dashboard, text and document tasks that are not chats.
   if(button.dataset.view==='workspace'){newTool();return;}
-  view(button.dataset.view);run(async()=>{if(button.dataset.view==='saved')await renderSaved();});
+  view(button.dataset.view);
 }));
+// While a model is being made, its chat card stays open until it finishes or stops.
 function holdActiveBuild(){
   if(!toolBuild.active||!busy)return false;
-  view('workspace');toolBuild.focus();notify('Wait for creation to finish, or choose Stop and wait for confirmation before opening another task.');return true;
+  if(currentView!=='conversation')view('conversation');
+  toolBuild.focus();notify('Wait for creation to finish, or choose Stop and wait for confirmation before opening another task.');return true;
 }
 document.querySelector('.brand').addEventListener('click',event=>{if(holdActiveBuild())event.preventDefault();});
 function newTool() {
   if(holdActiveBuild())return;
   if(busy){notify('Wait for the current task, or stop it in Activity.');return;}
-  hideBuild();toolBuilder.resetReview();taskLoad++;currentTask=null;selectActivityTask(null);
+  taskLoad++;currentTask=null;selectActivityTask(null);
   $('dashboard').replaceChildren();$('dashboard').hidden=true;$('setup-workbench').hidden=false;$('workspace-heading').hidden=false;$('edit-setup').hidden=true;
   view('workspace');
-  ($('tool-builder-slot').hidden?$('task'):$('tool-builder-slot').querySelector('input')).focus();
+  $('task').focus();
 }
-$('edit-setup').addEventListener('click',newTool);
+$('edit-setup').addEventListener('click',()=>startNewChat());
 $('account-link').addEventListener('click',()=>openSettings(api.connected && health?.accounts ? 'account' : 'general'));
 $('settings-connect').addEventListener('click',()=>{settings.close({returnFocus:false});view('connection');});
 $('settings-open-chat-settings').addEventListener('click',()=>{
@@ -616,7 +692,7 @@ $('pair-form').addEventListener('submit',event=>{event.preventDefault();run(()=>
 function connectionMessage(message, error = false) {
   if (!settings.isOpen()) { notify(message, error); return; }
   const detail = $('connection-detail');
-  detail.textContent = message; detail.classList.toggle('error', error); detail.hidden = false;
+  detail.textContent = message; detail.classList.toggle('error', error); detail.classList.remove('is-idle');
 }
 $('retry-connection').addEventListener('click',async()=>{
   try { health=await api.get('/api/health');updateConnection();renderRuntime();connectionMessage('Your local companion is reachable.'); }

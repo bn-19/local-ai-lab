@@ -19,9 +19,7 @@
     <nav class="sidebar-more" aria-label="More">
       <details id="more-menu"><summary class="sidebar-item"><svg class="sidebar-icon" viewBox="0 0 20 20" aria-hidden="true" fill="currentColor"><circle cx="5" cy="10" r="1.3"/><circle cx="10" cy="10" r="1.3"/><circle cx="15" cy="10" r="1.3"/></svg><span>More</span></summary>
         <div class="sidebar-more-items">
-          <button type="button" class="sidebar-item" data-view="workspace">Create a tool</button>
-          <button type="button" class="sidebar-item" id="trends-nav" data-view="trends" hidden>CSV trends</button>
-          <button type="button" class="sidebar-item" data-view="saved">Tools &amp; tasks <span id="saved-count" class="count">0</span></button>
+          <button type="button" class="sidebar-item" data-view="workspace">One-time task</button>
           <button type="button" class="sidebar-item" data-view="activity">Activity</button>
         </div>
       </details>
@@ -39,16 +37,15 @@
   <div class="body">
     <span id="page-name" class="sr-only">Connect your Mac</span>
     <main id="main" tabindex="-1">
-      <div id="notice" role="status" aria-live="polite" hidden></div>
+      <div id="notice" class="is-idle" role="status" aria-live="polite"></div>
       <section id="workspace-view" hidden>
-        <div class="page-heading" id="workspace-heading"><h1>Create a tool</h1><p class="heading-note" hidden></p><div id="readiness" hidden></div></div>
+        <div class="page-heading" id="workspace-heading"><h1>One-time tasks</h1><p class="heading-note" hidden></p><div id="readiness" hidden></div></div>
         <div class="task-activity-layout"><div class="task-content">
         <section id="runtime-panel" class="runtime-panel" hidden></section>
-        <button type="button" class="text-button" id="edit-setup" hidden>← New tool</button>
+        <button type="button" class="text-button" id="edit-setup" hidden>← New chat</button>
         <div class="workbench" id="setup-workbench">
-          <div class="file-zone"><label for="csv">Sales CSV</label><input id="csv" type="file"><p>Local file · Used for reporting</p></div>
-          <div id="tool-builder-slot"></div>
-          <details class="quick-task"><summary>One-time task</summary>
+          <div class="file-zone"><label for="csv">Source file</label><input id="csv" type="file"><p>CSV or document · On this Mac</p></div>
+          <details class="quick-task" open><summary>One-time task</summary>
           <section class="task-panel" aria-labelledby="task-heading">
             <form id="task-form">
               <div class="section-heading"><h2 id="task-heading"><label for="task">What do you need?</label></h2></div>
@@ -65,10 +62,9 @@
       </section>
       <section id="account-view" hidden></section>
       <section id="conversation-view" hidden></section>
-      <section id="trends-view" hidden></section>
+      <section id="report-view" hidden aria-label="Report"></section>
       <section id="models-view" hidden aria-labelledby="models-heading"></section>
       <section id="model-view" hidden aria-labelledby="model-page-title"></section>
-      <section id="saved-view" hidden><h1>Your tools & tasks</h1><div id="saved-list"></div></section>
       <section id="activity-view" hidden><h1>Activity</h1><div id="monitor-panel"></div></section>
       <section id="connection-view" hidden>
         <div class="page-heading">
@@ -136,7 +132,7 @@
           <dt>Device queue</dt><dd id="settings-mac-queue">Nothing running</dd>
           <dt>Where work runs</dt><dd>Files, chats and model output stay on your Mac. Relay is optional and off unless you enable it.</dd>
         </dl>
-        <p id="connection-detail" class="settings-note" role="status" hidden></p>
+        <p id="connection-detail" class="settings-note is-idle" role="status"></p>
         <div id="connection-actions" class="connection-actions" hidden><button type="button" class="secondary" id="retry-connection">Check connection</button><button type="button" class="secondary" id="disconnect">Disconnect</button></div>
         <button type="button" class="primary" id="settings-connect" hidden>Connect your Mac</button>
       </section>

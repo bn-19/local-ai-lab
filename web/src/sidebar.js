@@ -41,6 +41,8 @@ export function chatSidebar({ onOpenChat = () => {}, onNewChat = () => {}, onOpe
   const recentGroups = el('div', {class:'sidebar-groups'});
   const recentSection = el('section', {class:'sidebar-section', 'aria-labelledby':'sidebar-recent-title'},
     el('h2', {id:'sidebar-recent-title', class:'sidebar-section-title'}, 'Recent chats'), recentGroups);
+  // Always rendered (a live region that is toggled hidden can lose its
+  // announcement); empty text collapses it.
   const empty = el('p', {class:'sidebar-empty', role:'status'});
   const nav = el('nav', {class:'sidebar-nav', 'aria-label':'Models and chats'}, modelsSection, recentSection, empty);
   const element = el('div', {class:'sidebar-chats'}, newChat, el('label', {class:'sr-only', for:'sidebar-search'}, 'Search chats'), searchBox, nav);
@@ -57,14 +59,18 @@ export function chatSidebar({ onOpenChat = () => {}, onNewChat = () => {}, onOpe
       const title = el('span', {class:'sidebar-chat-title'});
       const model = el('small', {class:'sidebar-chat-model', hidden:true});
       const status = el('small', {class:'sidebar-chat-status'});
-      const button = el('button', {type:'button', class:'sidebar-item sidebar-chat', 'data-chat-id':row.id, onClick:() => onOpenChat(row.id)}, title, model, status);
+      // A chat in a model shows the model on a second, smaller line, so the
+      // title keeps the full width.
+      const text = el('span', {class:'sidebar-chat-text'}, title, model);
+      const button = el('button', {type:'button', class:'sidebar-item sidebar-chat', 'data-chat-id':row.id, onClick:() => onOpenChat(row.id)}, text, status);
       node = el('li', {}, button); chatNodes.set(key, node);
     }
-    const button = node.firstElementChild, [title, model, status] = button.children;
+    const button = node.firstElementChild, [text, status] = button.children, [title, model] = text.children;
     const modelName = scope === 'recent' ? row.modelName || '' : '';
     if (title.textContent !== row.title) title.textContent = row.title;
     if (model.textContent !== modelName) model.textContent = modelName;
     model.hidden = !modelName;
+    button.classList.toggle('has-model', Boolean(modelName));
     if (status.textContent !== row.status) status.textContent = row.status;
     button.setAttribute('aria-label', [row.title, modelName, row.status].filter(Boolean).join(' · '));
     button.title = modelName ? row.title + ' · ' + modelName : row.title;
@@ -129,8 +135,7 @@ export function chatSidebar({ onOpenChat = () => {}, onNewChat = () => {}, onOpe
     place(recentGroups, groupByDate(visible.recent, now()).map(groupNode));
     recentSection.hidden = !visible.recent.length;
     const nothing = !visible.recent.length && (searching ? !visible.models.length : true);
-    empty.hidden = !nothing;
-    const message = searching ? 'No chats match your search.' : 'Your chats will appear here.';
+    const message = !nothing ? '' : searching ? 'No chats match your search.' : 'Your chats will appear here.';
     if (empty.textContent !== message) empty.textContent = message;
   }
   search.addEventListener('input', render);

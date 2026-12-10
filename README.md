@@ -28,9 +28,15 @@ You'll need an **Apple Silicon Mac (M1 or later) with macOS 14+**, enough storag
 
 ### 2. Upload any supported CSV
 
-1. Under **Your data**, attach the CSV and describe the result you want. Confirm the calculation and columns, then choose **Review setup**.
-2. Approve any model download, wait for **Ready**, and choose **Run task**. Open the result from **Saved tasks** after restarting.
-3. For a reproducible check, use `day.csv` from the [UCI Bike Sharing dataset](https://archive.ics.uci.edu/dataset/275/bike+sharing+dataset) (CC BY 4.0). Sum `cnt` by `season`; expect **3,292,679 rentals** across 731 rows. Filtering to `workingday = 1` gives **2,292,410 rentals** across 500 rows.
+In the current workspace (newer than the 0.7 ZIP):
+
+1. In a new chat, choose **+ › Attach file** (or drop the CSV onto the chat) and ask your question, such as "total hours by month". A monthly question opens a review card in the chat: confirm the columns and dates before anything is calculated.
+2. Approve any model download on its card. The answer appears as a result card with a chart and the exact table. **Save as a model** keeps the confirmed setup; run it on the next export from **Models › Run on a new file**. Reopen one-off results from **Models › Other saved work**.
+3. For a one-off dashboard (sum a column by a group), use **More › One-time task**: attach the CSV, describe the result, confirm the calculation and columns, choose **Review setup**, approve any download and choose **Run task**.
+
+In the 0.7 Mac app, attach the CSV under **Your data**, choose **Review setup**, then **Run task**, and reopen results from **Saved tasks**.
+
+For a reproducible check, use `day.csv` from the [UCI Bike Sharing dataset](https://archive.ics.uci.edu/dataset/275/bike+sharing+dataset) (CC BY 4.0). Sum `cnt` by `season`; expect **3,292,679 rentals** across 731 rows. Filtering to `workingday = 1` gives **2,292,410 rentals** across 500 rows.
 
 ## Run and develop from source
 

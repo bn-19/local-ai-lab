@@ -31,7 +31,7 @@ test('a new chat is a centred greeting with starters and the composer; a + menu 
   assert.ok(dock.querySelector('.chat-banners'), 'banners sit above the composer');
   assert.deepEqual([...root.querySelectorAll('.chat-turns, .chat-tail, .chat-dock')].map(node => node.className), ['chat-turns', 'chat-tail', 'chat-dock'], 'the dock follows the messages');
   assert.deepEqual([...root.querySelectorAll('.chat-starters button')].filter(b => !b.hidden).map(b => b.textContent),
-    ['Write an email', 'Fix my code', 'Explain something', 'Create a picture']);
+    ['Write an email', 'Analyse a spreadsheet', 'Fix my code', 'Explain something', 'Create a picture'], 'a spreadsheet starts in the chat (the CSV trends page is retired)');
   assert.equal(root.querySelector('.recent-work'), null);
   // Attach and private chat are in the + menu, not on the landing.
   const plus = root.querySelector('.composer-plus');

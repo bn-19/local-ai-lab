@@ -66,7 +66,7 @@ test('file-free requests stay local by default and explicit starters keep the ch
   }
   chat.reset();
   assert.deepEqual([...root.querySelectorAll('.chat-starters button')].filter(b=>!b.hidden).map(b=>b.textContent),
-    ['Write an email','Fix my code','Explain something','Research a question','Plan a trip','Create a picture']);
+    ['Write an email','Analyse a spreadsheet','Fix my code','Explain something','Research a question','Plan a trip'],'at most six starters; the spreadsheet starter replaces the CSV trends page');
   const emailStarter=[...root.querySelectorAll('.chat-starters button')].find(b=>b.textContent==='Write an email');
   let focused=false;
   field.focus=()=>{focused=true;};

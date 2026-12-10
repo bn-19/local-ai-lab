@@ -1,13 +1,30 @@
 import { Actor, Persisted } from "terse-sdk/actor";
 
-// Feedback reaches a conversation only through turnFeedback. Any other write
-// (a first save, a stale save, an archive restore) cannot carry it in.
+// Feedback reaches a conversation only through turnFeedback and through a
+// workspace archive restore (the person's own exported ratings, decrypted and
+// validated by lib/workspace-portability.mjs). Any other write (a first save,
+// a stale save) cannot carry it in.
 function withoutFeedback(record: any): any {
   if (record?.kind !== 'conversation' || !Array.isArray(record.turns)) return record;
   return { ...record, turns: record.turns.map((turn: any) => {
     if (!turn || typeof turn !== 'object' || !('feedback' in turn)) return turn;
     const { feedback: _dropped, ...rest } = turn;
     return rest;
+  }) };
+}
+
+// A restored rating keeps only its rating and time; the tuning exclusion is
+// worked out again from the restored chat, never taken from the archive.
+// Malformed ratings are dropped.
+function archivedFeedback(record: any): any {
+  if (record?.kind !== 'conversation' || !Array.isArray(record.turns)) return record;
+  const chatExcluded = record.useModelMemory === false || Boolean(record.personalProfile);
+  return { ...record, turns: record.turns.map((turn: any) => {
+    if (!turn || typeof turn !== 'object' || !('feedback' in turn)) return turn;
+    const { feedback, ...rest } = turn;
+    if (!feedback || !['good', 'needs-work'].includes(feedback.rating) || !Number.isFinite(feedback.at)) return rest;
+    const excluded = chatExcluded || turn.privateTurn === true;
+    return { ...rest, feedback: { rating: feedback.rating, at: feedback.at, ...(excluded ? { excludedFromTuning: true } : {}) } };
   }) };
 }
 
@@ -83,7 +100,7 @@ export class Project extends Actor {
       for (const [name, record] of Object.entries(JSON.parse(input))) {
         if (Object.hasOwn(state, name) && !/^(modelMemory:|selectedAdapter:|storageRef:|recipe$)/.test(name))
           throw Error('Workspace record already exists.');
-        state[name] = name.startsWith('task:') ? withoutFeedback(record) : record;
+        state[name] = name.startsWith('task:') ? archivedFeedback(record) : record;
       }
       state[key] = true;
       delete state.workspaceImportPending;

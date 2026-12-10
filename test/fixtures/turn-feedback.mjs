@@ -87,21 +87,35 @@ console.log('turn feedback ok');
   assert.equal(answer.status, 400);
   answer = await feedbackRoute('POST', `/api/conversations/${live}/turns/${crypto.randomUUID()}/feedback`, request('{"rating":"good"}'));
   assert.equal(answer.status, 404);
+  answer = await feedbackRoute('POST', `/api/conversations/${crypto.randomUUID()}/turns/${turnId}/feedback`, request('{"rating":"good"}'));
+  assert.equal(answer.status, 404, 'an unknown chat');
   answer = await feedbackRoute('POST', path, request('{"rating":"good"}'), 7000);
   assert.deepEqual(answer, { status: 200, body: { turnId, feedback: { rating: 'good', at: 7000 } } });
 }
 
-// The first save of a record (and an archive restore) cannot carry feedback in.
+// The first save of a record cannot carry feedback in. An archive restore
+// keeps the person's own ratings, validated, with the tuning exclusion
+// worked out again.
 {
   const fresh = crypto.randomUUID(), turnId = crypto.randomUUID();
   await actor.put('task:' + fresh, JSON.stringify({ id: fresh, kind: 'conversation', recipeKind: 'general', request: 'Hi',
     turns: [{ id: turnId, request: 'Hi', answer: { kind: 'text', text: 'Hello.' }, feedback: { rating: 'good', at: 1 } }] }));
   assert.equal(Object.hasOwn(JSON.parse(await actor.read())['task:' + fresh].turns[0], 'feedback'), false, 'a first put drops feedback');
   const restored = crypto.randomUUID(), ticket = crypto.randomUUID(), receipt = crypto.randomUUID();
+  const bad = crypto.randomUUID(), privateOne = crypto.randomUUID(), privateChat = crypto.randomUUID();
   await actor.workspaceRestore('begin', ticket, receipt, '{}');
-  await actor.workspaceRestore('commit', ticket, receipt, JSON.stringify({ ['task:' + restored]: { id: restored, kind: 'conversation',
-    request: 'Hi', turns: [{ id: turnId, request: 'Hi', answer: { kind: 'text', text: 'Hello.' }, feedback: { rating: 'needs-work', at: 1 } }] } }));
-  assert.equal(Object.hasOwn(JSON.parse(await actor.read())['task:' + restored].turns[0], 'feedback'), false, 'a restore drops feedback');
+  await actor.workspaceRestore('commit', ticket, receipt, JSON.stringify({
+    ['task:' + restored]: { id: restored, kind: 'conversation', request: 'Hi', turns: [
+      { id: turnId, request: 'Hi', answer: { kind: 'text', text: 'Hello.' }, feedback: { rating: 'needs-work', at: 1, note: 'extra' } },
+      { id: bad, request: 'Odd', answer: { kind: 'text', text: 'x' }, feedback: { rating: 'great', at: 2 } },
+      { id: privateOne, request: 'P', privateTurn: true, answer: { kind: 'text', text: 'x' }, feedback: { rating: 'good', at: 3 } }] },
+    ['task:' + privateChat]: { id: privateChat, kind: 'conversation', request: 'Hi', useModelMemory: false, turns: [
+      { id: turnId, request: 'Hi', answer: { kind: 'text', text: 'Hello.' }, feedback: { rating: 'good', at: 4, excludedFromTuning: false } }] } }));
+  const after = JSON.parse(await actor.read());
+  assert.deepEqual(after['task:' + restored].turns[0].feedback, { rating: 'needs-work', at: 1 }, 'a restore keeps archived feedback');
+  assert.equal(Object.hasOwn(after['task:' + restored].turns[1], 'feedback'), false, 'malformed feedback is dropped');
+  assert.deepEqual(after['task:' + restored].turns[2].feedback, { rating: 'good', at: 3, excludedFromTuning: true });
+  assert.deepEqual(after['task:' + privateChat].turns[0].feedback, { rating: 'good', at: 4, excludedFromTuning: true }, 'the exclusion is recomputed');
 }
 
 // Ratings on private chats and private turns are marked for exclusion from tuning.

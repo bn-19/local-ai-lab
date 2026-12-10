@@ -18,48 +18,65 @@ export function formatBytes(bytes) {
   return bytes === 1 ? '1 byte' : bytes.toLocaleString() + ' bytes';
 }
 const exactBytes = bytes => Number.isFinite(bytes) ? bytes.toLocaleString() + ' bytes' : '';
-export const statusLabel = status => ({ saved: 'Saved', 'in-use': 'In use', deleting: 'Deleting' })[status] || 'In use';
+export const statusLabel = status => ({ saved: 'Saved', 'in-use': 'In use', deleting: 'Finishing delete…' })[status] || 'In use';
+/** Own size on this Mac for people: "No files on this Mac yet" instead of 0 bytes. */
+export const sizeOnMac = bytes => !Number.isFinite(bytes) ? null : bytes > 0 ? formatBytes(bytes) + ' on this Mac' : 'No files on this Mac yet';
 const iconFor = kind => (kind === 'report' ? icons.report : kind === 'tool' ? icons.tool : icons.model)();
 const chatCount = count => count === 1 ? '1 chat' : `${count} chats`;
 export const canStartChat = model => ['chat', 'profile'].includes(model?.kind);
-export const openLabel = model => model?.kind === 'tool' ? 'Open tool' : model?.kind === 'report' ? 'Use report' : null;
+export const openLabel = model => model?.kind === 'tool' ? 'Open tool' : model?.kind === 'report' ? 'Run on a new file' : null;
 
 let confirmSeq = 0;
 /**
  * The delete step, inside the page or a card (never a browser confirm()).
  * Shows the exact space freed for the chosen option, what is kept and why,
  * and a Keep chats / Delete chats too choice that defaults to keep.
+ *
+ * A model whose delete was interrupted (status "deleting") opens the same
+ * step to finish it: the figures are the plan the companion will resume
+ * with, Delete chats too is offered only when it was the confirmed choice,
+ * and switching to Keep chats is always allowed.
  */
 export function deleteConfirm(api, model, { onDeleted = () => {}, onCancel = () => {} } = {}) {
   const uid = 'model-delete-' + (++confirmSeq);
-  const title = el('h3', { class: 'model-delete-title', id: uid + '-title' }, 'Delete ' + model.name + '?');
+  const resuming = model.status === 'deleting';
+  const title = el('h3', { class: 'model-delete-title', id: uid + '-title' }, (resuming ? 'Finish deleting ' : 'Delete ') + model.name + '?');
   const freed = el('p', { class: 'model-delete-freed' }, 'Measuring the space on this Mac…');
   const kept = el('ul', { class: 'model-delete-kept', hidden: true });
   const keepChats = el('input', { type: 'radio', name: uid + '-chats', id: uid + '-keep', value: 'keep', checked: true });
   const dropChats = el('input', { type: 'radio', name: uid + '-chats', id: uid + '-drop', value: 'delete' });
-  keepChats.checked = true; dropChats.checked = false;
-  const chats = model.chatIds?.length || 0;
+  const dropByDefault = resuming && Boolean(model.deletion?.deleteChats);
+  keepChats.checked = !dropByDefault; dropChats.checked = dropByDefault;
+  const chats = resuming ? Math.max(0, (model.deletion?.chatCount ?? model.chatIds?.length ?? 0) - (model.deletion?.chatsDone ?? 0)) : model.chatIds?.length || 0;
+  const dropLabel = el('label', { for: dropChats.id }, dropChats, el('span', {}, el('strong', {}, 'Delete chats too'), el('small', {}, chatCount(chats) + ' will be deleted from this Mac.')));
   const choice = el('fieldset', { class: 'model-delete-choice', hidden: !chats },
     el('legend', {}, 'Chats in this model'),
     el('label', { for: keepChats.id }, keepChats, el('span', {}, el('strong', {}, 'Keep chats'), el('small', {}, 'They stay readable and can continue with a base model.'))),
-    el('label', { for: dropChats.id }, dropChats, el('span', {}, el('strong', {}, 'Delete chats too'), el('small', {}, chatCount(chats) + ' will be deleted from this Mac.'))));
-  const confirm = el('button', { type: 'button', class: 'danger', disabled: true }, 'Delete model');
+    dropLabel);
+  const confirm = el('button', { type: 'button', class: 'danger', disabled: true }, resuming ? 'Finish delete' : 'Delete model');
   const cancel = el('button', { type: 'button', class: 'text-button' }, 'Cancel');
   const status = el('p', { class: 'model-delete-status', role: 'status' });
-  const element = el('section', { class: 'model-delete', 'aria-labelledby': title.id }, title,
-    el('p', { class: 'model-delete-note' }, 'Deleting removes this model’s tuned weights and run files from this Mac. Base models other models or chats use are kept.'),
+  const note = resuming
+    ? 'An earlier delete of this model was interrupted. Finishing it removes the rest of its tuned weights and run files. Anything another model now uses is kept.'
+    : 'Deleting removes this model’s tuned weights and run files from this Mac. Base models other models or chats use are kept.';
+  const element = el('section', { class: 'model-delete', 'aria-labelledby': title.id, 'data-resume': String(resuming) }, title,
+    el('p', { class: 'model-delete-note' }, note),
     freed, kept, choice, el('div', { class: 'model-delete-actions' }, confirm, cancel), status);
   let preview = null, busy = false;
   const dropping = () => dropChats.checked === true;
   const option = () => preview?.[dropping() ? 'deleteChats' : 'keepChats'];
   function render() {
+    // A resumed delete whose confirmed choice kept the chats cannot widen to deleting them.
+    dropLabel.hidden = Boolean(preview) && !preview.deleteChats;
+    if (dropLabel.hidden && dropChats.checked) { dropChats.checked = false; keepChats.checked = true; }
     const current = option();
     if (!current) return;
     freed.textContent = current.freedBytes > 0 ? 'Frees ' + formatBytes(current.freedBytes) + ' on this Mac' : 'Frees no space on this Mac: nothing here is only this model’s';
     freed.title = exactBytes(current.freedBytes);
     kept.replaceChildren(...(current.kept || []).map(item => el('li', {}, 'Kept · ' + (item.detail || item.name) + (item.bytes ? ' · ' + formatBytes(item.bytes) : ''))));
     kept.hidden = !current.kept?.length;
-    confirm.textContent = current.freedBytes > 0 ? 'Delete and free ' + formatBytes(current.freedBytes) : 'Delete model';
+    confirm.textContent = resuming ? (current.freedBytes > 0 ? 'Finish and free ' + formatBytes(current.freedBytes) : 'Finish delete')
+      : current.freedBytes > 0 ? 'Delete and free ' + formatBytes(current.freedBytes) : 'Delete model';
     confirm.disabled = busy || Boolean(current.blockedBy?.length);
     if (current.blockedBy?.length) status.textContent = 'This model is in use by work on this Mac. Wait for it to finish, then try again.';
   }
@@ -68,7 +85,7 @@ export function deleteConfirm(api, model, { onDeleted = () => {}, onCancel = () 
   confirm.addEventListener('click', async () => {
     if (busy || confirm.disabled) return;
     busy = true; confirm.disabled = cancel.disabled = keepChats.disabled = dropChats.disabled = true;
-    status.textContent = 'Deleting…';
+    status.textContent = resuming ? 'Finishing delete…' : 'Deleting…';
     try {
       const result = await api.post('/api/models/' + model.id + '/delete', { deleteChats: dropping() });
       status.textContent = '';
@@ -80,12 +97,13 @@ export function deleteConfirm(api, model, { onDeleted = () => {}, onCancel = () 
   });
   (async () => {
     try {
-      preview = model.deletePreview || (await api.get('/api/models/' + model.id)).deletePreview;
+      // A resumed delete always reads the plan fresh: it may have changed since the page loaded.
+      preview = (!resuming && model.deletePreview) || (await api.get('/api/models/' + model.id)).deletePreview;
       if (!preview) throw Error('This companion did not report the space a deletion frees.');
       render();
     } catch (error) { freed.textContent = 'The space this frees is unavailable: ' + error.message; }
   })();
-  return { element, focus: () => (chats ? keepChats : confirm.disabled ? cancel : confirm).focus() };
+  return { element, focus: () => (chats ? (dropChats.checked ? dropChats : keepChats) : confirm.disabled ? cancel : confirm).focus() };
 }
 
 /**
@@ -109,6 +127,10 @@ export function modelPage(api, { onOpenChat = () => {}, onNewChat = () => {}, on
   const openTool = el('button', { type: 'button', class: 'primary', hidden: true });
   const save = el('button', { type: 'button', class: 'secondary' }, 'Save model');
   const remove = el('button', { type: 'button', class: 'secondary danger-text' }, 'Delete model');
+  const resume = el('button', { type: 'button', class: 'primary', hidden: true }, 'Resume delete');
+  const deletingNote = el('p', { class: 'model-page-deleting', hidden: true }, 'Finishing delete… An earlier delete of this model was interrupted. Resume it to finish.');
+  // "Run on a new file" for saved reports: the app mounts the run form here.
+  const runSlot = el('div', { class: 'model-page-run' });
   const facts = el('dl', { class: 'model-page-facts' });
   const chats = el('ul', { class: 'model-page-chats', role: 'list' });
   const noChats = el('p', { class: 'muted' }, 'No chats yet.');
@@ -116,8 +138,8 @@ export function modelPage(api, { onOpenChat = () => {}, onNewChat = () => {}, on
   const status = el('p', { class: 'model-page-status', role: 'status' });
   const element = el('article', { class: 'model-page', 'aria-labelledby': heading.id }, back,
     el('header', { class: 'model-page-header' }, icon, el('div', { class: 'model-page-title' }, el('div', { class: 'model-page-name' }, heading, rename), purpose, renameForm)),
-    el('div', { class: 'model-page-actions' }, newChat, openTool, save, remove),
-    confirmSlot, facts,
+    el('div', { class: 'model-page-actions' }, newChat, openTool, save, remove, resume),
+    deletingNote, confirmSlot, runSlot, facts,
     el('section', { class: 'model-page-section', 'aria-labelledby': 'model-page-chats-title' }, el('h2', { id: 'model-page-chats-title' }, 'Chats'), chats, noChats),
     status);
   let model = null, version = 0, busy = false, confirmer = null;
@@ -131,14 +153,19 @@ export function modelPage(api, { onOpenChat = () => {}, onNewChat = () => {}, on
     newChat.hidden = !canStartChat(model);
     openTool.hidden = !openLabel(model);
     openTool.textContent = openLabel(model) || '';
+    const deleting = model.status === 'deleting';
     save.hidden = !unsaved;
-    remove.hidden = Boolean(confirmer);
-    for (const button of [newChat, openTool, save, remove, rename]) button.disabled = busy || model.status === 'deleting';
+    remove.hidden = Boolean(confirmer) || deleting;
+    resume.hidden = !deleting || Boolean(confirmer);
+    deletingNote.hidden = !deleting;
+    if (deleting) { newChat.hidden = openTool.hidden = true; }
+    for (const button of [newChat, openTool, save, remove, rename]) button.disabled = busy || deleting;
+    resume.disabled = busy;
     const base = model.baseModel;
     const rows = [
       ['Status', statusLabel(model.status) + (unsaved ? ' · not saved yet' : '')],
       ['Base model', base ? [base.id.split('/').pop(), base.revision ? String(base.revision).slice(0, 7) : null, base.shared ? 'shared with other models' : null].filter(Boolean).join(' · ') : 'None'],
-      ['Size on this Mac', Number.isFinite(model.sizeBytes) ? formatBytes(model.sizeBytes) + (base?.bytes ? ' · base model ' + formatBytes(base.bytes) : '') : 'Not measured'],
+      ['Size on this Mac', Number.isFinite(model.sizeBytes) ? (model.sizeBytes > 0 ? formatBytes(model.sizeBytes) : 'No files of its own yet') + (base?.bytes ? ' · base model ' + formatBytes(base.bytes) : '') : 'Not measured'],
       ['Last used', lastUsedLabel(model.lastUsedAt, now())],
     ];
     facts.replaceChildren(...rows.flatMap(([label, value]) => [el('dt', {}, label), el('dd', {}, value)]));
@@ -148,7 +175,7 @@ export function modelPage(api, { onOpenChat = () => {}, onNewChat = () => {}, on
   }
   async function show(id, { focus = true } = {}) {
     const stamp = ++version;
-    confirmer = null; confirmSlot.replaceChildren(); renameForm.hidden = true; status.textContent = '';
+    confirmer = null; confirmSlot.replaceChildren(); runSlot.replaceChildren(); renameForm.hidden = true; status.textContent = '';
     if (!model || model.id !== id) { heading.textContent = 'Loading model…'; facts.replaceChildren(); chats.replaceChildren(); }
     try {
       const loaded = await api.get('/api/models/' + id);
@@ -194,14 +221,18 @@ export function modelPage(api, { onOpenChat = () => {}, onNewChat = () => {}, on
   });
   newChat.addEventListener('click', () => { if (model && !newChat.disabled) onNewChat(model); });
   openTool.addEventListener('click', () => { if (model && !openTool.disabled) onOpenTool(model); });
-  remove.addEventListener('click', () => {
+  function openDelete(from) {
     if (!model || busy) return;
     confirmer = deleteConfirm(api, model, {
       onDeleted: result => { confirmer = null; confirmSlot.replaceChildren(); const name = model.name; model = null; onDeleted(result, name); },
-      onCancel: () => { confirmer = null; confirmSlot.replaceChildren(); render(); remove.focus(); },
+      onCancel: () => { confirmer = null; confirmSlot.replaceChildren(); render(); from.focus(); },
     });
     confirmSlot.replaceChildren(confirmer.element);
     render(); confirmer.focus();
-  });
-  return { element, show, current: () => model };
+  }
+  remove.addEventListener('click', () => openDelete(remove));
+  resume.addEventListener('click', () => openDelete(resume));
+  /** Mount the run form for "Run on a new file" (saved reports). */
+  function showRun(node) { runSlot.replaceChildren(node); }
+  return { element, show, current: () => model, showRun };
 }
