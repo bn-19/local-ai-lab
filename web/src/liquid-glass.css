@@ -2,7 +2,9 @@
  * Liquid Glass layer. Loaded after styles.css and only restyles surfaces:
  * no layout, copy or state changes. Content stays on solid-enough fills;
  * glass is reserved for navigation, controls and floating panels.
- * Fallbacks: no backdrop-filter, prefers-reduced-transparency and
+ * Fallbacks: no backdrop-filter, prefers-reduced-transparency,
+ * data-reduce-transparency (set by the Mac app from the macOS setting,
+ * which WebKit does not expose as a media query) and
  * prefers-contrast: more all return to opaque surfaces.
  */
 :root {
@@ -110,10 +112,10 @@ button, .button {
   -webkit-backdrop-filter: var(--glass-blur-soft);
   backdrop-filter: var(--glass-blur-soft);
   box-shadow: var(--glass-specular), 0 1px 2px rgba(28, 41, 51, .08);
-  transition: background-color .18s ease, box-shadow .18s ease, transform .12s ease;
+  transition: background-color .18s ease, box-shadow .18s ease;
 }
 button:hover, .button:hover { background: var(--glass-sheen), var(--glass-tint-strong); box-shadow: var(--glass-specular), 0 6px 18px -8px rgba(28, 41, 51, .3); }
-button:active, .button:active { background: var(--glass-sheen), var(--glass-tint-strong); transform: scale(.98); }
+button:active, .button:active { background: var(--glass-sheen), var(--glass-tint-strong); }
 button.primary, .button.primary {
   border-color: color-mix(in srgb, var(--accent) 70%, black);
   background: linear-gradient(180deg, rgba(255, 255, 255, .22), rgba(255, 255, 255, 0) 55%), var(--accent);
@@ -191,13 +193,15 @@ article[data-answer=draft] .chat-answer, .research-citation, .trip-day { backgro
   body { background: var(--bg); }
   * { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
 }
+:root[data-reduce-transparency] { --glass-tint: var(--surface); --glass-tint-strong: var(--surface); --glass-tint-quiet: var(--rail); --glass-sheen: linear-gradient(transparent, transparent); }
+:root[data-reduce-transparency] body { background: var(--bg); }
+:root[data-reduce-transparency] * { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
 @media (prefers-contrast: more) {
   :root { --glass-tint: var(--surface); --glass-tint-strong: var(--surface); --glass-tint-quiet: var(--rail); --glass-edge: var(--control-line); --glass-sheen: linear-gradient(transparent, transparent); }
   body { background: var(--bg); }
 }
 @media (prefers-reduced-motion: reduce) {
   button, .button, .nav, .chat-composer { transition: none; }
-  button:active, .button:active { transform: none; }
 }
 @media (max-width: 1050px) {
   .shell { grid-template-columns: calc(190px + var(--rail-inset)) minmax(0, 1fr); }

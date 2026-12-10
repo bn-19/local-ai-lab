@@ -43,11 +43,11 @@ A calm reading column: the person's message is a tinted bubble on the right; eac
 
 ## Liquid Glass material
 
-`web/src/liquid-glass.css` layers a translucent material over the base tokens. Navigation floats as an inset glass sheet; controls are capsules with a specular top rim; the composer, panels and notices use the same tinted, blurred material over a static ambient gradient. Content (answers, tables, charts) keeps solid ink. Glass never animates on its own. Reduced transparency, increased contrast and browsers without `backdrop-filter` fall back to opaque surfaces.
+`web/src/liquid-glass.css` layers a translucent material over the base tokens. Navigation floats as an inset glass sheet; controls are capsules with a specular top rim; the composer, panels and notices use the same tinted, blurred material over a static ambient gradient. Content (answers, tables, charts) keeps solid ink. Glass never animates on its own. Reduced transparency, increased contrast and browsers without `backdrop-filter` fall back to opaque surfaces. WebKit does not report the macOS Reduce transparency setting to the page, so the Mac app sets `data-reduce-transparency` on the root element at load and whenever the setting changes; the stylesheet treats it like the media query. Buttons respond to press with a colour change only, no scaling.
 
 ## Typography and shape
 
-System sans-serif with 14–16 px body text, 12 px labels and a 32 px main heading. Medium-weight labels, tabular numerals for measured values, 22 px panel radii, capsule controls and thin translucent borders. No external fonts or remote assets.
+System sans-serif with 14–16 px body text, 12 px labels (11 px only for uppercase eyebrows and chart axis text) and a 32 px main heading. Medium-weight labels, tabular numerals for measured values, 22 px panel radii, capsule controls and thin translucent borders. No external fonts or remote assets.
 
 ## States and copy
 
