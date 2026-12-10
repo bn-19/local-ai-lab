@@ -853,3 +853,57 @@ main:focus { outline:none; }
   .task-icon { width: 30px; height: 30px; }
   .task-icon::after { inset: 7px; }
 }
+
+/* Conversation: calm reading column, a quiet mark on each reply, results as objects. */
+.chat-main > header { margin-bottom: 6px; }
+.chat-source:not([hidden]) { display: inline-flex; align-items: center; gap: 7px; margin: 10px 0 0; padding: 3px 12px 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 500; color: var(--muted); background: color-mix(in srgb, var(--muted) 9%, transparent); }
+.chat-source::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); flex: none; }
+.conversation-workspace .chat-turns article { margin-block: 30px; }
+.conversation-workspace .chat-question { padding: 10px 16px; border-radius: 20px 20px 6px 20px; font-size: 15px; }
+.chat-question + *::before { content: ""; display: block; width: 22px; height: 22px; margin: 18px 0 10px; border-radius: 7px; background: url("../favicon.svg") center / cover; }
+.chat-question + .chat-answer-label::before { margin-bottom: 10px; }
+.chat-answer, .research-answer, .trip-answer { font-size: 16px; line-height: 1.7; max-width: 66ch; }
+.chat-answer { margin: 0 0 10px; }
+.chat-turns article > .text-button, .chat-turns article > button.secondary { min-height: 30px; padding: 4px 14px; font-size: 13px; }
+.chat-turns article > .text-button { padding: 0; color: var(--muted); }
+.chat-turns article > .text-button:hover { color: var(--accent); }
+.chat-turns details { font-size: 13px; color: var(--muted); margin-top: 8px; }
+.chat-style-panel:not([hidden]) { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: 4px 0 8px; font-size: 13px; }
+.chat-style-panel button { min-height: 30px; padding: 4px 14px; font-size: 13px; }
+.chat-style-panel details { color: var(--muted); }
+.chat-style-panel details[open] { flex-basis: 100%; }
+/* Email drafts read as a sheet of paper. */
+.chat-answer-label { display: block; font-size: 12px; font-weight: 600; color: var(--muted); margin-bottom: 8px; }
+article[data-answer=draft] .chat-answer { padding: 22px 26px; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); font-size: 15px; }
+article[data-answer=draft] > button { margin-top: 4px; }
+/* Research: each claim with its source as a card. */
+.research-citation { padding: 12px 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); font-size: 14px; }
+.research-citation summary { font-weight: 550; }
+.research-citation blockquote { color: var(--ink); line-height: 1.6; border-inline-start-color: var(--accent); }
+/* Trips: each day as a card with a route down its stops. */
+.trip-answer > p { color: var(--muted); font-size: 14px; }
+.trip-day { margin-block: 14px; padding: 18px 22px; border: 1px solid var(--line); border-radius: 18px; background: var(--surface); }
+.trip-day h3 { margin: 0 0 6px; font-size: 16px; }
+.trip-day ol { list-style: none; margin: 8px 0; padding: 0; }
+.trip-day li { position: relative; padding: 4px 0 14px 26px; }
+.trip-day li::before { content: ""; position: absolute; left: 3px; top: 10px; width: 9px; height: 9px; border-radius: 50%; border: 2px solid var(--accent); background: var(--surface); }
+.trip-day li:not(:last-child)::after { content: ""; position: absolute; left: 8px; top: 23px; bottom: 0; width: 1px; background: var(--line); }
+.trip-day li strong { font-size: 15px; }
+.trip-day li p { font-size: 14px; line-height: 1.55; }
+.trip-day > p { margin: 4px 0 0; font-size: 13px; }
+/* Pictures. */
+.chat-picture img { border-radius: 20px; border: 0; box-shadow: 0 18px 44px -18px rgba(20, 30, 40, .45); }
+/* Chat list. */
+.chat-history-list { display: grid; gap: 2px; }
+.chat-history-list button { border-radius: 12px; padding: 9px 11px; }
+.chat-history-list button[aria-current=page] { box-shadow: inset 0 0 0 1px var(--line); }
+@media (max-width: 800px) {
+  .chat-history { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); padding: 12px; }
+  .chat-history h2 { display: none; }
+  .chat-history-list { display: flex; gap: 8px; max-height: none; overflow-x: auto; overscroll-behavior-x: contain; scroll-snap-type: x proximity; padding-bottom: 2px; }
+  .chat-history-list > li { flex: 0 0 min(220px, 70%); scroll-snap-align: start; }
+  .chat-history-list button { height: 100%; }
+  .chat-question + *::before { margin-top: 14px; }
+  article[data-answer=draft] .chat-answer { padding: 16px 18px; }
+  .trip-day { padding: 14px 16px; }
+}

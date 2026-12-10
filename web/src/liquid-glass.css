@@ -170,6 +170,15 @@ input::file-selector-button { border-radius: var(--radius-control); background: 
 #dashboard .followup:focus-within { border-color: color-mix(in srgb, var(--accent) 55%, transparent); box-shadow: var(--glass-specular), var(--glass-shadow-lift), 0 0 0 4px color-mix(in srgb, var(--accent) 16%, transparent); }
 #dashboard .followup input { background: transparent; box-shadow: none; }
 
+/* Conversation results on glass. */
+article[data-answer=draft] .chat-answer, .research-citation, .trip-day { background: var(--glass-sheen), var(--glass-tint-strong); border-color: var(--glass-edge); box-shadow: var(--glass-specular), var(--glass-shadow); }
+.chat-source:not([hidden]) { background: var(--glass-tint); box-shadow: var(--glass-specular); }
+.chat-history-list button:hover { background: var(--glass-tint-quiet); }
+.chat-history-list button[aria-current=page] { background: var(--glass-sheen), var(--glass-tint-strong); box-shadow: var(--glass-specular), 0 4px 14px -8px rgba(28, 41, 51, .25); }
+.chat-turns article > .text-button, .chat-history-list button { -webkit-backdrop-filter: none; backdrop-filter: none; }
+.chat-history-list button:not([aria-current]) { box-shadow: none; }
+.chat-history-list button:not([aria-current]):not(:hover) { background: transparent; }
+
 /* Readable content on top of glass: charts and tables keep solid ink. */
 .chart svg text { fill: var(--muted); }
 

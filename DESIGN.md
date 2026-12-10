@@ -37,6 +37,10 @@ Title, then one summary line naming the measure, entries used and any filter. Ke
 
 The monthly report uses the dashboard's chart language: rounded axis steps, a soft fill under each observed run, a dot on every observed month with the latest one leading and labelled, and a shaded band where a month has no data. Activity puts the current job and a status pill above a connected step indicator, then recorded steps as a vertical timeline and measured timing as one strip. Tools & tasks groups rows into two panels, each row with an icon for its kind; reusable tools carry the primary action.
 
+## Conversation
+
+A calm reading column: the person's message is a tinted bubble on the right; each reply starts with the small Local Lab mark and reads as 16 px text up to 66 characters wide. The header carries a pill naming where the chat runs. Results that are objects get their own surface: an email draft is a sheet, each research source is a card, each trip day is a card with a route down its stops, and pictures sit on a soft shadow. On phones the chat list becomes one swipeable row so the conversation starts near the top.
+
 ## Liquid Glass material
 
 `web/src/liquid-glass.css` layers a translucent material over the base tokens. Navigation floats as an inset glass sheet; controls are capsules with a specular top rim; the composer, panels and notices use the same tinted, blurred material over a static ambient gradient. Content (answers, tables, charts) keeps solid ink. Glass never animates on its own. Reduced transparency, increased contrast and browsers without `backdrop-filter` fall back to opaque surfaces.
