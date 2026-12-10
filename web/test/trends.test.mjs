@@ -69,7 +69,48 @@ test('reopening a report can reuse its existing date policy or save an alternate
 test('trend chart never turns gaps into zero or connects observations across missing months',t=>{dom(t);const chart=trendChart([{month:'2026-01',value:100},{month:'2026-02',value:40},{month:'2026-03',value:null},{month:'2026-04',value:50}]);assert.equal(chart.querySelectorAll('circle').length,3);assert.equal(chart.querySelectorAll('path[data-segment=observed]').length,1);assert.match(chart.textContent,/gap/);const zero=trendChart([{month:'2026-01',value:0}]);assert.equal(zero.querySelectorAll('circle').length,1);assert.ok(!zero.innerHTML.includes('NaN'));});
 test('model review never calculates without explicit confirmation; maps unused columns to null',async t=>{const {document,window}=dom(t);let request;const api={get:async()=>({jobs:[]}),post:async(route,body)=>{request={route,body};throw Error('fixture stops before a job');}};const flow=trendWorkspace(api);flow.setConnected(true);document.body.append(flow.element);const task={id:'trend-id',request:'How did revenue change month to month?',trendReview:{jobId:'review',plan:{intent:'monthly_total',dateColumn:'Date',valueMode:'column',amountColumn:'Amount'},dateHints:{dateFormat:'iso',start:'2026-01-01',end:'2026-05-01',note:'Confirm dates'},dataset:{name:'Fictional.csv',columns:['Date','Amount'].map(name=>({name}))}}};await flow.open(task);const form=flow.element.querySelector('form');form.dispatchEvent(new window.Event('submit',{cancelable:true}));await flush();assert.equal(request,undefined);assert.match(flow.element.textContent,/Confirm the definition/);flow.element.querySelector('[aria-label="I confirm this monthly definition"]').checked=true;form.dispatchEvent(new window.Event('submit',{cancelable:true}));await flush();assert.equal(request.route,'/api/trends/trend-id/calculate');assert.equal(request.body.confirm,true);assert.equal(request.body.definition.quantityColumn,null);flow.dispose();});
 
-test('extreme chart range stays usable without invalid SVG coordinates',t=>{dom(t);const chart=trendChart([{month:'2026-01',value:1e308},{month:'2026-02',value:-1e308}]);assert.match(chart.textContent,/Use the exact monthly table/);assert.ok(!chart.innerHTML.includes('NaN'));});
+test('extreme finite monthly totals use the exact report table when the axis cannot be represented', t => {
+  const {document}=dom(t);
+  const createElementNS=document.createElementNS.bind(document);
+  let gridLines=0;
+  document.createElementNS=(namespace, tag, ...options)=>{
+    // Fail boundedly even when testing a renderer that still increments a stuck tick.
+    if(tag==='line')assert.ok(++gridLines<=8,'axis exceeds its tick budget');
+    return createElementNS(namespace,tag,...options);
+  };
+  const exact=new Intl.NumberFormat('en-US',{maximumSignificantDigits:21});
+  for(const values of [[Number.MAX_VALUE],[-Number.MAX_VALUE],[Number.MIN_VALUE],[-Number.MIN_VALUE],[-1e308,1e308]]){
+    gridLines=0;
+    const months=values.map((value,i)=>({month:`2026-0${i+1}`,value,datedRows:1}));
+    const report=trendResultView({trendResult:{definition:{metricLabel:'Synthetic amount'},datasetName:'fixture.csv',months,comparisons:[]}});
+    assert.match(report.querySelector('.trend-chart').textContent,/Use the exact monthly table/);
+    assert.equal(report.querySelector('.trend-chart svg'),null);
+    assert.equal(report.querySelector('.trend-table caption').textContent,'Exact monthly values');
+    assert.deepEqual([...report.querySelectorAll('.trend-table tbody td:first-of-type')].map(cell=>cell.textContent),
+      values.map(value=>exact.format(value)));
+  }
+});
+
+test('representable axes keep readable signed ticks and the observed points', t => {
+  dom(t);
+  const months=[-75,-12,null,55].map((value,i)=>({month:`2026-0${i+1}`,value}));
+  const chart=trendChart(months);
+  assert.deepEqual([...chart.querySelectorAll('.chart-grid + .chart-axis')].map(tick=>tick.textContent),['-100','-50','0','50','100']);
+  assert.equal(chart.querySelectorAll('circle').length,3);
+  assert.equal(chart.querySelectorAll('.trend-point--last').length,1);
+  assert.equal(chart.querySelectorAll('.trend-gap-band').length,1);
+  assert.equal(chart.querySelectorAll('path[data-segment=observed]').length,1);
+  for(const values of [[-11,-2],[0],[1e308]]){
+    const figure=trendChart(values.map((value,i)=>({month:`2026-0${i+1}`,value})));
+    const lines=figure.querySelectorAll('.chart-grid');
+    assert.ok(lines.length>=2&&lines.length<=8);
+    assert.equal(figure.querySelectorAll('circle').length,values.length);
+    assert.doesNotMatch(figure.innerHTML,/NaN|Infinity/);
+  }
+  const allMissing=trendChart([{month:'2026-01',value:null}]);
+  assert.equal(allMissing.querySelector('svg'),null);
+  assert.match(allMissing.textContent,/Gaps indicate missing values/);
+});
 
 test('setup approvals are singular and cannot create duplicate or changed requests',async t=>{const {document,window}=dom(t);let posts=0,resolveCreate;const api={upload:async()=>({id:'csv',columns:[{name:'Date'}],rows:1,name:'fixture.csv'}),get:async()=>({compatible:true,runtimeReady:false,modelCached:false,model:{downloadGB:2.28},setupDownloadBytes:100}),post:async()=>{posts++;return new Promise(resolve=>resolveCreate=resolve);}};const flow=trendWorkspace(api);flow.setConnected(true);document.body.append(flow.element);const file=flow.element.querySelector('input[type=file]');Object.defineProperty(file,'files',{value:[{name:'fixture.csv'}]});file.dispatchEvent(new window.Event('change'));await flush();flow.element.querySelector('textarea').value='Total activity by month';const form=flow.element.querySelector('form');for(let i=0;i<2;i++){form.dispatchEvent(new window.Event('submit',{cancelable:true}));await flush();}assert.equal(flow.element.querySelectorAll('.tool-approval').length,1);const old=flow.element.querySelector('.tool-approval button');const question=flow.element.querySelector('textarea');question.value='Different question';question.dispatchEvent(new window.Event('input'));old.dispatchEvent(new window.Event('click'));await flush();assert.equal(posts,0);form.dispatchEvent(new window.Event('submit',{cancelable:true}));await flush();const approve=flow.element.querySelector('.tool-approval button');approve.dispatchEvent(new window.Event('click'));approve.dispatchEvent(new window.Event('click'));await flush();assert.equal(posts,1);flow.dispose();});
 

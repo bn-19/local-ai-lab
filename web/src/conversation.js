@@ -281,7 +281,7 @@ export function conversationWorkspace(
   const original = el('details', { class: 'chat-original' }, originalLabel, incoming);
   const autoMode = el('button', { type: 'button', class: 'text-button', hidden: true });
   const attachments = el('div', { class: 'chat-attachments' }, autoMode, attachment, original);
-  const source = el('p', { class: 'muted', hidden: true });
+  const source = el('p', { class: 'muted chat-source', hidden: true });
   const turns = el('div', {
     class: 'chat-turns',
     role: 'log',
@@ -401,7 +401,7 @@ export function conversationWorkspace(
   const nextUpdate = el('button', { type: 'button', class: 'secondary' }, 'New update with this style');
   const guideText = el('p', { class: 'writing-guide-text' });
   const guide = el('details', {}, el('summary', {}, 'Saved writing guide'), guideText);
-  const stylePanel = el('div', { hidden: true }, saveStyle, nextUpdate, newWithGuide, guide, editGuide);
+  const stylePanel = el('div', { class: 'chat-style-panel', hidden: true }, saveStyle, nextUpdate, newWithGuide, guide, editGuide);
   let chosen = null;
   const choices = [
     { kind: 'general', title: 'Brainstorm ideas', example: 'Help me brainstorm a hands-on workshop for beginners.', available: canChat },
@@ -634,10 +634,10 @@ export function conversationWorkspace(
       const addedAt = Math.max(0, shownCount);
       let hasDraft = record.turns.slice(0, addedAt).some((t) => t.answer.kind === 'draft');
       for (const turn of record.turns.slice(addedAt)) {
-        const article = el('article', {}, el('h2', { class: 'chat-question' }, turn.request));
+        const article = el('article', { 'data-answer': image ? 'image' : trip ? 'itinerary' : turn.answer.kind || 'text' }, el('h2', { class: 'chat-question' }, turn.request));
         const draft = email && turn.answer.kind === 'draft';
         if (draft)
-          article.append(el('span', { class: 'muted' }, hasDraft ? 'Revised draft' : 'Draft'));
+          article.append(el('span', { class: 'muted chat-answer-label' }, hasDraft ? 'Revised draft' : 'Draft'));
         if (trip) article.append(tripView(turn.answer));
         else if (turn.answer.kind === 'research') article.append(researchView(turn.answer));
         else if (image) article.append(pictureView(api, record.id, turn));

@@ -29,9 +29,25 @@ Use the paired system-appearance tokens in `web/src/styles.css`. Light mode uses
 | Goodbudget, Income vs Spending | `471112395/oth_wa746` | Pair the chart with exact figures in the same report. |
 | Budget, Net Worth Trend | `1525179720/oth_nyywf` | Put the period and headline value where the reader first looks. |
 
+## CSV dashboard
+
+Title, then one summary line naming the measure, entries used and any filter. Key figures share one panel with fine dividers; the first figure leads in the accent at display size. Charts use one accent for the leading mark (the latest point on a trend, the highest group on a comparison) and quiet tints for the rest, dashed hairline grids, a solid baseline and direct value labels. Exact values stay one disclosure away under each chart.
+
+## Monthly report, Activity and saved work
+
+The monthly report uses the dashboard's chart language: rounded axis steps, a soft fill under each observed run, a dot on every observed month with the latest one leading and labelled, and a shaded band where a month has no data. Activity puts the current job and a status pill above a connected step indicator, then recorded steps as a vertical timeline and measured timing as one strip. Tools & tasks groups rows into two panels, each row with an icon for its kind; reusable tools carry the primary action.
+
+## Conversation
+
+A calm reading column: the person's message is a tinted bubble on the right; each reply starts with the small Local Lab mark and reads as 16 px text up to 66 characters wide. The header carries a pill naming where the chat runs. Results that are objects get their own surface: an email draft is a sheet, each research source is a card, each trip day is a card with a route down its stops, and pictures sit on a soft shadow. On phones the chat list becomes one swipeable row so the conversation starts near the top.
+
+## Liquid Glass material
+
+`web/src/liquid-glass.css` layers a translucent material over the base tokens. Navigation floats as an inset glass sheet; controls are capsules with a specular top rim; the composer, panels and notices use the same tinted, blurred material over a static ambient gradient. Content (answers, tables, charts) keeps solid ink. Glass never animates on its own. Reduced transparency, increased contrast and browsers without `backdrop-filter` fall back to opaque surfaces.
+
 ## Typography and shape
 
-System sans-serif with 14–16 px body text, 12 px labels and a 32 px main heading. Medium-weight labels, tabular numerals for measured values, 8–12 px radii and thin full borders. No external fonts or remote assets.
+System sans-serif with 14–16 px body text, 12 px labels and a 32 px main heading. Medium-weight labels, tabular numerals for measured values, 22 px panel radii, capsule controls and thin translucent borders. No external fonts or remote assets.
 
 ## States and copy
 

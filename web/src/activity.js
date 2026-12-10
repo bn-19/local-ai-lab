@@ -76,18 +76,19 @@ const preset=el('select',{id:'cloud-model'},el('option',{value:'gpt5mini'},'GPT-
 const historyList=el('div');
 const eventList=el('ol',{class:'agent-events','aria-label':'Recorded activity'});
 let eventSignature='';
-monitor.append(monitorStatus,stepList,eventList,el('div',{class:'monitor-metrics'},el('div',{},el('span',{},'Elapsed'),elapsedValue),el('div',{},el('span',{},'ETA'),etaValue),el('div',{},el('span',{},'Cloud API avoided · est.'),costValue)),coverage,el('details',{},el('summary',{},'Cost assumptions'),el('div',{class:'fields'},el('label',{for:'cloud-model'},'Compare with',preset),el('label',{for:'cloud-input-rate'},'Input · USD / 1M tokens',rateInput),el('label',{for:'cloud-output-rate'},'Output · USD / 1M tokens',rateOutput)),el('p',{},'Local token counts are a proxy for cloud usage. Updated after each measured call. Excludes electricity, hardware, caching, tools and training. This is an API-fee estimate, not net savings or an equivalent-quality claim.'),el('a',{href:'https://developers.openai.com/api/docs/models/gpt-5-mini',target:'_blank',rel:'noopener'},'GPT-5 mini rates · checked Oct 31, 2026')),el('details',{},el('summary',{},'Recent jobs'),historyList));
+monitor.append(el('section',{class:'monitor-card'},monitorStatus,stepList),el('section',{class:'monitor-events','aria-labelledby':'monitor-events-title'},el('h2',{id:'monitor-events-title'},'Recorded steps'),eventList),el('div',{class:'monitor-metrics'},el('div',{},el('span',{},'Elapsed'),elapsedValue),el('div',{},el('span',{},'ETA'),etaValue),el('div',{},el('span',{},'Cloud API avoided · est.'),costValue)),coverage,el('details',{},el('summary',{},'Cost assumptions'),el('div',{class:'fields'},el('label',{for:'cloud-model'},'Compare with',preset),el('label',{for:'cloud-input-rate'},'Input · USD / 1M tokens',rateInput),el('label',{for:'cloud-output-rate'},'Output · USD / 1M tokens',rateOutput)),el('p',{},'Local token counts are a proxy for cloud usage. Updated after each measured call. Excludes electricity, hardware, caching, tools and training. This is an API-fee estimate, not net savings or an equivalent-quality claim.'),el('a',{href:'https://developers.openai.com/api/docs/models/gpt-5-mini',target:'_blank',rel:'noopener'},'GPT-5 mini rates · checked Oct 31, 2026')),el('details',{},el('summary',{},'Recent jobs'),historyList));
 let monitorState=null;
 let stepSignature='',historySignature='';
+const stateLabel=status=>({ready:'Completed',completed:'Completed',running:'Running',active:'Running',queued:'Waiting',failed:'Failed',cancelled:'Stopped',interrupted:'Interrupted'})[status]||status||'Recorded';
 function duration(seconds){if(seconds===null)return 'Unavailable';return seconds<60?`${Math.floor(seconds)}s`:`${Math.floor(seconds/60)}m ${Math.floor(seconds%60)}s`;}
 function updateMonitor(){
   if(!monitorState)return;
   const rates={input:rateInput.value===''?NaN:rateInput.valueAsNumber,output:rateOutput.value===''?NaN:rateOutput.valueAsNumber};
   const view=monitorView(monitorState,Date.now(),rates);
-  monitorStatus.textContent=view.job?`${view.job.stage||view.job.kind} · ${view.job.status}`:'No jobs yet';
+  if(view.job)monitorStatus.replaceChildren(el('span',{class:'monitor-stage'},view.job.stage||view.job.kind),el('span',{class:'state-pill','data-state':view.job.status},stateLabel(view.job.status)));else monitorStatus.textContent='No jobs yet';
   const events=view.job?.events||[];
   const eventsKey=JSON.stringify([view.job?.id,events]);
-  if(eventsKey!==eventSignature){eventSignature=eventsKey;eventList.replaceChildren(...events.slice(-6).map(event=>el('li',{},el('strong',{},event.actor||'System'),el('span',{},event.summary),el('span',{},event.status))));}
+  if(eventsKey!==eventSignature){eventSignature=eventsKey;eventList.replaceChildren(...events.slice(-6).map(event=>el('li',{'data-state':event.status||''},el('strong',{},event.summary),el('span',{},`${event.actor||'System'} · ${stateLabel(event.status)}${Number.isFinite(event.at)?' · '+new Date(event.at).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'}):''}`))));eventList.parentElement.hidden=!events.length;}
   const signature=JSON.stringify([view.job?.id,view.steps]);
   if(signature!==stepSignature){stepSignature=signature;stepList.replaceChildren(...view.steps.map(step=>el('li',{'data-state':step.state,'aria-current':step.state==='active'?'step':null},el('span',{class:'step-marker','aria-hidden':'true'}),el('span',{},step.label),el('span',{class:'sr-only'},step.state))));}
   elapsedValue.textContent=duration(view.elapsed);
@@ -96,7 +97,7 @@ function updateMonitor(){
   costValue.textContent=view.cost===null?'Awaiting usage':view.cost>0&&view.cost<0.0001?'< $0.0001':`$${view.cost.toFixed(4)}`;
   coverage.textContent=view.covered?`${view.covered}/${view.total} jobs measured for this task`:'Token usage not available yet';
   const nextHistory=JSON.stringify(view.history?.map(j=>[j.id,j.status,j.stage]));
-  if(nextHistory!==historySignature){historySignature=nextHistory;historyList.replaceChildren(...(view.history||[]).map(j=>el('div',{class:'activity-item'},el('strong',{},j.stage||j.kind),el('span',{},` · ${j.status}`))));}
+  if(nextHistory!==historySignature){historySignature=nextHistory;historyList.replaceChildren(...(view.history||[]).map(j=>el('div',{class:'activity-item'},el('strong',{},j.stage||j.kind),el('span',{class:'state-pill','data-state':j.status},stateLabel(j.status)))));}
 }
 preset.addEventListener('change',()=>{if(preset.value==='gpt5mini'){rateInput.value='0.25';rateOutput.value='2';}updateMonitor();});
 for(const input of [rateInput,rateOutput])input.addEventListener('input',()=>{preset.value='custom';updateMonitor();});
