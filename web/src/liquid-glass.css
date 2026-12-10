@@ -147,6 +147,7 @@ input::file-selector-button { border-radius: var(--radius-control); background: 
 .chat-composer, .job-panel, .live-activity, .build-status-shell, .tool-run-form, .data-insights, .charts > .chart { border-radius: var(--radius-panel); }
 .chat-composer { padding: 14px; transition: box-shadow .2s ease, border-color .2s ease; }
 .chat-composer:focus-within { border-color: color-mix(in srgb, var(--accent) 55%, transparent); box-shadow: var(--glass-specular), var(--glass-shadow-lift), 0 0 0 4px color-mix(in srgb, var(--accent) 16%, transparent); }
+.chat-composer > textarea:focus-visible { outline: 0; }
 .chat-composer > textarea { background: transparent; box-shadow: none; }
 .chat-file { border-radius: var(--radius-control); border-color: var(--glass-edge); background: var(--glass-tint-quiet); }
 .chat-history { border-radius: var(--radius-panel); }
@@ -185,6 +186,21 @@ article[data-answer=draft] .chat-answer, .research-citation, .trip-day { backgro
 .chart svg text { fill: var(--muted); }
 
 /* Accessibility and capability fallbacks. */
+/* Links, account page, the protect-chats prompt and file choices. */
+a:not(.button) { color: var(--accent); text-underline-offset: 2px; }
+a:not(.button):hover { color: var(--accent-hover); }
+.account-workspace { max-width: 720px; margin: 0 0 2rem; }
+.account-workspace > h1 { margin-bottom: 4px; }
+.account-workspace > h2 { margin: 2.25rem 0 .75rem; }
+.account-workspace details > summary { cursor: pointer; font-weight: 600; }
+.account-workspace .task-row { display: grid; gap: 6px; margin: 12px 0; padding: 16px 18px; border: 1px solid var(--glass-edge); border-radius: 16px; background: var(--glass-tint-quiet); }
+.account-workspace .task-row h3 { margin: 0; }
+.account-workspace .task-row p { margin: 0; font-size: 13px; color: var(--muted); }
+.account-workspace .task-row button { justify-self: start; margin-top: 6px; }
+#protect-chats { grid-column: 2; width: 100%; max-width: 740px; margin-inline: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; padding: 14px 16px 14px 20px; border: 1px solid var(--glass-edge); border-radius: var(--radius-panel); background: var(--glass-sheen), var(--glass-tint); box-shadow: var(--glass-specular), var(--glass-shadow); }
+#protect-chats p { margin: 0; flex: 1 1 260px; }
+@media (max-width: 800px) { #protect-chats { grid-column: 1; } }
+.trend-workspace .file-choice { border-radius: var(--radius-control); padding: 6px 16px; border-color: var(--glass-edge); background: var(--glass-sheen), var(--glass-tint); box-shadow: var(--glass-specular), 0 1px 2px rgba(28, 41, 51, .08); }
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   :root { --glass-tint: var(--surface); --glass-tint-strong: var(--surface); --glass-tint-quiet: var(--rail); }
 }

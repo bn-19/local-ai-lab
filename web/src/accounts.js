@@ -157,7 +157,7 @@ export function accountWorkspace(api, { authenticated, signedOut }) {
           'Allow models to use relevant earlier messages and saved notes from my chats.',
         ),
         el('p', {}, 'Each model has its own setting in Chat settings. Private chats and messages sent with memory off stay out of cross-chat recall.'),
-        archive?.element,
+        ...(archive ? [archive.element] : []),
         el('h2', {}, 'Model storage'),
         inventory,
       );
