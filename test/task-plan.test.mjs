@@ -73,6 +73,12 @@ test('a review can correct a numerical answer without breaking an explicit reque
   assert.equal((await run('The answer is five.')).text,'4');
 });
 
+test('planned code replies communicate the evidence contract to the MLX reviewer', () => {
+  const fixture = fileURLToPath(new URL('./fixtures/mlx-review-conversation.mjs', import.meta.url));
+  const probe = spawnSync(process.execPath, ['--experimental-test-module-mocks', fixture], { encoding: 'utf8', timeout: 15000 });
+  assert.equal(probe.status, 0, probe.stdout + probe.stderr);
+});
+
 test('unsupported output is explained before setup while text about the same subject uses chat', async () => {
   assert.match((await conversationPlan({request:'Render a short video of a lighthouse.'})).error,/storyboard/);
   assert.equal(conversationKind('Create a video script about a lighthouse.'),'general');
