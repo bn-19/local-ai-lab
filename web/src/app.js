@@ -372,27 +372,32 @@ async function openSavedTask(id) {
 async function renderSaved() {
   const panel=$('saved-list');panel.replaceChildren(el('p',{class:'empty'},api.connected?'Loading saved tasks…':'Connect your Mac'));
   if(!api.connected){panel.append(el('button',{class:'secondary',onClick:()=>view('connection')},'Connect'));return;}const generation=epoch, state=await refreshSavedCount();if(generation!==epoch||!api.connected)return;panel.replaceChildren();
-  const tools = el('section', {}, el('h2', {}, 'Reusable tools'));
-  const tasks = el('section', {}, el('h2', {}, 'Tasks'));
+  const tools = el('section', {class:'saved-group'}, el('h2', {}, 'Reusable tools'));
+  const tasks = el('section', {class:'saved-group'}, el('h2', {}, 'Tasks'));
   const activeConversations = new Map((state.jobs || [])
     .filter(j => j.kind === 'conversation-turn' && ['queued','running'].includes(j.status))
     .map(j => [j.taskId, j.status]));
-  function row(title, detail, action, open) {
+  function row(title, detail, action, open, icon, primary=false) {
     return el('div', {class:'task-row'},
+      el('span', {class:'task-icon', 'data-kind':icon, 'aria-hidden':'true'}),
       el('div', {}, el('h3', {}, title), el('p', {}, detail)),
-      el('button', {type:'button', class:'secondary', onClick:()=>run(open)}, action));
+      el('button', {type:'button', class:primary?'primary':'secondary', onClick:()=>run(open)}, action));
   }
+  const statusLabel = status => ({ready:'Ready',running:'Running',queued:'Waiting',failed:'Failed',cancelled:'Stopped',interrupted:'Interrupted'})[status] || status;
   for (const tool of state.trendTools || []) {
     const range = tool.rangeMode === 'file' ? 'Dates from each CSV' : 'Saved date range';
-    tools.append(row(tool.title, 'CSV trends · ' + range, 'Use tool', () => useTrendTool(tool)));
+    tools.append(row(tool.title, 'CSV trends · ' + range, 'Use tool', () => useTrendTool(tool), 'trend', true));
   }
   for (const task of state.tasks || []) {
     const tool = task.toolResult;
     const kind = tool ? (tool.recipeKind === 'email' ? 'Email replies' : 'Sales reporting') :
-      (task.kind === 'trend' ? 'CSV trend' : task.kind === 'conversation' ? conversationTitle(task.recipeKind) : 'Saved task');
+      (task.kind === 'trend' ? 'CSV trend' : task.kind === 'conversation' ? conversationTitle(task.recipeKind) :
+        task.dashboard ? 'Dashboard' : task.documentResult ? 'Document' : task.textResult ? 'Local answer' : 'Saved task');
+    const icon = tool ? (tool.recipeKind === 'email' ? 'email' : 'tool') : task.kind === 'trend' ? 'trend' :
+      task.kind === 'conversation' ? 'chat' : task.dashboard ? 'dashboard' : 'document';
     const group = tool ? tools : tasks;
-    group.append(row(task.request || (task.kind === 'conversation' ? 'New ' + kind.toLowerCase() : task.id), kind + ' · ' + (activeConversations.get(task.id) || task.status),
-      tool ? 'Use tool' : 'Open task', () => openSavedTask(task.id)));
+    group.append(row(task.request || (task.kind === 'conversation' ? 'New ' + kind.toLowerCase() : task.id), kind + ' · ' + statusLabel(activeConversations.get(task.id) || task.status),
+      tool ? 'Use tool' : 'Open', () => openSavedTask(task.id), icon, Boolean(tool)));
   }
   if (tools.childElementCount > 1) panel.append(tools);
   if (tasks.childElementCount > 1) panel.append(tasks);

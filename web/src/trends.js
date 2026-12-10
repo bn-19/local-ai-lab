@@ -17,23 +17,37 @@ export function trendMonthValue(month){
 }
 function optionField(label,values,value='',none='Choose a column') {const input=el('select',{'aria-label':label},el('option',{value:''},none),...values.map(v=>el('option',{value:v.value??v,selected:(v.value??v)===value},v.label??v)));input.value=value||'';return {input,node:el('label',{},label,input)};}
 function svg(tag,attrs={},text){const n=document.createElementNS('http://www.w3.org/2000/svg',tag);for(const [k,v]of Object.entries(attrs))n.setAttribute(k,String(v));if(text!==undefined)n.textContent=text;return n;}
+const axisNumber=new Intl.NumberFormat('en-US',{notation:'compact',maximumFractionDigits:1});
+// Round axis steps (1, 2, 2.5, 5 × 10ⁿ) so ticks read as numbers a person would write.
+function niceStep(raw){const power=10**Math.floor(Math.log10(raw)),unit=raw/power;return power*(unit<=1?1:unit<=2?2:unit<=2.5?2.5:unit<=5?5:10);}
+let trendSeq=0;
 export function trendChart(months){
  const finite=months.filter(p=>typeof p.value==='number'&&Number.isFinite(p.value));
  const caption=months.some(m=>m.value===null)?'Monthly totals · Gaps indicate missing values':'Monthly totals';
  const figure=el('figure',{class:'trend-chart'},el('figcaption',{},caption));
  if(!finite.length)return figure;
- const width=680,height=250,left=65,right=20,top=20,bottom=40,min=Math.min(0,...finite.map(p=>p.value)),maximum=Math.max(0,...finite.map(p=>p.value)),max=maximum===min?min+1:maximum,span=max-min,x=i=>left+(width-left-right)*i/Math.max(1,months.length-1),y=v=>top+(max-v)/span*(height-top-bottom);
- if(!Number.isFinite(span)){figure.append(el('p',{},'Values exceed the chart range. Use the exact monthly table.'));return figure;}
+ const width=680,height=250,left=56,right=70,top=22,bottom=40,low=Math.min(0,...finite.map(p=>p.value)),high=Math.max(0,...finite.map(p=>p.value));
+ if(!Number.isFinite(high-low)){figure.append(el('p',{},'Values exceed the chart range. Use the exact monthly table.'));return figure;}
+ const step=niceStep((high-low||1)/3),min=Math.floor(low/step)*step,max=Math.max(min+step,Math.ceil(high/step)*step),span=max-min;
+ const x=i=>left+(width-left-right)*(months.length===1?.5:i/(months.length-1)),y=v=>top+(max-v)/span*(height-top-bottom),base=y(Math.max(min,0));
  const image=svg('svg',{viewBox:`0 0 ${width} ${height}`,role:'img','aria-label':'Monthly total chart. Missing months break the line; exact values follow in the table.'});
- for(let i=0;i<4;i++){const value=min+span*(i/3),yy=y(value);image.append(svg('line',{x1:left,y1:yy,x2:width-right,y2:yy,class:'chart-grid'}),svg('text',{x:left-10,y:yy+4,'text-anchor':'end'},number(value)));}
- let segment=[];const flush=()=>{if(segment.length>1)image.append(svg('path',{d:segment.map(([a,b],i)=>(i?'L':'M')+a+','+b).join(' '),class:'trend-line','data-segment':'observed'}));segment=[];};
+ const id=`trend-fill-${++trendSeq}`,gradient=svg('linearGradient',{id,x1:0,y1:0,x2:0,y2:1}),defs=svg('defs');
+ gradient.append(svg('stop',{offset:'0%',class:'chart-fill-top'}),svg('stop',{offset:'100%',class:'chart-fill-bottom'}));defs.append(gradient);image.append(defs);
+ for(let value=min;value<=max+step/2;value+=step){const yy=y(value);image.append(svg('line',{x1:left,y1:yy,x2:width-right,y2:yy,class:value===0||value===min?'chart-grid chart-baseline':'chart-grid'}),svg('text',{x:left-12,y:yy+4,'text-anchor':'end',class:'chart-axis'},axisNumber.format(value)));}
+ const half=(width-left-right)/Math.max(1,months.length-1)/2;
+ let segment=[];const flush=()=>{if(segment.length>1){const d=segment.map(([a,b],i)=>(i?'L':'M')+a+','+b).join(' ');image.append(svg('path',{d:`${d} L${segment.at(-1)[0]},${base} L${segment[0][0]},${base} Z`,class:'trend-area',style:`fill:url(#${id})`}),svg('path',{d,class:'trend-line','data-segment':'observed'}));}segment=[];};
  const tickEvery=Math.max(1,Math.ceil((months.length-1)/5));
  const crossesYears=months[0].month.slice(0,4)!==months.at(-1).month.slice(0,4);
  const monthLabel=new Intl.DateTimeFormat('en-US',{month:'short',...(crossesYears&&{year:'2-digit'}),timeZone:'UTC'});
- months.forEach((p,i)=>{if(p.value===null){flush();image.append(svg('text',{x:x(i),y:height-bottom-5,'text-anchor':'middle',class:'trend-gap'},'gap'));}else{segment.push([x(i),y(p.value)]);image.append(svg('circle',{cx:x(i),cy:y(p.value),r:4,class:'trend-point'}));}if(i===0 || i===months.length-1 || (i%tickEvery===0 && months.length-1-i>=Math.ceil(tickEvery/2))){
+ const points=[];
+ months.forEach((p,i)=>{if(p.value===null){flush();image.append(svg('rect',{x:x(i)-half*.8,y:top,width:half*1.6,height:base-top,class:'trend-gap-band'}),svg('text',{x:x(i),y:base-8,'text-anchor':'middle',class:'trend-gap'},'gap'));}else{segment.push([x(i),y(p.value)]);points.push([x(i),y(p.value),p.value]);}if(i===0 || i===months.length-1 || (i%tickEvery===0 && months.length-1-i>=Math.ceil(tickEvery/2))){
   const date=new Date(p.month+'-01T00:00:00Z');
-  image.append(svg('text',{x:x(i),y:height-12,'text-anchor':'middle'},Number.isNaN(date.valueOf())?p.month:monthLabel.format(date)));
- }});flush();figure.append(image);return figure;
+  image.append(svg('text',{x:x(i),y:height-12,'text-anchor':'middle',class:'chart-axis'},Number.isNaN(date.valueOf())?p.month:monthLabel.format(date)));
+ }});flush();
+ // Every observed month keeps a dot so isolated months between gaps stay visible; the latest leads.
+ points.forEach(([cx,cy],i)=>{const last=i===points.length-1;image.append(svg('circle',{cx,cy,r:last?4:2.5,class:last?'trend-point trend-point--last':'trend-point'}));});
+ const [lx,ly,lv]=points.at(-1);image.append(svg('text',{x:lx+12,y:ly+4,class:'chart-value'},axisNumber.format(lv)));
+ figure.append(image);return figure;
 }
 function rowAccounting(result) {
   const {definition, counts} = result;
@@ -64,13 +78,15 @@ function reportPeriod({start,end}) {
  if (!Number.isFinite(first.valueOf()) || !Number.isFinite(last.valueOf()) || first>last) return '';
  return new Intl.DateTimeFormat('en-US',{month:'short',day:'numeric',year:'numeric',timeZone:'UTC'}).formatRange(first,last);
 }
+const monthFormat=new Intl.DateTimeFormat('en-US',{month:'short',year:'numeric',timeZone:'UTC'});
+const monthName=month=>{const date=new Date(month+'-01T00:00:00Z');return Number.isNaN(date.valueOf())?month:monthFormat.format(date);};
 export function trendResultView(task,{onEdit}={}){
  const r=task.trendResult, period=reportPeriod(r.definition);
  const table=el('table',{},el('caption',{},'Exact monthly values'),
-  el('thead',{},el('tr',{},...['Month','Total','Change from previous calendar month'].map(t=>el('th',{scope:'col'},t)))),
+  el('thead',{},el('tr',{},...['Month','Total','Change from previous month'].map(t=>el('th',{scope:'col'},t)))),
   el('tbody',{},...r.months.map((m,i)=>{
    const c=r.comparisons[i-1];
-   return el('tr',{},el('th',{scope:'row'},m.month+(m.partial?' (partial)':'')),
+   return el('tr',{},el('th',{scope:'row'},monthName(m.month)+(m.partial?' (partial)':'')),
     el('td',{},trendMonthValue(m)),el('td',{},!c?'First month':c.change===null?'No comparison across gap':
      `${c.change>=0?'+':''}${exactNumber.format(c.change)}${c.percent===null?' (percentage not defined)':` (${c.percent>=0?'+':''}${number(c.percent)}%)`}`));
   })));

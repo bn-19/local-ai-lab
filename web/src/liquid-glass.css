@@ -60,17 +60,19 @@ body {
 .job-panel,
 .live-activity,
 #notice,
-.tool-build-surface,
-.tool-approval,
+.build-status-shell,
 .data-insights,
 .charts > .chart,
 #dashboard .kpis,
 #dashboard .followup,
-.saved-tool,
+.tool-run-form,
+.report-overview,
+.monitor-card,
+#monitor-panel .monitor-metrics,
+.saved-group,
 .chat-settings[open],
 .boundary,
 .instructions {
-  position: relative;
   background: var(--glass-sheen), var(--glass-tint);
   -webkit-backdrop-filter: var(--glass-blur);
   backdrop-filter: var(--glass-blur);
@@ -136,10 +138,11 @@ input, textarea, select {
   background: var(--glass-tint-strong);
   box-shadow: inset 0 1px 2px rgba(28, 41, 51, .06);
 }
+input[type=file] { background: transparent; border-color: transparent; box-shadow: none; }
 input::file-selector-button { border-radius: var(--radius-control); background: var(--glass-tint-strong); border-color: var(--glass-edge); }
 
 /* Panels. */
-.chat-composer, .job-panel, .live-activity, .tool-build-surface, .tool-approval, .data-insights, .charts > .chart, .saved-tool { border-radius: var(--radius-panel); }
+.chat-composer, .job-panel, .live-activity, .build-status-shell, .tool-run-form, .data-insights, .charts > .chart { border-radius: var(--radius-panel); }
 .chat-composer { padding: 14px; transition: box-shadow .2s ease, border-color .2s ease; }
 .chat-composer:focus-within { border-color: color-mix(in srgb, var(--accent) 55%, transparent); box-shadow: var(--glass-specular), var(--glass-shadow-lift), 0 0 0 4px color-mix(in srgb, var(--accent) 16%, transparent); }
 .chat-composer > textarea { background: transparent; box-shadow: none; }
@@ -156,12 +159,13 @@ input::file-selector-button { border-radius: var(--radius-control); background: 
 .boundary, .instructions { border-radius: var(--radius-panel); padding: 22px; }
 .instructions code { border-radius: 10px; background: var(--glass-tint-strong); border-color: var(--glass-edge); }
 .recent-work li { border-top-color: var(--glass-edge); }
+#saved-list .task-row { border-top-color: var(--glass-edge); }
 
 /* Saved tools inside the activity column already sit on glass. */
 .task-activity-layout:has(.saved-tool) .live-activity { -webkit-backdrop-filter: none; backdrop-filter: none; box-shadow: none; background: transparent; }
 
 /* Dashboard on glass. */
-#dashboard .kpis { border-radius: var(--radius-panel); }
+#dashboard .kpis, .report-overview, .monitor-card, #monitor-panel .monitor-metrics, .saved-group { border-radius: var(--radius-panel); }
 #dashboard .followup { border-radius: var(--radius-control); }
 #dashboard .followup:focus-within { border-color: color-mix(in srgb, var(--accent) 55%, transparent); box-shadow: var(--glass-specular), var(--glass-shadow-lift), 0 0 0 4px color-mix(in srgb, var(--accent) 16%, transparent); }
 #dashboard .followup input { background: transparent; box-shadow: none; }

@@ -33,6 +33,10 @@ Use the paired system-appearance tokens in `web/src/styles.css`. Light mode uses
 
 Title, then one summary line naming the measure, entries used and any filter. Key figures share one panel with fine dividers; the first figure leads in the accent at display size. Charts use one accent for the leading mark (the latest point on a trend, the highest group on a comparison) and quiet tints for the rest, dashed hairline grids, a solid baseline and direct value labels. Exact values stay one disclosure away under each chart.
 
+## Monthly report, Activity and saved work
+
+The monthly report uses the dashboard's chart language: rounded axis steps, a soft fill under each observed run, a dot on every observed month with the latest one leading and labelled, and a shaded band where a month has no data. Activity puts the current job and a status pill above a connected step indicator, then recorded steps as a vertical timeline and measured timing as one strip. Tools & tasks groups rows into two panels, each row with an icon for its kind; reusable tools carry the primary action.
+
 ## Liquid Glass material
 
 `web/src/liquid-glass.css` layers a translucent material over the base tokens. Navigation floats as an inset glass sheet; controls are capsules with a specular top rim; the composer, panels and notices use the same tinted, blurred material over a static ambient gradient. Content (answers, tables, charts) keeps solid ink. Glass never animates on its own. Reduced transparency, increased contrast and browsers without `backdrop-filter` fall back to opaque surfaces.
