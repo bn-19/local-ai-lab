@@ -67,3 +67,52 @@ assert.equal((await turn(first)).feedback, undefined);
 await actor.forgetConversation(chat);
 await assert.rejects(setTurnFeedback(chat, second, { rating: 'good' }), /Conversation not found/);
 console.log('turn feedback ok');
+
+// The HTTP route: bad JSON, an oversized body and invalid input answer 400.
+{
+  const { Readable } = await import('node:stream');
+  const { feedbackRoute } = await import('../../lib/turn-feedback.mjs');
+  const live = crypto.randomUUID(), turnId = crypto.randomUUID();
+  await actor.put('task:' + live, JSON.stringify({ id: live, kind: 'conversation', recipeKind: 'general', request: 'Hi',
+    turns: [{ id: turnId, request: 'Hi', answer: { kind: 'text', text: 'Hello.' } }] }));
+  const request = body => Readable.from([Buffer.from(body)]);
+  const path = `/api/conversations/${live}/turns/${turnId}/feedback`;
+  assert.equal(await feedbackRoute('POST', '/api/conversations/' + live + '/turns', request('{}')), null, 'other paths pass through');
+  assert.equal(await feedbackRoute('GET', path, request('')), null);
+  let answer = await feedbackRoute('POST', path, request('{"rating":'));
+  assert.deepEqual(answer, { status: 400, body: { error: 'The request body is not valid JSON.' } });
+  answer = await feedbackRoute('POST', path, request(JSON.stringify({ rating: 'good', note: 'x'.repeat(40000) })));
+  assert.deepEqual(answer, { status: 400, body: { error: 'Request too large' } });
+  answer = await feedbackRoute('POST', path, request('{"rating":"great"}'));
+  assert.equal(answer.status, 400);
+  answer = await feedbackRoute('POST', `/api/conversations/${live}/turns/${crypto.randomUUID()}/feedback`, request('{"rating":"good"}'));
+  assert.equal(answer.status, 404);
+  answer = await feedbackRoute('POST', path, request('{"rating":"good"}'), 7000);
+  assert.deepEqual(answer, { status: 200, body: { turnId, feedback: { rating: 'good', at: 7000 } } });
+}
+
+// The first save of a record (and an archive restore) cannot carry feedback in.
+{
+  const fresh = crypto.randomUUID(), turnId = crypto.randomUUID();
+  await actor.put('task:' + fresh, JSON.stringify({ id: fresh, kind: 'conversation', recipeKind: 'general', request: 'Hi',
+    turns: [{ id: turnId, request: 'Hi', answer: { kind: 'text', text: 'Hello.' }, feedback: { rating: 'good', at: 1 } }] }));
+  assert.equal(Object.hasOwn(JSON.parse(await actor.read())['task:' + fresh].turns[0], 'feedback'), false, 'a first put drops feedback');
+  const restored = crypto.randomUUID(), ticket = crypto.randomUUID(), receipt = crypto.randomUUID();
+  await actor.workspaceRestore('begin', ticket, receipt, '{}');
+  await actor.workspaceRestore('commit', ticket, receipt, JSON.stringify({ ['task:' + restored]: { id: restored, kind: 'conversation',
+    request: 'Hi', turns: [{ id: turnId, request: 'Hi', answer: { kind: 'text', text: 'Hello.' }, feedback: { rating: 'needs-work', at: 1 } }] } }));
+  assert.equal(Object.hasOwn(JSON.parse(await actor.read())['task:' + restored].turns[0], 'feedback'), false, 'a restore drops feedback');
+}
+
+// Ratings on private chats and private turns are marked for exclusion from tuning.
+{
+  const secret = crypto.randomUUID(), plain = crypto.randomUUID(), privateTurn = crypto.randomUUID();
+  await actor.put('task:' + secret, JSON.stringify({ id: secret, kind: 'conversation', recipeKind: 'general', request: 'Hi', useModelMemory: false,
+    turns: [{ id: plain, request: 'Hi', answer: { kind: 'text', text: 'Hello.' } }] }));
+  assert.deepEqual((await setTurnFeedback(secret, plain, { rating: 'good' }, 10)).feedback, { rating: 'good', at: 10, excludedFromTuning: true });
+  const open = crypto.randomUUID();
+  await actor.put('task:' + open, JSON.stringify({ id: open, kind: 'conversation', recipeKind: 'general', request: 'Hi',
+    turns: [{ id: privateTurn, request: 'Hi', privateTurn: true, answer: { kind: 'text', text: 'Hello.' } }] }));
+  assert.deepEqual((await setTurnFeedback(open, privateTurn, { rating: 'needs-work' }, 11)).feedback, { rating: 'needs-work', at: 11, excludedFromTuning: true });
+}
+console.log('turn feedback route ok');

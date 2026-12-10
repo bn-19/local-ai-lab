@@ -89,7 +89,6 @@ h2 { font-size: 18px; line-height: 1.4; letter-spacing: -.3px; font-weight: 600;
 h3 { font-size: 15px; font-weight: 600; }
 .count { margin-left: auto; font-size:12px; }
 
-.body { min-width: 0; }
 main { padding: 40px 40px 64px; max-width: 1320px; margin: 0 auto; }
 .page-heading { margin-bottom: 32px; }
 .workbench { width: 100%; }
@@ -780,7 +779,8 @@ main:focus { outline:none; }
    Glass comes from liquid-glass.css; everything here is layout and states. */
 :root { --sidebar-width: 264px; --sidebar-gap: 10px; --item-fill: color-mix(in srgb, var(--ink) 6%, transparent); --item-current: color-mix(in srgb, var(--accent) 12%, var(--surface)); }
 .shell { display: grid; grid-template-columns: calc(var(--sidebar-width) + var(--sidebar-gap)) minmax(0, 1fr); min-height: 100vh; }
-.body { min-width: 0; }
+/* Wide content never scrolls the page sideways, which would shift the sidebar. */
+.body { min-width: 0; overflow-x: clip; }
 .sidebar {
   position: sticky; top: var(--sidebar-gap); align-self: start;
   display: flex; flex-direction: column; gap: 2px; min-height: 0;
@@ -788,7 +788,9 @@ main:focus { outline:none; }
   padding: 10px 8px 8px; border: 1px solid var(--line); border-radius: 16px; background: var(--rail);
   font-size: 14px; overflow: hidden;
 }
-.sidebar ul { list-style: none; margin: 0; padding: 0; }
+.sidebar ul { list-style: none; margin: 0; padding: 0; width: 100%; min-width: 0; }
+.sidebar li { display: block; min-width: 0; max-width: 100%; }
+.sidebar *, .sidebar *::before, .sidebar *::after { box-sizing: border-box; }
 .sidebar-top { display: flex; align-items: center; min-height: 36px; padding: 0 44px 6px 8px; }
 .brand { display: inline-flex; align-items: center; gap: 9px; min-width: 0; color: var(--ink); font-size: 15px; font-weight: 650; letter-spacing: -.2px; text-decoration: none; border-radius: 8px; }
 .brand img { width: 22px; height: 22px; border-radius: 6px; }
@@ -803,21 +805,22 @@ main:focus { outline:none; }
 .sidebar-item:hover, .sidebar-item:active, .sidebar-disclosure:hover, .sidebar-heading:hover { background: var(--item-fill); }
 .sidebar-item[aria-current], .sidebar-item.active { background: var(--item-current); font-weight: 550; }
 .sidebar-item:focus-visible, .sidebar-disclosure:focus-visible, .sidebar-heading:focus-visible, .mac-status:focus-visible, .sidebar-toggle:focus-visible { outline-offset: -2px; }
-.sidebar-item > span:not([class]), .sidebar-model-name, .sidebar-chat-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sidebar-item > span:not([class]), .sidebar-model-name, .sidebar-chat-title { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .new-chat { font-weight: 550; }
 .sidebar-search { position: relative; margin-top: 2px; }
 .sidebar-search .sidebar-icon { position: absolute; left: 10px; top: 8px; pointer-events: none; }
 .sidebar-search input { width: 100%; min-height: 34px; padding: 6px 10px 6px 38px; border: 1px solid transparent; border-radius: 10px; background: var(--item-fill); color: var(--ink); font-size: 14px; }
 .sidebar-search input::placeholder { color: var(--muted); }
 .sidebar-search input:focus-visible { outline: 0; border-color: var(--accent); background: var(--surface); }
-.sidebar-nav { flex: 1 1 auto; min-height: 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; margin: 6px 0 0; padding: 0 0 8px; scrollbar-width: thin; }
+/* A stable gutter keeps rows at the same x whether or not the list scrolls. */
+.sidebar-nav { flex: 1 1 auto; width: 100%; min-width: 0; min-height: 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; margin: 6px 0 0; padding: 0 0 8px; scrollbar-width: thin; scrollbar-gutter: stable; }
 .sidebar-section { margin-top: 12px; }
 .sidebar-section-title { margin: 0 0 2px; padding: 0 10px; font-size: 12px; font-weight: 600; color: var(--muted); letter-spacing: 0; }
-.sidebar-heading { min-height: 24px; margin-left: -6px; padding: 2px 6px; border: 0; border-radius: 6px; background: transparent; color: inherit; font: inherit; }
+.sidebar-heading { min-height: 24px; margin: 0 0 0 -6px; padding: 2px 6px; border: 0; border-radius: 6px; background: transparent; color: inherit; font: inherit; }
 .sidebar-heading:hover { color: var(--ink); }
 .sidebar-heading[aria-current] { color: var(--accent); background: transparent; }
-.sidebar-models, .sidebar-chat-list, .sidebar-model-chats { display: grid; gap: 1px; }
-.sidebar-model-row { display: flex; align-items: center; gap: 0; }
+.sidebar-models, .sidebar-chat-list, .sidebar-model-chats { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1px; }
+.sidebar-model-row { display: flex; align-items: center; gap: 0; min-width: 0; }
 .sidebar-disclosure { display: grid; place-items: center; flex: none; width: 24px; height: 34px; padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--muted); }
 .sidebar-disclosure .sidebar-icon { width: 14px; height: 14px; transition: transform .15s ease; }
 .sidebar-disclosure[aria-expanded=true] .sidebar-icon { transform: rotate(90deg); }
@@ -829,7 +832,7 @@ main:focus { outline:none; }
 .sidebar-chat[data-status=ready] .sidebar-chat-status { display: none; }
 .sidebar-chat[data-status=running] .sidebar-chat-status, .sidebar-chat[data-status=queued] .sidebar-chat-status, .sidebar-chat[data-status=sending] .sidebar-chat-status { color: var(--accent); }
 .sidebar-chat[data-status=failed] .sidebar-chat-status, .sidebar-chat[data-status=unknown] .sidebar-chat-status { color: var(--error); font-weight: 600; }
-.sidebar-chat { overflow: hidden; }
+.sidebar-chat { overflow: hidden; padding-inline: 10px; }
 .sidebar-chat .sidebar-chat-title { flex: 1 1 auto; }
 .sidebar-chat-model { flex: 0 1 auto; max-width: 40%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--muted); }
 .sidebar-group + .sidebar-group { margin-top: 10px; }
@@ -929,6 +932,57 @@ main:focus { outline:none; }
 .models-empty-icon { width: 44px; height: 44px; margin-bottom: 4px; }
 .models-empty h2 { margin: 0; font-size: 18px; }
 .models-empty p { margin: 0 0 8px; color: var(--muted); }
+/* Phase 3: model lifecycle */
+.models-storage { display: grid; gap: 8px; margin: 0 0 20px; }
+.models-storage-track { display: block; height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
+.models-storage-fill { display: block; height: 100%; width: 0; border-radius: inherit; background: var(--accent); }
+.models-storage-text { margin: 0; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.models-filter { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 0 0 16px; font-size: 13px; }
+.models-status:empty, .model-page-status:empty, .model-delete-status:empty { display: none; }
+.models-status { margin: 0 0 16px; font-size: 13px; color: var(--muted); }
+.model-card-open { padding: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; overflow-wrap: anywhere; }
+.model-card-open:hover { background: transparent; text-decoration: underline; }
+.model-card-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.model-card-actions .text-button { min-height: 32px; padding: 4px 6px; }
+.danger-text, .text-button.danger-text { color: var(--error); }
+.model-card-confirm:empty { display: none; }
+.model-delete { display: grid; gap: 10px; padding: 16px; border: 1px solid color-mix(in srgb, var(--error) 35%, var(--line)); border-radius: 12px; background: color-mix(in srgb, var(--amber-bg) 40%, var(--surface)); }
+.model-delete-title { margin: 0; font-size: 15px; overflow-wrap: anywhere; }
+.model-delete-note, .model-delete-kept { margin: 0; font-size: 13px; color: var(--muted); }
+.model-delete-kept { padding-left: 18px; }
+.model-delete-freed { margin: 0; font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.model-delete-choice { display: grid; gap: 8px; margin: 0; padding: 0; border: 0; }
+.model-delete-choice legend { margin-bottom: 6px; font-size: 13px; font-weight: 600; }
+.model-delete-choice label { display: flex; align-items: flex-start; gap: 10px; font-size: 14px; cursor: pointer; }
+.model-delete-choice label > span { display: grid; gap: 2px; }
+.model-delete-choice small { color: var(--muted); font-size: 12px; }
+.model-delete-choice input { margin-top: 3px; padding: 0; }
+.model-delete-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.model-delete-status { margin: 0; font-size: 13px; }
+.model-page { display: grid; gap: 20px; max-width: 760px; margin-inline: auto; }
+.model-page-back { justify-self: start; font-size: 13px; }
+.model-page-header { display: flex; align-items: flex-start; gap: 14px; min-width: 0; }
+.model-page-title { display: grid; gap: 6px; min-width: 0; flex: 1; }
+.model-page-name { display: flex; flex-wrap: wrap; align-items: baseline; gap: 12px; min-width: 0; }
+.model-page-name h1 { margin: 0; overflow-wrap: anywhere; }
+.model-page-purpose { margin: 0; color: var(--muted); overflow-wrap: anywhere; }
+.model-rename { display: grid; gap: 6px; max-width: 520px; }
+.model-rename label { font-size: 13px; font-weight: 600; }
+.model-page-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.model-page-confirm:empty { display: none; }
+.model-page-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 20px; margin: 0; padding: 16px 0; border-block: 1px solid var(--line); font-size: 14px; }
+.model-page-facts dd { margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.model-page-section h2 { margin: 0 0 8px; font-size: 16px; }
+.model-page-chats { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
+.model-page-chat { display: flex; width: 100%; align-items: baseline; justify-content: space-between; gap: 12px; padding: 10px 12px; border: 0; border-radius: 10px; background: transparent; text-align: left; }
+.model-page-chat:hover { background: var(--item-current); }
+.model-page-chat-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.model-page-chat small { flex: none; color: var(--muted); font-size: 12px; }
+.mac-reminder { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px; margin: 10px 0 0; padding-top: 10px; border-top: 1px solid var(--line); font-size: 13px; }
+.chat-model-choice { margin: 8px 0 0; font-size: 14px; color: var(--muted); text-align: center; }
+.chat-model-choice strong { color: var(--ink); overflow-wrap: anywhere; }
+.toast { position: fixed; z-index: 50; left: 50%; bottom: 24px; transform: translateX(-50%); max-width: min(520px, calc(100vw - 32px)); padding: 12px 18px; border-radius: 12px; background: var(--ink); color: var(--surface); font-size: 14px; box-shadow: 0 8px 24px rgb(0 0 0 / .18); }
+@media (prefers-reduced-motion: no-preference) { .models-storage-fill { transition: width .3s ease; } }
 /* Settings modal: one solid sheet over a dimmed canvas. */
 .settings-dialog {
   width: min(760px, calc(100vw - 32px)); max-height: min(640px, calc(100vh - 48px)); padding: 0;
@@ -977,7 +1031,7 @@ main:focus { outline:none; }
 .account-group { margin: 0; padding: 16px 0; border-top: 1px solid var(--line); }
 .account-group:first-child { padding-top: 0; border-top: 0; }
 .account-workspace > .account-group { margin: 0; }
-.account-group-title, .account-workspace .account-group > [data-level] { margin: 0 0 10px; font-size: 13px; font-weight: 600; letter-spacing: 0; color: var(--muted); }
+.account-group-title { margin: 0 0 10px; font-size: 13px; font-weight: 600; letter-spacing: 0; color: var(--muted); }
 .account-group .settings-note { margin: 4px 0 0; }
 .account-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
 .account-row > :first-child { flex: 1 1 14rem; min-width: 0; }
@@ -1066,7 +1120,9 @@ main:has(> #conversation-view:not([hidden])) { padding-bottom: 0; }
 .chat-menu-item[aria-checked=true]::after { background: var(--accent); box-shadow: inset 12px 0 0 2px var(--accent), inset 12px 0 0 4px var(--surface); }
 .composer-option span { display: grid; gap: 1px; }
 .composer-option small { color: var(--muted); font-size: 12px; }
-.composer-switch { min-height: 0; margin: 0; accent-color: var(--accent); }
+.composer-option .composer-check { display: grid; place-items: center; flex: none; width: 18px; height: 18px; border: 1.5px solid var(--muted); border-radius: 5px; color: transparent; }
+.composer-option .composer-check .chat-icon { width: 14px; height: 14px; }
+.composer-option[aria-checked=true] .composer-check { border-color: var(--accent); background: var(--accent); color: var(--surface); }
 
 /* Chat settings drawer: settings, writing style, model setup and checks. */
 .chat-drawer { margin: 0 0 20px; padding: 8px 18px 6px; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); }
@@ -1148,12 +1204,15 @@ main:has(> #conversation-view:not([hidden])) { padding-bottom: 0; }
 .chat-notice[data-kind=card] { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .chat-status { margin: 0; color: var(--muted); font-size: 14px; overflow-wrap: anywhere; }
 .chat-notice[data-kind=info] .chat-mark, .chat-notice[data-kind=stopped] .chat-mark { visibility: hidden; }
-.chat-notice[data-kind=progress] .chat-status { animation: chat-thinking 1.8s ease-in-out infinite; }
+.chat-notice[data-empty=true] { margin: 0; padding: 0; border: 0; background: none; }
+.chat-notice[data-empty=true] .chat-mark, .chat-notice[data-empty=true] .chat-notice-actions { display: none; }
+/* Thinking fades in once; nothing pulses while the Mac works. */
+.chat-notice[data-kind=progress] .chat-status { animation: chat-thinking .4s ease-out 1 both; }
 .chat-notice[data-kind=error] { padding: 12px 14px 12px 16px; border: 1px solid color-mix(in srgb, var(--error) 30%, var(--line)); border-radius: 16px; background: color-mix(in srgb, var(--amber-bg) 55%, var(--surface)); }
 .chat-notice[data-kind=error] .chat-status { color: var(--error); }
 .chat-notice-actions { display: flex; gap: 8px; }
 .chat-notice-actions button { min-height: 32px; padding: 4px 14px; font-size: 13px; }
-@keyframes chat-thinking { 50% { opacity: .55; } }
+@keyframes chat-thinking { from { opacity: 0; } to { opacity: 1; } }
 
 /* Docked composer. */
 .chat-dock { position: sticky; bottom: 0; z-index: 5; display: grid; gap: 8px; padding: 16px 0 18px; background: linear-gradient(to bottom, transparent, var(--bg) 20px); }

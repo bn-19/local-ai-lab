@@ -11,6 +11,7 @@
 // recents of a chat app; a chat that belongs to a model carries its modelName.
 
 const KIND_LABELS = {
+  chat: 'Model',
   tool: 'Reusable tool',
   report: 'Monthly CSV report',
   profile: 'Personal model',
@@ -45,6 +46,8 @@ function toolName(tool) {
  */
 export function buildModelsIndex(snapshot = {}, rows = []) {
   const state = snapshot || {};
+  // Companions with model records (features.modelLifecycle) send the list.
+  if (Array.isArray(state.models)) return indexFromRecords(state.models, rows);
   const models = new Map();
   const add = model => { models.set(model.key, {chats: [], ...model}); return models.get(model.key); };
   const jobsFor = id => list(state.jobs).filter(job => job.taskId === id);
@@ -92,6 +95,34 @@ export function buildModelsIndex(snapshot = {}, rows = []) {
       lastUsed: Math.max(model.lastUsed, ...chats.map(chat => chat.at)) || null};
   }).sort((a, b) => (b.lastUsed || 0) - (a.lastUsed || 0) || a.name.localeCompare(b.name) || a.key.localeCompare(b.key));
   return {models: result, recent};
+}
+
+const STATUS_LABELS = { saved: 'Saved', 'in-use': 'In use', deleting: 'Deleting' };
+/**
+ * The same index from companion model records ({id,name,purpose,kind,status,
+ * chatIds,lastUsedAt,open,...}). Keys are 'model:<id>'.
+ */
+export function indexFromRecords(records = [], rows = []) {
+  const byChat = new Map();
+  const models = list(records).filter(record => record && typeof record.id === 'string' && record.status !== 'deleted').map(record => {
+    const model = { key: 'model:' + record.id, id: record.id, kind: KIND_LABELS[record.kind] ? record.kind : 'chat',
+      name: text(record.name, 'Model'), description: text(record.purpose, ''), status: record.status, statusLabel: STATUS_LABELS[record.status] || 'In use',
+      open: record.open || null, record, chats: [] };
+    for (const chatId of list(record.chatIds)) byChat.set(chatId, model);
+    return model;
+  });
+  const recent = rows.map(row => {
+    const model = byChat.get(row.id);
+    if (!model) return { ...row, modelKey: null };
+    model.chats.push(row);
+    return { ...row, modelKey: model.key, modelName: model.name };
+  });
+  const result = models.map(model => {
+    const chats = [...model.chats].sort((a, b) => b.at - a.at || a.id.localeCompare(b.id));
+    return { ...model, kindLabel: KIND_LABELS[model.kind], chats, chatCount: chats.length,
+      lastUsed: Math.max(stamp(model.record.lastUsedAt), ...chats.map(chat => chat.at)) || null };
+  }).sort((a, b) => (b.lastUsed || 0) - (a.lastUsed || 0) || a.name.localeCompare(b.name) || a.key.localeCompare(b.key));
+  return { models: result, recent };
 }
 
 export function matchesQuery(row, query) {

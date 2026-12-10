@@ -292,6 +292,8 @@ function popup(button, panel, { menu = false } = {}) {
   const items = () => [...panel.querySelectorAll('[role^=menuitem]')].filter(node => !node.hidden && !node.disabled);
   const isOpen = () => !panel.hidden;
   function open() {
+    // A menu with nothing to offer stays closed.
+    if (menu && !items().length) return;
     panel.hidden = false; button.setAttribute('aria-expanded', 'true');
     (menu ? items()[0] : panel.querySelector('button:not([hidden]), input'))?.focus?.();
   }
@@ -301,6 +303,11 @@ function popup(button, panel, { menu = false } = {}) {
     if (focus) button.focus();
   }
   button.addEventListener('click', () => { if (isOpen()) close(); else open(); });
+  // Escape works from the opening button too, without closing anything around it.
+  button.addEventListener('keydown', event => {
+    if (event.key !== 'Escape' || !isOpen()) return;
+    event.preventDefault(); event.stopPropagation(); close({ focus: true });
+  });
   panel.addEventListener('keydown', event => {
     if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close({ focus: true }); return; }
     if (!menu) return;
@@ -338,6 +345,10 @@ export function conversationWorkspace(
     chatSetupOffer = () => null,
     personalChats = () => false,
     onChatSelected = () => {},
+    // Model records (features.modelLifecycle): the ••• menu offers Make a
+    // model for this, or opens the chat's model.
+    onModelsChanged = () => {},
+    onOpenModel = null,
     // The chat list lives in the app sidebar; it receives the same
     // account-scoped snapshot plus this workspace's pending submissions.
     onHistory = () => {},
@@ -354,10 +365,12 @@ export function conversationWorkspace(
   // ── Composer ────────────────────────────────────────────────────────────
   const file = el('input', { type: 'file', accept: '.csv,text/csv', 'aria-label': 'CSV file', class: 'sr-only', tabindex: '-1' });
   const attachment = el('button', { type: 'button', class: 'chat-file composer-option', role: 'menuitem' }, el('span', {}, 'Attach a CSV'));
-  const privacy = el('input', { type: 'checkbox', id: 'private-chat-' + uid, class: 'composer-switch' });
-  const privacyLabel = el('label', { class: 'composer-option chat-privacy', for: privacy.id }, privacy,
+  // Private chat is a checkable menu item; the choice is kept in privateChoice.
+  let privateChoice = false;
+  const privacyItem = el('button', { type: 'button', role: 'menuitemcheckbox', 'aria-checked': 'false', id: 'private-chat-' + uid, class: 'composer-option chat-privacy' },
+    el('span', { class: 'composer-check', 'aria-hidden': 'true' }, chatIcons.check()),
     el('span', {}, el('strong', {}, 'Private chat'), el('small', {}, 'Not used for memory or improvement')));
-  const plusMenu = el('div', { class: 'composer-popover', id: 'composer-add-' + uid, role: 'menu', 'aria-label': 'Add to this chat', hidden: true }, attachment, privacyLabel);
+  const plusMenu = el('div', { class: 'composer-popover', id: 'composer-add-' + uid, role: 'menu', 'aria-label': 'Add to this chat', hidden: true }, attachment, privacyItem);
   const plus = el('button', { type: 'button', class: 'icon-button composer-plus', 'aria-label': 'Add files and options', title: 'Add files and options',
     'aria-haspopup': 'menu', 'aria-expanded': 'false', 'aria-controls': plusMenu.id }, chatIcons.plus());
   const plusPopup = popup(plus, plusMenu, { menu: true });
@@ -365,8 +378,8 @@ export function conversationWorkspace(
   const fileChip = el('button', { type: 'button', class: 'composer-chip', hidden: true });
   fileChip.addEventListener('click', () => { file.value = ''; file.dispatchEvent(new (file.ownerDocument.defaultView?.Event || Event)('change')); prompt.focus(); });
   const privateChip = el('button', { type: 'button', class: 'composer-chip', hidden: true, 'aria-label': 'Private chat on. Turn off' }, 'Private', chatIcons.close());
-  privateChip.addEventListener('click', () => { privacy.checked = false; controls(); prompt.focus(); });
-  privacy.addEventListener('change', () => controls());
+  privateChip.addEventListener('click', () => { privateChoice = false; controls(); prompt.focus(); });
+  privacyItem.addEventListener('click', () => { if (privacyItem.disabled) return; privateChoice = !privateChoice; controls(); });
   const incoming = el('textarea', { rows: 3, maxlength: 4000, 'aria-label': 'Original email' });
   const originalLabel = el('summary', {}, 'Original email (optional)');
   const original = el('details', { class: 'chat-original' }, originalLabel, incoming);
@@ -436,7 +449,8 @@ export function conversationWorkspace(
   const settingsItem = el('button', { type: 'button', role: 'menuitem', class: 'chat-menu-item' }, 'Chat settings');
   const privateItem = el('button', { type: 'button', role: 'menuitemcheckbox', class: 'chat-menu-item', 'aria-checked': 'false' }, 'Private chat');
   const saveStyle = el('button', { type: 'button', role: 'menuitem', class: 'chat-menu-item' }, 'Save writing style');
-  const menu = el('div', { class: 'chat-menu', id: 'chat-menu-' + uid, role: 'menu', 'aria-label': 'Chat options', hidden: true }, settingsItem, privateItem, saveStyle);
+  const modelItem = el('button', { type: 'button', role: 'menuitem', class: 'chat-menu-item', hidden: true }, 'Make a model for this');
+  const menu = el('div', { class: 'chat-menu', id: 'chat-menu-' + uid, role: 'menu', 'aria-label': 'Chat options', hidden: true }, settingsItem, privateItem, saveStyle, modelItem);
   const menuButton = el('button', { type: 'button', class: 'icon-button chat-menu-button', 'aria-label': 'Chat options', title: 'Chat options',
     'aria-haspopup': 'menu', 'aria-expanded': 'false', 'aria-controls': menu.id }, chatIcons.more());
   const menuPopup = popup(menuButton, menu, { menu: true });
@@ -526,21 +540,46 @@ export function conversationWorkspace(
     modelPopup.close(); openDrawer();
     if (!planDetails.hidden) { planDetails.open = true; planSummary.focus(); }
   });
+  // The model a chat belongs to comes from the companion's model records.
+  const records = () => Array.isArray(snapshot?.models) ? snapshot.models : null;
+  const modelOf = chatId => chatId ? records()?.find(model => model.chatIds?.includes(chatId) && model.status !== 'deleting') || null : null;
+  let makingModel = false;
+  modelItem.addEventListener('click', async () => {
+    if (modelItem.disabled || !task) return;
+    const owner = modelOf(task.id);
+    menuPopup.close({ focus: true });
+    if (owner) { onOpenModel?.(owner); return; }
+    makingModel = true; controls();
+    try {
+      const made = await api.post('/api/models', { chatId: task.id });
+      snapshot = { ...snapshot, models: [...(records() || []).filter(model => model.id !== made.id), made] };
+      setStatus(made.name + ' is now a model. It is in Models, ready for new chats.');
+      onModelsChanged(made);
+    } catch (error) { setStatus(error.message, 'error'); }
+    finally { makingModel = false; controls(); }
+  });
+  // New chat in this model: the first message carries the model's id.
+  let chosenModel = null;
+  const modelChoice = el('p', { class: 'chat-model-choice', hidden: true });
   privateItem.addEventListener('click', () => {
     if (privateItem.disabled) return;
-    privacy.checked = !privacy.checked; controls(); menuPopup.close({ focus: true });
+    privateChoice = !privateChoice; controls(); menuPopup.close({ focus: true });
   });
 
   // ── Landing: greeting, starters ─────────────────────────────────────────
-  const landing = el('div', { class: 'chat-landing' }, title);
+  const landing = el('div', { class: 'chat-landing' }, title, modelChoice);
   let chosen = null;
   const choices = [
     { kind: 'email', title: 'Write an email', placeholder: 'Who are you writing to, and what should the email say?', available: canDraftEmail },
     { kind: null, title: 'Analyse a spreadsheet', available: () => Boolean(openCsvTrends) && canReviewCsv(), run: () => openCsvTrends?.() },
     { kind: 'general', title: 'Fix my code', placeholder: 'Paste the code and say what goes wrong.', available: canChat },
     { kind: 'general', title: 'Explain something', placeholder: 'What would you like explained?', available: canChat },
+    { kind: 'research', title: 'Research a question', placeholder: 'What should Local Lab look up in public sources?', available: canResearch },
+    { kind: 'trip', title: 'Plan a trip', placeholder: 'Where are you going, for how long, and what do you enjoy?', available: canPlanTrip },
     { kind: 'image', title: 'Create a picture', placeholder: 'Describe the picture you want.', available: canMakeImage },
   ];
+  // The landing shows at most this many starters, in the order above.
+  const MAX_STARTERS = 6;
   const starters = el('div', { class: 'chat-starters', role: 'group', 'aria-label': 'Start with a task' });
   for (const choice of choices) {
     choice.button = el('button', { type: 'button', onClick: () => {
@@ -599,7 +638,7 @@ export function conversationWorkspace(
   const stop = el('button', { type: 'button', class: 'secondary', hidden: true }, 'Stop');
   const retry = el('button', { type: 'button', class: 'secondary', hidden: true }, 'Retry');
   const status = el('p', { role: 'status', class: 'chat-status' });
-  const notice = el('div', { class: 'chat-notice', 'data-kind': 'info', hidden: true },
+  const notice = el('div', { class: 'chat-notice', 'data-kind': 'info', 'data-empty': 'true' },
     el('span', { class: 'chat-mark', 'aria-hidden': 'true' }), status, el('div', { class: 'chat-notice-actions' }, stop, retry));
   const tail = el('div', { class: 'chat-tail' }, pending, tailReady, setupCard, lookupCard, notice);
   const content = el(
@@ -637,6 +676,7 @@ export function conversationWorkspace(
   function requestKind(request) {
     request = request.trim();
     if (task) return task.recipeKind ?? null;
+    if (chosenModel) return chosenModel.recipeKind || 'general';
     if (profiles.selected())return profiles.selected().kind==='image'?'image':'general';
     if (selectedGuide) return selectedGuide.kind;
     if (dataset || file.files?.[0]) return null;
@@ -654,10 +694,16 @@ export function conversationWorkspace(
     controls();
     prompt.focus();
   });
+  // Consent is single-use and synchronous: the submit handler reads it while
+  // the click is dispatched. If no submit fires (an empty required prompt),
+  // nothing is left behind for a later submission to pick up.
+  function submitWith(grant) {
+    consent = grant;
+    try { submitForm(); } finally { consent = null; }
+  }
   approve.addEventListener('click', () => {
     if (!approval || submitting || active(job)) return;
-    consent = 'setup';
-    submitForm();
+    submitWith('setup');
   });
   notNow.addEventListener('click', () => {
     approval = false; approvalInfo = null; preview = replay = null;
@@ -668,10 +714,17 @@ export function conversationWorkspace(
   });
   lookupConfirm.addEventListener('click', () => {
     if (!lookupPending || submitting || active(job)) return;
-    consent = 'lookup';
-    submitForm();
+    submitWith('lookup');
   });
   retry.addEventListener('click', () => { if (!retry.hidden && !retry.disabled) submitForm(); });
+  // A setup or lookup card waits for its own button. Anything that rewrites the
+  // prompt in code drops the card and any earlier payload with it.
+  const cardPending = () => approval || Boolean(lookupPending && chatFactCheck(lookupPending));
+  function promptReplaced() {
+    approval = false; approvalInfo = null; preview = replay = null;
+    if (lookupPending) setStatus('');
+    lookupPending = null;
+  }
 
   function chatTitleText() {
     const text = task?.request?.trim() || task?.turns?.[0]?.request || submissions.get(id)?.payload.request || job?.payload?.request || '';
@@ -683,7 +736,7 @@ export function conversationWorkspace(
     modelPill.hidden = !shown;
     if (!shown) { modelPopup.close(); return; }
     const tuned = task.prepared?.selected === 'adapter' || Boolean(task.prepared?.binding?.adapter);
-    const name = task.personalProfile?.name || shortModel(model.id);
+    const name = modelOf(task.id)?.name || task.personalProfile?.name || shortModel(model.id);
     const text = [name, tuned && !task.weightsReleased ? 'Tuned' : null, 'On this Mac'].filter(Boolean).join(' · ');
     if (pillText.textContent !== text) pillText.textContent = text;
     modelPill.setAttribute('aria-label', 'Model: ' + text + '. Show model details');
@@ -692,6 +745,7 @@ export function conversationWorkspace(
       ['Base model', model.id + (model.revision ? ' · ' + String(model.revision).slice(0, 7) : '')],
       ['Runs with', runtimeLabel(model.runtime)],
       ['Tuning', task.weightsReleased ? 'Tuned weights were removed from this Mac' : tuned ? 'Tuned with your examples' : 'Original weights'],
+      ...(task.recipeKind === 'research' ? [['Sources', 'Public search terms go to Wikipedia or NASA; pages are read on this Mac']] : []),
     ];
     const key = JSON.stringify(facts);
     if (modelFacts.dataset.key !== key) {
@@ -744,7 +798,9 @@ export function conversationWorkspace(
     // Status row.
     const kind = approval || lookup ? 'card' : downloading && noticeKind === 'progress' ? 'card' : noticeKind;
     notice.dataset.kind = kind;
-    notice.hidden = !status.textContent;
+    // The role=status node stays rendered so announcements are not lost;
+    // only the visual container collapses when there is nothing to say.
+    notice.dataset.empty = String(!status.textContent);
     stop.hidden = !active(job) || downloading;
     retry.hidden = kind !== 'error' || working || !prompt.value.trim();
   }
@@ -767,14 +823,24 @@ export function conversationWorkspace(
     const isNew = !task && !job && !id;
     // Private chat is chosen before the first message (composer + menu) and
     // shown, not changed, once the chat exists (••• menu).
-    privacyLabel.hidden = !personalChats() || !isNew; privacy.disabled = working;
-    const privateChat = task ? task.useModelMemory === false : privacy.checked === true;
+    privacyItem.hidden = !personalChats() || !isNew; privacyItem.disabled = working;
+    privacyItem.setAttribute('aria-checked', String(privateChoice));
+    const privateChat = task ? task.useModelMemory === false : privateChoice;
     privateItem.hidden = !personalChats();
     privateItem.setAttribute('aria-checked', String(privateChat));
     privateItem.disabled = Boolean(task) || working;
     privateItem.title = task ? 'Start a new chat to change this' : '';
     privateBadge.hidden = !personalChats() || !privateChat || isNew;
-    privateChip.hidden = !personalChats() || !privacy.checked || !isNew;
+    const owner = task ? modelOf(task.id) : null;
+    modelItem.hidden = !records() || !task || !(owner || task.turns?.length);
+    modelItem.textContent = owner ? 'Open ' + owner.name : 'Make a model for this';
+    modelItem.disabled = makingModel || (!owner && working);
+    modelChoice.hidden = !isNew || !chosenModel;
+    if (chosenModel && modelChoice.dataset.model !== chosenModel.id) {
+      modelChoice.dataset.model = chosenModel.id;
+      modelChoice.replaceChildren(el('span', {}, 'New chat in '), el('strong', {}, chosenModel.name));
+    }
+    privateChip.hidden = !personalChats() || !privateChoice || !isNew;
     const idle = !(task || job || working || chosen || approval || prompt.value || incoming.value || file.files?.length);
     element.dataset.new = String(isNew);
     element.dataset.idle = String(idle);
@@ -785,6 +851,8 @@ export function conversationWorkspace(
     if (title.textContent !== heading) title.textContent = heading;
     if (isNew) title.removeAttribute('title'); else title.title = heading;
     header.hidden = isNew;
+    // Banners (such as protecting saved chats) belong to the new-chat landing.
+    banners.hidden = !isNew;
     // Landing-only controls, and the drawer once a chat is open.
     if (isNew) { if (profiles.element.previousElementSibling !== title) title.after(profiles.element); }
     else if (profiles.element.parentElement !== drawer) drawer.append(profiles.element);
@@ -797,14 +865,22 @@ export function conversationWorkspace(
       fileChip.replaceChildren(el('span', {}, fileName), chatIcons.close());
       fileChip.setAttribute('aria-label', 'Remove ' + fileName);
     }
-    for (const choice of choices) choice.button.hidden = !choice.available();
+    let shownStarters = 0;
+    for (const choice of choices) {
+      const show = shownStarters < MAX_STARTERS && Boolean(choice.available());
+      choice.button.hidden = !show;
+      if (show) shownStarters++;
+    }
     starters.hidden = !idle || choices.every(choice => choice.button.hidden);
     stylePanel.hidden = !['general','email'].includes(task?.recipeKind) || !task?.turns.length;
     saveStyle.hidden = stylePanel.hidden;
     if (!guideDirty) guideEditor.value = task?.writingStyle?.text || '';
     guideEditor.disabled = working;
-    savePreferences.disabled = working || !guideEditor.value.trim();
-    saveStyle.disabled = nextUpdate.disabled = newWithGuide.disabled = working;
+    const waitingOnCard = cardPending();
+    savePreferences.disabled = working || waitingOnCard || !guideEditor.value.trim();
+    saveStyle.disabled = working || waitingOnCard;
+    saveStyle.title = waitingOnCard ? 'Answer the card in this chat first' : '';
+    nextUpdate.disabled = newWithGuide.disabled = working;
     newWithGuide.hidden = !task?.writingStyle;
     savedGuides.hidden = Boolean(task || job) || !guideButtons.size;
     for (const button of guideButtons.values()) button.disabled = working;
@@ -833,7 +909,7 @@ export function conversationWorkspace(
     original.hidden = !canDraftEmail() || (task && task.request !== '' ? !task.incoming : kind !== 'email');
     attachment.hidden = Boolean(task || chosen) || !(canUseSalesCsv() || canReviewCsv());
     attachment.disabled = working;
-    plus.hidden = attachment.hidden && privacyLabel.hidden;
+    plus.hidden = attachment.hidden && privacyItem.hidden;
     if (plus.hidden) plusPopup.close();
     chips.hidden = autoMode.hidden && fileChip.hidden && privateChip.hidden;
     onHistory({snapshot, current: id ?? null, submissions: [...submissions.values()]});
@@ -849,18 +925,20 @@ export function conversationWorkspace(
     if (!canFactCheck()) lookupPending = null;
     sendLabel.textContent = kind === 'trip' && !task ? 'Plan trip' : searching ? 'Search online' : 'Send';
     send.setAttribute('aria-label', sendLabel.textContent);
+    const feedback = canGiveFeedback();
+    for (const node of turns.querySelectorAll('.chat-feedback')) if (node.hidden === feedback) node.hidden = !feedback;
     renderTail(working);
   }
   function reset() {
     profiles.reset();
     nextFresh = false;
     tuningAction = null;
-    privacy.checked = false;
+    privateChoice = false;
     selectedGuide = null;
     pendingGuideText = null; guideDirty = false;
     version++;
     id = null;
-    task = dataset = job = replay = chosen = null;
+    task = dataset = job = replay = chosen = chosenModel = null;
     lookupPending = null;
     approval = submitting = false;
     approvalInfo = consent = setupFor = null;
@@ -900,6 +978,8 @@ export function conversationWorkspace(
         const text = copyText(turn, body);
         if (!text) return;
         const done = await copyToClipboard(text);
+        // The fallback selects a temporary field; bring focus back to Copy.
+        if (copy.isConnected && document.activeElement !== copy) copy.focus();
         note.textContent = done ? 'Copied.' : 'Select the text to copy it.';
         copy.dataset.state = done ? 'done' : '';
         if (done) setTimeout(() => { if (note.textContent === 'Copied.') note.textContent = ''; copy.dataset.state = ''; }, 2000);
@@ -911,9 +991,11 @@ export function conversationWorkspace(
       // The plain copy fallback is already the Copy action.
       if (share && share.textContent !== 'Copy answer') { share.classList.add('chat-action'); row.append(share); }
     }
-    if (canGiveFeedback() && uuidPattern.test(String(record.id)) && uuidPattern.test(String(turn.id))) {
+    // Feedback controls are built for every saved reply and shown only while
+    // the companion supports them: capabilities can arrive after the draw.
+    if (uuidPattern.test(String(record.id)) && uuidPattern.test(String(turn.id))) {
       const buttons = [['good', 'Good', chatIcons.good], ['needs-work', 'Needs work', chatIcons.needsWork]].map(([rating, label, glyph]) => {
-        const button = el('button', { type: 'button', class: 'chat-action chat-feedback', 'data-rating': rating, 'aria-pressed': 'false' }, glyph(), el('span', {}, label));
+        const button = el('button', { type: 'button', class: 'chat-action chat-feedback', 'data-rating': rating, 'aria-pressed': 'false', hidden: !canGiveFeedback() }, glyph(), el('span', {}, label));
         return [rating, button];
       });
       const show = value => { for (const [rating, button] of buttons) button.setAttribute('aria-pressed', String(rating === value)); };
@@ -921,7 +1003,7 @@ export function conversationWorkspace(
       let sending = false;
       for (const [rating, button] of buttons) {
         button.addEventListener('click', async () => {
-          if (sending) return;
+          if (sending || !canGiveFeedback()) return;
           const previous = buttons.find(([, item]) => item.getAttribute('aria-pressed') === 'true')?.[0] ?? null;
           const next = previous === rating ? null : rating;
           sending = true; show(next); note.textContent = '';
@@ -958,15 +1040,12 @@ export function conversationWorkspace(
       incoming.value = record.incoming;
     }
     const image = record.recipeKind === 'image';
-    const research = record.recipeKind === 'research';
     const trip = record.recipeKind === 'trip';
-    // The model pill names the model; the source line stays only where
-    // public services are involved or a file is the subject.
+    // The model pill names the model (and, for research, its public sources);
+    // the line above the composer stays only for trips and attached files.
     source.textContent = trip
       ? 'Local model · Public travel sources for new cities'
-      : research
-        ? 'Public sources · ' + record.model.id + ' on this Mac'
-        : record.recipeKind == null ? record.filename || '' : '';
+      : record.recipeKind == null ? record.filename || '' : '';
     source.hidden = !source.textContent;
     file.required = false;
     if (shownCount !== record.turns.length) {
@@ -1162,9 +1241,11 @@ export function conversationWorkspace(
     else return;
     prompt.focus();
   }
-  function newChat() {
-    const privateChat = task ? task.useModelMemory === false : privacy.checked === true;
-    saveDraft(); reset(); privacy.checked = privateChat;
+  function newChat({ model = null } = {}) {
+    const privateChat = task ? task.useModelMemory === false : privateChoice;
+    saveDraft(); reset(); privateChoice = privateChat;
+    chosenModel = model && model.id ? { id: model.id, name: String(model.name || 'Model'), kind: model.kind, recipeKind: model.recipeKind || null, profileId: model.profileId || null } : null;
+    if (chosenModel) prompt.placeholder = 'Message ' + chosenModel.name;
     onChatSelected(null); controls(); prompt.focus();
   }
   function resetWorkspace() {
@@ -1215,18 +1296,24 @@ export function conversationWorkspace(
   guideEditor.addEventListener('input', () => { guideDirty = true; controls(); });
   savePreferences.addEventListener('click', () => {
     if (active(job) || submitting || !guideEditor.value.trim()) return;
+    // The typed message stays put while a card waits for its answer.
+    if (cardPending()) { setStatus('Answer the card in this chat before saving preferences.', 'card'); controls(); return; }
+    promptReplaced();
     pendingGuideText = guideEditor.value.trim();
     prompt.value = 'Save my edited writing guide.';
-    form.requestSubmit();
+    submitForm();
   });
   saveStyle.addEventListener('click', () => {
-    menuPopup.close();
+    menuPopup.close({ focus: true });
     if (active(job) || submitting) return;
+    if (cardPending()) { setStatus('Answer the card in this chat before saving the writing style.', 'card'); controls(); return; }
+    promptReplaced();
     nextFresh = false; pendingGuideText = null;
     prompt.value = 'Save the writing style and corrections from this conversation for future updates.';
-    form.requestSubmit();
+    submitForm();
   });
   nextUpdate.addEventListener('click', () => {
+    promptReplaced();
     nextFresh = true;
     prompt.value = '';
     prompt.placeholder = task?.writingStyle?.version === 'weekly-source-v1'
@@ -1291,7 +1378,7 @@ export function conversationWorkspace(
       if (!lookup && !monthly && (!task?.prepared || task.reviewRestoredModel || task.weightsReleased || kind === 'image' || (task.taskPlan && task.status === 'failed')) && !approval && !replay) {
         setStatus('Getting the model ready…', 'progress');
         const setup = canPlanTasks()
-          ? await api.post('/api/conversations/plan', { kind, request, instantReplyVersion:1, ...(!task && profiles.selected()?{profileId:profiles.selected().id}:{}), ...(task ? { taskId: task.id } : {}),
+          ? await api.post('/api/conversations/plan', { kind, request, instantReplyVersion:1, ...(!task && profiles.selected()?{profileId:profiles.selected().id}:{}), ...(!task && chosenModel?.kind === 'profile' ? { profileId: chosenModel.profileId } : {}), ...(task ? { taskId: task.id } : {}),
             ...(tuning || nextFresh || pendingGuideText || selectedGuide || profiles.input().report ? { allowInstant:false } : {}) })
           : await api.get('/api/conversations/setup' + (kind ? '?kind=' + kind : ''));
         if (stamp !== version) return;
@@ -1329,10 +1416,13 @@ export function conversationWorkspace(
           : { datasetId: task?.datasetId || dataset.id }),
         ...(pendingGuideText ? { guideText:pendingGuideText } : {}),
         ...(tuning ? { mode: tuning.mode, ...(tuning.examples ? { examples: tuning.examples } : {}) } : {}),
-        ...(!task && personalChats() ? { useModelMemory:privacy.checked !== true } : {}),
+        ...(!task && personalChats() ? { useModelMemory:privateChoice !== true } : {}),
         ...(!task && selectedGuide ? { guideId: selectedGuide.id } : {}),
+        ...(!task && chosenModel ? { modelId: chosenModel.id, ...(chosenModel.kind === 'profile' ? { profileId: chosenModel.profileId } : {}) } : {}),
         parent: task?.turns.at(-1)?.id ?? null,
-        allowSetup: approval,
+        // Only a click on the setup card grants a download, for this submission
+        // and its idempotent resends (replay).
+        allowSetup: granted === 'setup',
         ...(lookup ? {confirmPublicLookup:true} : {}),
         ...(preview ? { planKey: preview.plan.key } : {}),
         ...(preview?.setupJobId ? {setupJobId:preview.setupJobId} : {}),
@@ -1387,7 +1477,7 @@ export function conversationWorkspace(
   });
   controls();
   return { element, content, banners, reset:resetWorkspace, newChat, selectChat, observe, open, openChatSettings: openDrawer,
-    refreshCapabilities: controls, current: () => id ?? null };
+    refreshCapabilities: controls, current: () => id ?? null, chosenModel: () => chosenModel };
 }
 
 export { conversationWorkspace as salesConversation };

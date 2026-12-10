@@ -1,7 +1,7 @@
 import {element as el,number} from './dashboard.js';
 const size=bytes=>bytes>=1e9?`${number(bytes/1e9)} GB`:`${number(bytes/1e6)} MB`;
 const exactSize=bytes=>`${Number(bytes).toLocaleString()} bytes (${size(bytes)})`;
-export function storageInventoryView(api){
+export function storageInventoryView(api,{level=3}={}){
  const body=el('div',{},el('p',{},'Loading account storage…'));
  const status=el('p',{role:'status'});
  const panel=el('details',{},el('summary',{},'Model storage and ownership'),body,status);
@@ -32,7 +32,7 @@ export function storageInventoryView(api){
     const protection=artifact.protectedBy?.length?` · Protected: ${artifact.protectedBy.join(', ')}`:'';
     const location=artifact.path?el('details',{},el('summary',{},'Disk location'),el('code',{},artifact.path)):null;
     const breakdown=artifact.kind==='adapter'?el('p',{},`${exactSize(artifact.weightBytes)} adapter weights · ${exactSize(artifact.adapterBytes-artifact.weightBytes)} adapter configuration · ${exactSize(artifact.runBytes)} training and evaluation files`):null;
-    body.append(el('div',{class:'task-row'},el('div',{},el('h3',{},artifact.name),el('p',{},`${artifact.onDisk?'On disk':'Missing'} · ${exactSize(artifact.bytes)} · ${exactSize(artifact.reclaimableBytes)} reclaimable now${artifact.shared?' · shared':''}${protection}`),breakdown,location,remove,confirmation)));
+    body.append(el('div',{class:'task-row'},el('div',{},el('h'+level,{},artifact.name),el('p',{},`${artifact.onDisk?'On disk':'Missing'} · ${exactSize(artifact.bytes)} · ${exactSize(artifact.reclaimableBytes)} reclaimable now${artifact.shared?' · shared':''}${protection}`),breakdown,location,remove,confirmation)));
    }
    if(!inventory.artifacts.length)body.append(el('p',{},'This account has no saved model references.'));
    body.append(el('p',{class:'muted'},inventory.retention.note),el('button',{class:'secondary',type:'button',onClick:refresh},'Refresh storage'));

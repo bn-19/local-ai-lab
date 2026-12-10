@@ -1,5 +1,16 @@
 import { Actor, Persisted } from "terse-sdk/actor";
 
+// Feedback reaches a conversation only through turnFeedback. Any other write
+// (a first save, a stale save, an archive restore) cannot carry it in.
+function withoutFeedback(record: any): any {
+  if (record?.kind !== 'conversation' || !Array.isArray(record.turns)) return record;
+  return { ...record, turns: record.turns.map((turn: any) => {
+    if (!turn || typeof turn !== 'object' || !('feedback' in turn)) return turn;
+    const { feedback: _dropped, ...rest } = turn;
+    return rest;
+  }) };
+}
+
 // Single persisted assignment makes every state transition atomic.
 export class Project extends Actor {
   @Persisted private state = "{}";
@@ -23,14 +34,12 @@ export class Project extends Actor {
     // Feedback belongs to turnFeedback alone. A reply saved from an earlier read
     // keeps the ratings given while it ran instead of erasing them.
     const previous = key.startsWith('task:') ? state[key] : null;
-    if (previous?.kind === 'conversation' && next?.kind === 'conversation' && Array.isArray(next.turns)) {
+    let record = key.startsWith('task:') ? withoutFeedback(next) : next;
+    if (previous?.kind === 'conversation' && record?.kind === 'conversation' && Array.isArray(record.turns)) {
       const ratings = new Map((previous.turns ?? []).filter((turn: any) => turn?.feedback).map((turn: any) => [turn.id, turn.feedback]));
-      next.turns = next.turns.map((turn: any) => {
-        const { feedback: _ignored, ...rest } = turn ?? {};
-        return ratings.has(rest.id) ? { ...rest, feedback: ratings.get(rest.id) } : rest;
-      });
+      record = { ...record, turns: record.turns.map((turn: any) => ratings.has(turn?.id) ? { ...turn, feedback: ratings.get(turn.id) } : turn) };
     }
-    state[key] = next;
+    state[key] = record;
     this.state = JSON.stringify(state);
     return this.state;
   }
@@ -52,7 +61,10 @@ export class Project extends Actor {
     } else if (turn.feedback?.rating === rating) {
       return JSON.stringify(turn.feedback);
     } else {
-      task.turns[index] = { ...turn, feedback: { rating, at } };
+      // Private chats and private turns never feed tuning (redesign phase 6);
+      // the mark is stored with the rating so later readers need not re-derive it.
+      const excluded = task.useModelMemory === false || turn.privateTurn === true || Boolean(task.personalProfile);
+      task.turns[index] = { ...turn, feedback: { rating, at, ...(excluded ? { excludedFromTuning: true } : {}) } };
     }
     this.state = JSON.stringify(records);
     return JSON.stringify(task.turns[index].feedback ?? null);
@@ -71,7 +83,7 @@ export class Project extends Actor {
       for (const [name, record] of Object.entries(JSON.parse(input))) {
         if (Object.hasOwn(state, name) && !/^(modelMemory:|selectedAdapter:|storageRef:|recipe$)/.test(name))
           throw Error('Workspace record already exists.');
-        state[name] = record;
+        state[name] = name.startsWith('task:') ? withoutFeedback(record) : record;
       }
       state[key] = true;
       delete state.workspaceImportPending;

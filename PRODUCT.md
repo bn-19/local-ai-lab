@@ -27,6 +27,8 @@ For quarterly product sales, a person attaches a sales CSV and asks which produc
 
 A monthly reporting question entered with a new CSV opens the monthly definition for review. The person can save the confirmed rules and apply them to subsequent exports from Models (or More › Tools & tasks).
 
+Models collect the work a person keeps: a chat they make into a model (••• › **Make a model for this**), a reusable tool, a saved monthly report or a personal profile. Each model has a page with its purpose, base model, size on this Mac, last use and chats, and starts new chats in that model. A model stays **In use** until the person saves it. Unsaved models left unused for a week get a reminder in the Mac status popover; Local Lab never deletes them on its own. Deleting a model frees only the files that are its own, shows the exact space before confirming, keeps chats by default and keeps any base model that other models or the kept chats use. Deleting weights and forgetting chats stay separate choices. A new chat in a model made from a chat currently runs on that model's base model; reusing its tuned weights for new chats comes later.
+
 The quarterly workflow uses a predefined model and evaluation set. General weight tuning uses user-provided reference answers. Broader model discovery and evaluation of open-ended quality remain future work. Picture conversations select a pinned Stable Diffusion 1.5 checkpoint on compatible Macs. Before the first picture, Local Lab checks generation and editing on a separate example. A follow-up uses the preceding saved picture and scene description.
 
 ## Brand Personality

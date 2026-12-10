@@ -4,7 +4,7 @@ Backend binds 127.0.0.1:4173; same-origin local UI is primary. Public Vercel UI 
 
 Implemented v1 routes (selected response fields shown; verify health before claiming live):
 - GET /api/health → `{status:'ready'|'setup_required', machine:{chip,memoryGB,freeDiskGB}, runtimes:{ollama:{ready,version?},terse:{ready},relay:{enabled,ready,mode:'local'|'relay',error?}}, models:[], recommendation:null|object, catalog}`. Ready depends on local Ollama and Terse, not Relay; Relay is disabled by default.
-- GET /api/state → `{datasets:[],tasks:[],jobs:[],trendTools:[],recipe:null|object,device:object}` (durable state flattened for UI).
+- GET /api/state → `{datasets:[],tasks:[],jobs:[],trendTools:[],models?:[],recipe:null|object,device:object}` (durable state flattened for UI). `models` (companions with `features.modelLifecycle`) lists model records without sizes; deleted trend tools and profiles are left out.
 - POST /api/datasets, raw CSV body, Content-Type text/csv, X-Filename encoded filename → `{id,name,bytes,rows,columns:[{name,type,missing}],importMs}`. Streams into ignored app storage; never sends data to Relay.
 - POST /api/models/install with the recommendation’s exact `approval` object → `{jobId}`. Approval button initiates download.
 - POST /api/tasks JSON `{request,datasetId,measure:{operation:'sum'|'mean'|'count'|'product_sum',column?:string,column2?:string},dateColumn:string|null,groupColumn:string,filterColumn:string|null,negativePolicy:'include'|'exclude',reuseRecipe?:boolean}` → `{taskId,jobId}`. Explicit column choices clarify ambiguous schema. Count counts rows; product_sum multiplies two numeric columns per row. Negative policy applies to selected numeric measures.
@@ -71,10 +71,42 @@ Companions that advertise `features.generalConversations` accept file-free local
 
 ### Reply feedback (additive)
 
-Companions that advertise `features.turnFeedback` accept a rating on a saved reply: `POST /api/conversations/:id/turns/:turnId/feedback` with `{"rating":"good"|"needs-work"|null}`. Both IDs must be UUIDs and the body must hold only `rating`. `null` clears the rating. The response is `200 {"turnId":"…","feedback":{"rating":"good","at":1765360000000}}`, or `{"turnId":"…","feedback":null}` after clearing. The rating is stored on that turn as `turn.feedback` and returned with the chat from `GET /api/tasks/:id`. The call is idempotent: repeating the same rating keeps the original `at`. An unknown or forgotten chat, an unknown message, an invalid ID or an invalid rating returns `400 {"error":"…"}` and changes nothing. Feedback only changes through this endpoint, so a reply saved later from an older read can neither erase nor invent a rating. Ratings stay on this Mac. They are not sent anywhere and do not start a job or training. Private chats store ratings in the same way.
+Companions that advertise `features.turnFeedback` accept a rating on a saved reply: `POST /api/conversations/:id/turns/:turnId/feedback` with `{"rating":"good"|"needs-work"|null}`. Both IDs must be UUIDs and the body must hold only `rating`. `null` clears the rating. The response is `200 {"turnId":"…","feedback":{"rating":"good","at":1765360000000}}`, or `{"turnId":"…","feedback":null}` after clearing. The rating is stored on that turn as `turn.feedback` and returned with the chat from `GET /api/tasks/:id`. The call is idempotent: repeating the same rating keeps the original `at`. An invalid ID, a body that is not JSON, a body over 32 KB or an invalid rating returns `400 {"error":"…"}`; an unknown or forgotten chat or message returns `404 {"error":"…"}`. Neither changes anything. A chat record saved with `turn.feedback` through any other path (first save, workspace restore) has the field stripped. Feedback only changes through this endpoint, so a reply saved later from an older read can neither erase nor invent a rating. Ratings stay on this Mac. They are not sent anywhere and do not start a job or training. Private chats store ratings in the same way, but a rating on a private chat (`useModelMemory:false`), a private turn or a personal-profile chat is stored with `excludedFromTuning:true`, so later tuning never uses it.
 
 `POST /api/models/recommend` accepts `{request,inputKind?,preferences?:{priority:'balanced'|'speed'|'quality',allowDownload?:boolean,maxDownloadGB?:number}}`. It returns measured `machine`, `runtime`, `requirements`, `selected` (nullable), ranked `candidates`, `catalogVersion`, `catalogSource`, `selectionBasis`, `id`, and persisted `events`. Candidates include compatibility reasons, actual installed state, digest, downloadRequiredGB, memory/disk budgets, tuning limitations and source URL. This endpoint does not install anything. Hardware fixtures are test-only, never accepted from the API.
 
 `POST /api/models/install {recommendationId,model,digest,byteLimit}` queues a catalog-allowlisted setup job. It verifies the pinned digest and returns actual `cacheReused` in the result. Retry with the same approval. The Device worker reserves model payload bytes per blob before transfer. Verified complete blobs can be reused. An interrupted blob retains its full reservation, so a retry that exceeds the remaining allowance requires a new recommendation and approval. `POST /api/tasks` accepts optional `modelId` and preferences; without a dataset/document it creates a bounded text/code task whose `textResult` contains answer and actual model binding. Setup must be completed first. Task model identity remains pinned; follow-ups retain the original identity. Tuning another base returns unavailable instead of applying Qwen weights.
 
 Each job now exposes `events:[{at,actor,phase,status,summary}]`, persisted only on real stage/status changes. Document result adds `answer` and `synthesis` while preserving `parts` with source spans. See `docs/MODEL_SELECTION.md` for supported artifacts, context limits, hardware estimate definitions and honest built-in catalog fallback.
+
+### Model lifecycle (additive)
+
+Companions that advertise `features.modelLifecycle` keep one record per model in the Project actor (`model:<id>`). A model is `kind` `chat` (made from a chat), `tool` (a reusable tool), `report` (a saved monthly CSV report) or `profile` (a personal profile). Records for tools, saved reports, profiles and chats that share a tuned adapter are back-filled on read with stable ids (a SHA-256 name-based UUID of the source key), so the same model keeps its id across restarts. The first change to a back-filled model stores it. Every request body is JSON of at most 32 KB; anything else returns `400`. Mutations are serialized with other workspace writes and refused while an account deletion runs.
+
+Public model shape (`GET /api/models`, `GET /api/models/:id`, and without sizes in `/api/state.models`):
+
+```json
+{
+  "id": "9a1c2b3d-4e5f-5a6b-8c7d-0e1f2a3b4c5d", "name": "Weekly update writer", "purpose": "Drafts the Friday team update",
+  "kind": "chat", "recipeKind": "general", "profileId": "(profile models only)",
+  "baseModel": { "id": "mlx-community/Qwen3-4B-4bit", "revision": "abcdef1", "runtime": "mlx", "artifactId": "model:…", "bytes": 2300000000, "shared": true },
+  "adapters": [{ "artifactId": "adapter:…", "bytes": 84000000 }],
+  "status": "in-use" | "saved" | "deleting", "createdAt": 1765000000000, "lastUsedAt": 1765300000000,
+  "chatIds": ["…"], "chats": [{ "id": "…", "title": "Write the weekly update", "at": 1765300000000, "recipeKind": "general" }],
+  "open": { "type": "task" | "trend", "id": "…" }, "source": "derived" | "stored",
+  "sizeBytes": 84000000, "sharedBytes": 2300000000, "unsaved": true, "idle": true,
+  "deletion": { "pending": true, "deleteChats": false }
+}
+```
+
+`sizeBytes` counts files on this Mac that only this model uses; `sharedBytes` counts files it shares. `idle` is true for an unsaved model not used for 7 days.
+
+- `GET /api/models` → `{models:[…], storage:{usedBytes, ownerBytes, reclaimableBytes, freeBytes|null}, unsavedReminder:{count, bytes, ids, idleDays:7}}`. `usedBytes` is Local Lab's measured storage on this Mac; `freeBytes` comes from the file system.
+- `POST /api/models {chatId, name?, purpose?}` → the new `chat` model (Make a model for this). The chat must exist and not already belong to a model (`409`). Repeating the same request returns the same model.
+- `GET /api/models/:id` → the model plus `deletePreview:{keepChats:{freedBytes,released,kept,blockedBy}, deleteChats:{…}}`. `kept` items carry `reason` (`shared`, `kept-chats`) and a readable `detail`.
+- `PATCH /api/models/:id {name?, purpose?}` → the model. Names are 1–60 characters without control characters; purposes at most 300.
+- `POST /api/models/:id/save` → the model with `status:"saved"`. Idempotent.
+- `POST /api/models/:id/delete {deleteChats?:boolean}` (`?dryRun=1` returns the plan without changing anything) → `{id, name, deleted:true, freedBytes, released, kept, chats:{deleted, kept}}`. The deletion removes only the model's own tuned weights and run files through the storage release path. A base model or file that other models, chats, accounts or work use is kept and listed in `kept`. With `deleteChats:false` (the default) the chats stay readable, lose their `modelId` and record `formerModel:{id,name,at}`; their base model is kept so they can continue. A tool is disabled, a saved report and a profile are marked deleted. It returns `409` while a job uses the model. The record is written as `deleting` first, so a crash resumes the same plan on retry; repeating a finished deletion returns its result with `alreadyDeleted:true`. Deleted models stay as tombstones so back-fill never brings them back.
+- `POST /api/conversations/:id/turns` accepts optional `modelId` (UUID) on a new chat: New chat in this model. The model must be a `chat` or `profile` model that is not being deleted; a profile model also needs its `profileId`. The chat stores `modelId`, and a later turn cannot change it. A new chat in a `chat` model runs on its base model; reusing a tuned adapter for new chats is not part of this phase.
+
+Deleting a model's weights and forgetting a chat are separate operations: model deletion never forgets chat content unless `deleteChats:true`. Workspace archives do not yet include `model:` records; after a restore, back-filled models reappear and stored names and purposes for chat models are lost.

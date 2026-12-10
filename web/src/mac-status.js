@@ -8,7 +8,7 @@ const stateLabel = status => ({running:'Running', queued:'Waiting'})[status] || 
  * Unpaired, it opens pairing. Paired, it toggles a small popover with the
  * live queue and links to the full activity log and This Mac settings.
  */
-export function macStatus({ chip, badge, jobs, popover, onConnect, onActivity, onSettings }) {
+export function macStatus({ chip, badge, jobs, popover, onConnect, onActivity, onSettings, onOpen = () => {}, onReview = () => {} }) {
   let connected = false, machine = '', summary = queueSummary({}), signature = '';
   const title = el('h2', {id:'mac-popover-title'}, 'On this Mac');
   const chipName = el('p', {class:'mac-popover-machine'});
@@ -16,7 +16,11 @@ export function macStatus({ chip, badge, jobs, popover, onConnect, onActivity, o
   const queue = el('ul', {class:'mac-queue', 'aria-label':'Device queue'});
   const activity = el('button', {type:'button', class:'secondary', onClick:() => { close(); onActivity(); }}, 'Full activity log');
   const settings = el('button', {type:'button', class:'text-button', onClick:() => { close(); onSettings(); }}, 'Mac settings');
-  popover.replaceChildren(el('div', {class:'mac-popover-head'}, title, chipName), status, queue, el('div', {class:'mac-popover-actions'}, activity, settings));
+  // Unsaved models left idle for a week: a reminder with Review, never a deletion.
+  const reminderText = el('span', {});
+  const review = el('button', {type:'button', class:'text-button', onClick:() => { close(); onReview(); }}, 'Review');
+  const reminder = el('p', {class:'mac-reminder', hidden:true}, reminderText, review);
+  popover.replaceChildren(el('div', {class:'mac-popover-head'}, title, chipName), status, queue, reminder, el('div', {class:'mac-popover-actions'}, activity, settings));
   const isOpen = () => !popover.hidden;
   // The popover lives outside the sidebar (whose overflow and backdrop filter
   // would clip it) and is placed in fixed coordinates above the chip.
@@ -29,7 +33,7 @@ export function macStatus({ chip, badge, jobs, popover, onConnect, onActivity, o
     popover.style.left = Math.max(8, Math.min(rect.left, view.innerWidth - width - 8)) + 'px';
     popover.style.bottom = Math.max(8, view.innerHeight - rect.top + 8) + 'px';
   }
-  function open() { popover.hidden = false; place(); chip.setAttribute('aria-expanded', 'true'); activity.focus(); }
+  function open() { popover.hidden = false; place(); chip.setAttribute('aria-expanded', 'true'); activity.focus(); onOpen(); }
   globalThis.window?.addEventListener?.('resize', () => { if (isOpen()) place(); });
   function close({ focus = false } = {}) {
     if (!isOpen()) return;
@@ -72,9 +76,17 @@ export function macStatus({ chip, badge, jobs, popover, onConnect, onActivity, o
   function update({ connected: next = connected, machine: chipLabel = machine, state } = {}) {
     connected = Boolean(next); machine = chipLabel || '';
     if (state !== undefined) summary = queueSummary(state || {});
-    if (!connected) { summary = queueSummary({}); close(); }
+    if (!connected) { summary = queueSummary({}); reminder.hidden = true; close(); }
     render();
   }
+  /** @param {{count:number, bytes:string}|null} next */
+  function setReminder(next) {
+    const count = next?.count > 0 ? next.count : 0;
+    reminder.hidden = !count || !connected;
+    if (!count) return;
+    reminderText.textContent = (count === 1 ? '1 unsaved model is using ' : `${count} unsaved models are using `) + next.bytes + ': ';
+    review.setAttribute('aria-label', 'Review unsaved models');
+  }
   render();
-  return { update, open, close, isOpen, summary: () => summary };
+  return { update, open, close, isOpen, setReminder, summary: () => summary };
 }

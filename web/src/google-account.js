@@ -1,6 +1,6 @@
 import { element as el } from './dashboard.js';
 
-export function googleAccountControl(api, account, authenticated) {
+export function googleAccountControl(api, account, authenticated, { level = 2 } = {}) {
   const element = el('section', { 'aria-label': 'Google sign-in' });
   const message = el('p', { role: 'status' });
   const route = action => '/api/accounts/google/' + action;
@@ -32,7 +32,7 @@ export function googleAccountControl(api, account, authenticated) {
     } }, 'Cancel Google sign-in');
     const password = el('input', { id: 'google-local-password', type: 'password', autocomplete: 'current-password', maxlength: 256, required: true });
     if (account) {
-      element.append(el('h2', {}, 'Google sign-in'),
+      element.append(el('h' + level, {}, 'Google sign-in'),
         el('p', {}, status.linked ? 'This profile is linked to Google. Unlinking signs out your other sessions and clears remembered sign-in on this Mac.' : 'Link Google to reopen these chats with your Google account on this Mac.'));
       form.append(el('label', { for: password.id }, 'Confirm your local password'), password);
     }

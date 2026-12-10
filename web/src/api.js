@@ -142,6 +142,7 @@ export class LocalAPI {
     return this.request(path);
   }
   post(path, data = {}) { return this.request(path, { method: 'POST', body: JSON.stringify(data), headers: { 'Content-Type': 'application/json' } }); }
+  patch(path, data = {}) { return this.request(path, { method: 'PATCH', body: JSON.stringify(data), headers: { 'Content-Type': 'application/json' } }); }
   exportWorkspace(passphrase) {
     return this.request('/api/workspace/export', { method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ passphrase }), timeout: 300000, archive: true });

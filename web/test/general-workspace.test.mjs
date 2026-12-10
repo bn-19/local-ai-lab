@@ -66,7 +66,7 @@ test('file-free requests stay local by default and explicit starters keep the ch
   }
   chat.reset();
   assert.deepEqual([...root.querySelectorAll('.chat-starters button')].filter(b=>!b.hidden).map(b=>b.textContent),
-    ['Write an email','Fix my code','Explain something','Create a picture']);
+    ['Write an email','Fix my code','Explain something','Research a question','Plan a trip','Create a picture']);
   const emailStarter=[...root.querySelectorAll('.chat-starters button')].find(b=>b.textContent==='Write an email');
   let focused=false;
   field.focus=()=>{focused=true;};
@@ -77,6 +77,16 @@ test('file-free requests stay local by default and explicit starters keep the ch
   assert.match(field.placeholder,/who are you writing to/i);
   await submit('Confirm Thursday at Birch Studio with Maya.');
   assert.equal(posts.at(-1).body.kind,'email');
+  chat.reset();
+  // Explicit research and trip starters keep their workflow even for a request
+  // that automatic routing would send to an ordinary chat.
+  for (const [title,kind] of [['Research a question','research'],['Plan a trip','trip']]) {
+    chat.reset();
+    [...root.querySelectorAll('.chat-starters button')].find(b=>b.textContent===title).click();
+    await submit('Why does the sky look blue?');
+    assert.equal(posts.at(-1).body.kind,kind,title);
+    assert.equal(calls.at(-2),'/api/conversations/setup?kind='+kind);
+  }
   chat.reset();
   const starter=[...root.querySelectorAll('.chat-starters button')].find(b=>b.textContent==='Create a picture');
   starter.click();

@@ -3,7 +3,7 @@ import { element as el } from './dashboard.js';
 import { storageInventoryView } from './model-inventory.js';
 import { googleAccountControl } from './google-account.js';
 
-function archiveControls(api, onRestored) {
+function archiveControls(api, onRestored, { level = 2 } = {}) {
   let downloadURL, disposed = false, awaitingSave = false;
   const section = el('section', { class: 'account-group' });
   const status = el('p', { role: 'status' });
@@ -80,7 +80,7 @@ function archiveControls(api, onRestored) {
     };
     return el('details', {}, el('summary', {}, saving ? 'Save a workspace archive' : 'Open a workspace archive'), form);
   }
-  section.append(el('h2', { class: 'account-group-title' }, 'Encrypted workspace'),
+  section.append(el('h' + level, { class: 'account-group-title' }, 'Encrypted workspace'),
     el('p', { class: 'settings-note' }, 'This encrypted file includes all your chats, including private chats, plus settings, attachments and tuned adapters. The file limit is 1 GiB. Shared base models travel as download references. Keep your passphrase to open the file again.'),
     action(true), action(false), status);
   return { element: section, dispose() { disposed = true; host?.removeEventListener('local-lab-workspace-file', nativeSave); clearDownload(); } };
@@ -89,30 +89,12 @@ function archiveControls(api, onRestored) {
 export function accountWorkspace(api, { authenticated, signedOut }) {
   const content = el('div', { class: 'account-workspace' });
   let status, google, archive, placement = 'page';
-  const offset = () => placement === 'settings' ? 2 : 0;
+  // Page placement uses h1 and h2. Inside Settings (dialog h2, panel h3) every
+  // heading is built two levels lower, so the outline stays in order.
+  const level = page => Math.min(6, page + (placement === 'settings' ? 2 : 0));
+  const heading = page => 'h' + level(page);
   // A titled group: Profile, Memory, Security, Model storage, Danger zone.
-  const group = (title, ...children) => el('section', { class: 'account-group' }, el('h2', { class: 'account-group-title' }, title), ...children);
-  let demoting = false;
-  function demoteHeadings() {
-    const by = offset();
-    if (!by || demoting) return;
-    demoting = true;
-    try { demoteNow(by); } finally { demoting = false; }
-  }
-  function demoteNow(by) {
-    for (const heading of content.querySelectorAll('h1, h2, h3, h4')) {
-      if (heading.dataset.level) continue;
-      const level = Math.min(6, Number(heading.tagName[1]) + by);
-      const next = content.ownerDocument.createElement('h' + level);
-      for (const name of heading.getAttributeNames()) next.setAttribute(name, heading.getAttribute(name));
-      next.dataset.level = String(level);
-      next.append(...heading.childNodes);
-      heading.replaceWith(next);
-    }
-  }
-  // Google sign-in and the storage list render after a fetch; keep them in order too.
-  const Observer = globalThis.MutationObserver;
-  if (typeof Observer === 'function') new Observer(() => demoteHeadings()).observe(content, { childList: true, subtree: true });
+  const group = (title, ...children) => el('section', { class: 'account-group' }, el(heading(2), { class: 'account-group-title' }, title), ...children);
   function render(next) {
     google?.dispose();
     archive?.dispose();
@@ -121,7 +103,7 @@ export function accountWorkspace(api, { authenticated, signedOut }) {
     content.replaceChildren();
     if (!status) return;
     google = api.googleConfigured || (status.account && api.googleLinkAvailable === false)
-      ? googleAccountControl(api, status.account, authenticated) : null;
+      ? googleAccountControl(api, status.account, authenticated, { level: level(2) }) : null;
     if (status.account) {
       const allow = el('input', { type: 'checkbox', id: 'account-memory' });
       allow.checked = status.account.memoryAllowed === true;
@@ -139,12 +121,12 @@ export function accountWorkspace(api, { authenticated, signedOut }) {
           allow.disabled = false;
         }
       });
-      const inventory = el('div', {}, storageInventoryView(api));
+      const inventory = el('div', {}, storageInventoryView(api, { level: level(3) }));
       if (api.sameOrigin) archive = archiveControls(api, result => {
         status.account.memoryAllowed = allow.checked = result.memoryAllowed;
-        inventory.replaceChildren(storageInventoryView(api));
+        inventory.replaceChildren(storageInventoryView(api, { level: level(3) }));
         void api.get('/api/state').catch(() => {});
-      });
+      }, { level: level(2) });
       const signOut = el('button', { type: 'button', class: 'secondary', onClick: async (event) => {
         const button = event.currentTarget;
         button.disabled = true;
@@ -247,7 +229,6 @@ export function accountWorkspace(api, { authenticated, signedOut }) {
             remove),
           deletion));
       content.dataset.signedIn = 'true';
-      demoteHeadings();
       return;
     }
     delete content.dataset.signedIn;
@@ -385,11 +366,8 @@ export function accountWorkspace(api, { authenticated, signedOut }) {
     }
     credentials(!status.hasAccounts);
     if (google) content.append(google.element);
-    if (!status.hasAccounts) content.append(group('Model storage', storageInventoryView(api)));
-    demoteHeadings();
+    if (!status.hasAccounts) content.append(group('Model storage', storageInventoryView(api, { level: level(3) })));
   }
-  // Page placement uses h1 and h2. Inside Settings (dialog h2, panel h3) every
-  // heading moves down two levels, so the outline stays in order.
   function setPlacement(next) {
     if (next === placement) return;
     placement = next;

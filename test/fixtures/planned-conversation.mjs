@@ -115,3 +115,21 @@ const csvJob=await queueConversation(csvId,{...instant,request:csv,turnId:crypto
 assert.equal(csvJob.transport,'local-instant');
 assert.equal(store['task:'+csvId].turns[0].answer.text,'Fir: 7\nOak: 1');
 assert.equal(count,beforeCsv);
+
+// New chat in a model: the turn carries an optional modelId, checked against
+// the account's model records; the new chat stores it.
+{
+  const modelId = crypto.randomUUID();
+  store['model:' + modelId] = { id:modelId, name:'Email replies', kind:'chat', status:'in-use', chatIds:[], createdAt:1 };
+  const inModel = crypto.randomUUID();
+  const fresh = { ...instant, request:csv, turnId:crypto.randomUUID(), parent:null };
+  assert.throws(() => queueConversation(inModel, { ...fresh, modelId:'../model' }, enqueue), /Invalid conversation turn/);
+  await assert.rejects(queueConversation(inModel, { ...fresh, modelId:crypto.randomUUID() }, enqueue), /Model not found/);
+  await queueConversation(inModel, { ...fresh, modelId }, enqueue);
+  assert.equal(store['task:' + inModel].modelId, modelId, 'the chat records its model');
+  const next = { ...fresh, turnId:crypto.randomUUID(), parent:store['task:' + inModel].turns.at(-1).id };
+  await assert.rejects(queueConversation(inModel, { ...next, modelId:crypto.randomUUID() }, enqueue), /different model/);
+  store['model:' + modelId] = { ...store['model:' + modelId], status:'deleted' };
+  await assert.rejects(queueConversation(crypto.randomUUID(), { ...fresh, turnId:crypto.randomUUID(), modelId }, enqueue), /Model not found/);
+}
+console.log('model chat admission ok');

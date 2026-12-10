@@ -41,16 +41,27 @@ test('a new chat is a centred greeting with starters and the composer; a + menu 
   plus.click();
   assert.equal(menu.hidden, false);
   assert.equal(plus.getAttribute('aria-expanded'), 'true');
-  assert.ok(menu.querySelector('.chat-file') && menu.querySelector('.chat-privacy input[type=checkbox]'));
+  const privacy = menu.querySelector('.chat-privacy');
+  assert.ok(menu.querySelector('.chat-file') && privacy);
+  assert.equal(privacy.getAttribute('role'), 'menuitemcheckbox', 'private chat is a checkable menu item');
+  assert.equal(privacy.getAttribute('aria-checked'), 'false');
   assert.ok(!root.querySelector('.chat-landing .chat-privacy, .chat-landing [id^=private-chat]'), 'private chat is not a landing checkbox');
   const escape = new window.Event('keydown', { bubbles: true, cancelable: true });
   Object.assign(escape, { key: 'Escape' });
   menu.querySelector('.chat-file').dispatchEvent(escape);
   assert.equal(menu.hidden, true);
   assert.ok(document.activeElement === plus, 'Escape returns focus to the + button');
-  // Choosing private chat shows a chip in the composer.
-  const privacy = menu.querySelector('.chat-privacy input');
-  privacy.checked = true; privacy.dispatchEvent(new window.Event('change', { bubbles: true }));
+  // Escape on the + button itself closes the open menu too.
+  plus.click();
+  assert.equal(menu.hidden, false);
+  const escapeOnButton = new window.Event('keydown', { bubbles: true, cancelable: true });
+  Object.assign(escapeOnButton, { key: 'Escape' });
+  plus.dispatchEvent(escapeOnButton);
+  assert.equal(menu.hidden, true);
+  assert.equal(plus.getAttribute('aria-expanded'), 'false');
+  // Choosing private chat checks the item and shows a chip in the composer.
+  privacy.click();
+  assert.equal(privacy.getAttribute('aria-checked'), 'true');
   const chip = [...root.querySelectorAll('.composer-chip')].find(node => !node.hidden && /Private/.test(node.textContent));
   assert.ok(chip, 'a private chat chip shows in the composer');
 });
@@ -159,13 +170,25 @@ test('an open chat has a header with its title, a model pill with facts and a â€
   assert.equal(root.querySelector('[data-rating=needs-work]').getAttribute('aria-pressed'), 'true');
 });
 
-test('feedback is offered only when the companion supports it', t => {
+test('feedback follows the companion capability, including when it arrives after the reply is drawn', t => {
   dom(t);
-  const chat = conversationWorkspace({}, { canChat: () => true, canGiveFeedback: () => false });
+  let supported = false;
+  const chat = conversationWorkspace({}, { canChat: () => true, canGiveFeedback: () => supported });
   chat.open({ id: CHAT, kind: 'conversation', recipeKind: 'general', request: 'Hi', model: { id: 'local' },
     turns: [{ id: TURN, request: 'Hi', answer: { kind: 'text', text: 'Hello.' } }] });
-  assert.equal(chat.element.querySelector('.chat-feedback'), null);
+  const visible = () => [...chat.element.querySelectorAll('.chat-feedback')].filter(node => !node.hidden);
+  assert.equal(visible().length, 0, 'no feedback before the companion reports it');
   assert.ok(button(chat.element.querySelector('.chat-actions'), 'Copy'));
+  // Health arrives later: the same reply now offers Good and Needs work.
+  supported = true; chat.refreshCapabilities();
+  assert.deepEqual(visible().map(node => node.textContent), ['Good', 'Needs work']);
+  supported = false; chat.refreshCapabilities();
+  assert.equal(visible().length, 0);
+  // Replies without saved ids never offer feedback.
+  chat.open({ id: 'legacy', kind: 'conversation', recipeKind: 'general', request: 'Hi', model: { id: 'local' },
+    turns: [{ id: 'old', request: 'Hi', answer: { kind: 'text', text: 'Hello.' } }] });
+  supported = true; chat.refreshCapabilities();
+  assert.equal(chat.element.querySelector('.chat-feedback'), null);
 });
 
 test('copyToClipboard prefers the async clipboard and reports when neither path works', async t => {

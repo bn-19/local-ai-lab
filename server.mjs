@@ -19,8 +19,10 @@ import {recommendation,checkInstall} from './lib/model-selection.mjs';
 import {hasReleasedWeights} from './lib/personal-storage.mjs';
 import {chatSetupOffer, queueChatSetup, startInstallChatSetup} from './lib/chat-setup.mjs';
 import {modelInventory} from './lib/model-inventory.mjs';
+import {models as modelRecords, modelSummaries} from './lib/model-records.mjs';
 import { extractDocument, documentLimit } from './lib/documents.mjs';
 import { addWebAssets } from './lib/web-assets.mjs';
+import { jsonBody } from './lib/json-body.mjs';
 import { createServer } from "node:http";
 import {
   readFile,
@@ -77,14 +79,6 @@ const google = googleSignIn({
 const publicFiles = new Map();
 // Explicit inventory of built frontend assets only. No dynamic filesystem path capability.
 await addWebAssets(publicFiles,import.meta.url,"/app/");
-async function jsonBody(req) {
-  let body = "";
-  for await (const chunk of req.setEncoding("utf8")) {
-    body += chunk;
-    if (body.length > 32768) throw Error("Request too large");
-  }
-  return body ? JSON.parse(body) : {};
-}
 const server = createServer(async (req, res) => {
   const origin = req.headers.origin,
     headers = {
@@ -111,7 +105,7 @@ const server = createServer(async (req, res) => {
     if (req.method === "OPTIONS") {
       res.writeHead(204, {
         ...headers,
-        "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+        "Access-Control-Allow-Methods": "GET, POST, PATCH, OPTIONS",
         "Access-Control-Allow-Headers":
           "Authorization, Content-Type, X-Filename, X-Local-Lab-Session",
         "Access-Control-Max-Age": "600",
@@ -182,7 +176,7 @@ const server = createServer(async (req, res) => {
       return withAccount(requestOwner(sessionToken), handleWorkspace);
     };
     try {
-      const mutation = req.method === 'POST';
+      const mutation = req.method === 'POST' || req.method === 'PATCH';
       return await (mutation ? workspaceChange(async () => {
         // Finish any interrupted account transaction before admitting another mutation.
         await recoverWorkspaceRestores();
@@ -195,7 +189,7 @@ const server = createServer(async (req, res) => {
       if (req.method === 'POST' && pathname.startsWith('/api/accounts/')) google.cancelRevoked();
     }
     async function handleWorkspace() {
-      if(req.method==='POST' && (await state()).accountDeletion)throw Error('Account deletion is in progress. Retry deletion from Account & storage.');
+      if(['POST','PATCH'].includes(req.method) && (await state()).accountDeletion)throw Error('Account deletion is in progress. Retry deletion from Account & storage.');
       if(pathname==='/api/profiles' && req.method==='POST') {
         const {editProfile}=await import('./lib/personal-profiles.mjs');return send(200,await editProfile(null,await jsonBody(req),enqueue,cancelJob));
       }
@@ -268,10 +262,10 @@ const server = createServer(async (req, res) => {
         const bytes=await savedImage((await state())['task:'+picture[1]],picture[2]);
         return send(200,{preview:'data:image/png;base64,'+bytes.toString('base64')});
       }
-      const turnFeedback=pathname.match(/^\/api\/conversations\/([a-f0-9-]{36})\/turns\/([a-f0-9-]{36})\/feedback$/);
-      if(turnFeedback && req.method==='POST'){
-        const {setTurnFeedback}=await import('./lib/turn-feedback.mjs');
-        return send(200,await setTurnFeedback(turnFeedback[1],turnFeedback[2],await jsonBody(req)));
+      if(req.method==='POST' && /\/feedback$/.test(pathname)){
+        const {feedbackRoute}=await import('./lib/turn-feedback.mjs');
+        const answer=await feedbackRoute(req.method,pathname,req);
+        if(answer)return send(answer.status,answer.body);
       }
       const conversation=pathname.match(/^\/api\/conversations\/([a-f0-9-]{36})\/turns$/);
       if(conversation && req.method==='POST'){
@@ -292,6 +286,21 @@ const server = createServer(async (req, res) => {
         const job=await queueTrendToolRun(trendRunMatch[1],await jsonBody(req),enqueue);
         return send(202,{jobId:job.id,taskId:job.taskId});
       }
+      // Model records (redesign phase 3). Ids are uuids; bodies are validated in lib/model-records.mjs.
+      if(pathname==='/api/models' && req.method==='GET')return send(200,await (await modelRecords()).list());
+      if(pathname==='/api/models' && req.method==='POST')return send(201,await (await modelRecords()).create(await jsonBody(req)));
+      const modelRoute=pathname.match(/^\/api\/models\/([a-f0-9-]{36})(?:\/(save|delete))?$/);
+      if(modelRoute){
+        const store=await modelRecords(), [,modelId,action]=modelRoute;
+        if(!action && req.method==='GET')return send(200,await store.get(modelId));
+        if(!action && req.method==='PATCH')return send(200,await store.update(modelId,await jsonBody(req)));
+        if(action==='save' && req.method==='POST')return send(200,await store.save(modelId));
+        if(action==='delete' && req.method==='POST'){
+          const dryRun=url.searchParams.get('dryRun')==='1';
+          return send(200,await store.remove(modelId,await jsonBody(req),{dryRun}));
+        }
+        return send(405,{error:'Method not allowed'});
+      }
       if(pathname==="/api/models/recommend"&&req.method==="POST")return send(200,await recommendation(await jsonBody(req)));
       if(pathname==="/api/models/inventory"&&req.method==="GET")return send(200,await modelInventory(await state()));
       if(pathname==='/api/tools/recommend'&&req.method==='POST')return send(200,await recommendTool(await jsonBody(req)));
@@ -306,12 +315,13 @@ const server = createServer(async (req, res) => {
           d = JSON.parse(await device.read());
         return send(200, {
           profileKinds:(await import('./lib/profile-policy.mjs')).profileKinds,
-          profiles:Object.entries(s).filter(([k])=>k.startsWith('profile:')).map(([,v])=>v),
+          profiles:Object.entries(s).filter(([k,v])=>k.startsWith('profile:')&&!v?.deletedAt).map(([,v])=>v),
+          models:await modelSummaries(s),
           modelCheckVersion: MODEL_QUALIFICATION_VERSION,
           datasets: Object.entries(s)
             .filter(([k]) => k.startsWith("dataset:"))
             .map(([, v]) => v),
-          trendTools: Object.entries(s).filter(([k])=>k.startsWith('trendTool:')).map(([,v])=>v),
+          trendTools: Object.entries(s).filter(([k,v])=>k.startsWith('trendTool:')&&!v?.deletedAt).map(([,v])=>v),
           tasks: Object.entries(s)
             .filter(([k]) => k.startsWith("task:"))
             .map(([, task]) => {
