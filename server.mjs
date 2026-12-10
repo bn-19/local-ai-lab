@@ -21,6 +21,7 @@ import {chatSetupOffer, queueChatSetup, startInstallChatSetup} from './lib/chat-
 import {modelInventory} from './lib/model-inventory.mjs';
 import {models as modelRecords, modelSummaries} from './lib/model-records.mjs';
 import {modelRoute, PREFLIGHT_HEADERS} from './lib/model-routes.mjs';
+import { memoryOf, withMemoryText } from './lib/memory.mjs';
 import { extractDocument, documentLimit } from './lib/documents.mjs';
 import { addWebAssets } from './lib/web-assets.mjs';
 import { jsonBody } from './lib/json-body.mjs';
@@ -171,7 +172,7 @@ const server = createServer(async (req, res) => {
       return withAccount(requestOwner(sessionToken), handleWorkspace);
     };
     try {
-      const mutation = req.method === 'POST' || req.method === 'PATCH';
+      const mutation = ['POST', 'PATCH', 'DELETE'].includes(req.method);
       return await (mutation ? workspaceChange(async () => {
         // Finish any interrupted account transaction before admitting another mutation.
         await recoverWorkspaceRestores();
@@ -184,7 +185,7 @@ const server = createServer(async (req, res) => {
       if (req.method === 'POST' && pathname.startsWith('/api/accounts/')) google.cancelRevoked();
     }
     async function handleWorkspace() {
-      if(['POST','PATCH'].includes(req.method) && (await state()).accountDeletion)throw Error('Account deletion is in progress. Retry deletion from Account & storage.');
+      if(['POST','PATCH','DELETE'].includes(req.method) && (await state()).accountDeletion)throw Error('Account deletion is in progress. Retry deletion from Account & storage.');
       if(pathname==='/api/profiles' && req.method==='POST') {
         const {editProfile}=await import('./lib/personal-profiles.mjs');return send(200,await editProfile(null,await jsonBody(req),enqueue,cancelJob));
       }
@@ -238,6 +239,29 @@ const server = createServer(async (req, res) => {
           if (action === 'new') return send(201, await newChatWithSetup(id, input));
           if (action === 'delete') return send(200, await forgetChat(id, input));
         }
+      }
+      // Pins on one chat (lib/chat-pins.mjs).
+      const pins = pathname.match(/^\/api\/conversations\/([a-f0-9-]{36})\/pins(?:\/([a-f0-9-]{36}))?$/);
+      if (pins) {
+        const { addPin, removePin } = await import('./lib/chat-pins.mjs');
+        if (req.method === 'POST' && !pins[2]) return send(200, await addPin(pins[1], await jsonBody(req)));
+        if (req.method === 'DELETE') return send(200, await removePin(pins[1], pins[2] ?? (await jsonBody(req)).id));
+      }
+      // About you and model memory (lib/memory.mjs). Local only; never sent to Relay.
+      if (pathname === '/api/memory' || pathname.startsWith('/api/memory/')) {
+        const memory = await import('./lib/memory.mjs');
+        const item = pathname.match(/^\/api\/memory\/([a-f0-9-]{36})$/);
+        if (pathname === '/api/memory' && req.method === 'GET') return send(200, await memory.listMemory());
+        if (pathname === '/api/memory' && req.method === 'POST') return send(201, await memory.addMemory(await jsonBody(req)));
+        if (pathname === '/api/memory' && req.method === 'DELETE') {
+          if ((await jsonBody(req)).confirm !== true) throw Error('Confirm deleting all memory.');
+          return send(200, await memory.clearMemory());
+        }
+        if (pathname === '/api/memory/settings' && req.method === 'PATCH') return send(200, await memory.memorySettings(await jsonBody(req)));
+        if (pathname === '/api/memory/suggestions/dismiss' && req.method === 'POST') return send(200, await memory.dismissSuggestion(await jsonBody(req)));
+        if (item && req.method === 'PATCH') return send(200, await memory.editMemoryItem(item[1], await jsonBody(req)));
+        if (item && req.method === 'DELETE') return send(200, await memory.deleteMemoryItem(item[1]));
+        return send(404, { error: 'Endpoint not found' });
       }
       if(pathname==='/api/conversations/setup' && req.method==='GET')return send(200,await conversationSetup(url.searchParams.get('kind')));
       if(pathname==='/api/conversations/plan' && req.method==='POST')return send(200,await conversationPlan(await jsonBody(req)));
@@ -310,6 +334,7 @@ const server = createServer(async (req, res) => {
           tasks: Object.entries(s)
             .filter(([k]) => k.startsWith("task:"))
             .map(([, task]) => {
+              task = withMemoryText(task, s);
               if (task.kind === 'conversation' && hasReleasedWeights(s,task)) task = { ...task, weightsReleased:true };
               if (!task.prepared?.cityGuide) return task;
               const {cityGuide, ...prepared} = task.prepared;
@@ -319,6 +344,7 @@ const server = createServer(async (req, res) => {
             .filter(([k]) => k.startsWith("job:"))
             .map(([, v]) => v),
           recipe: s.recipe ?? null,
+          memory: memoryOf(s),
           device: personalDevice(d, s),
         });
       }
@@ -409,7 +435,7 @@ const server = createServer(async (req, res) => {
         if (!t) return send(404, { error: "Task not found" });
         if (req.method === "GET" && !match[2])
           return send(200, {
-            ...t,
+            ...withMemoryText(t, s),
             ...(t.kind === 'conversation' && hasReleasedWeights(s,t) ? { weightsReleased:true } : {}),
             evaluation: s["evaluation:" + t.id] ?? t.evaluation,
           });

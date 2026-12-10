@@ -6,6 +6,8 @@ import { taskExamples } from './task-examples.js';
 import { modelCheckPanel } from './model-checks.js';
 import { shareResponseAction } from './share-response.js';
 import { salesResultCard } from './result-card.js';
+import { chatContextPanel } from './chat-context.js';
+import { memoryChip } from './memory.js';
 // Conversation (redesign phase 2): a docked composer, bubbles for the person's
 // messages, plain replies with an action row, a header with the model pill and
 // a ••• menu, and inline cards for model setup and public lookups. Every
@@ -259,6 +261,7 @@ function icon(paths, { fill = false } = {}) {
   return node;
 }
 const chatIcons = {
+  pin: () => icon(['M8 3.5h4l-.6 4.2 2.6 2.3v1H6v-1l2.6-2.3z', 'M10 11v5.5']),
   copy: () => icon(['M7 6.5V4.8c0-.7.6-1.3 1.3-1.3h6.4c.7 0 1.3.6 1.3 1.3v6.4c0 .7-.6 1.3-1.3 1.3H13', 'M4 8.8c0-.7.6-1.3 1.3-1.3h6.4c.7 0 1.3.6 1.3 1.3v6.4c0 .7-.6 1.3-1.3 1.3H5.3c-.7 0-1.3-.6-1.3-1.3z']),
   good: () => icon(['M6.5 16.5h-2a1 1 0 0 1-1-1V9.5a1 1 0 0 1 1-1h2', 'M6.5 8.5 9.4 3.6c.3-.5 1-.7 1.5-.3.6.4.8 1.1.6 1.7L10.8 7.5h4.4c.9 0 1.6.9 1.4 1.8l-1.2 5.8c-.2.8-.8 1.4-1.6 1.4H6.5z']),
   needsWork: () => icon(['M6.5 3.5h-2a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2', 'M6.5 11.5l2.9 4.9c.3.5 1 .7 1.5.3.6-.4.8-1.1.6-1.7l-.7-2.5h4.4c.9 0 1.6-.9 1.4-1.8l-1.2-5.8c-.2-.8-.8-1.4-1.6-1.4H6.5z']),
@@ -269,9 +272,22 @@ const chatIcons = {
   check: () => icon(['M4.5 10.5l3.5 3.5 7.5-8']),
   file: () => icon(['M11.5 3.5H6.3c-.7 0-1.3.6-1.3 1.3v10.4c0 .7.6 1.3 1.3 1.3h7.4c.7 0 1.3-.6 1.3-1.3V7z', 'M11.5 3.5V7H15', 'M7.5 10.5h5M7.5 13h3.5']),
 };
-// A repeatable reporting job: the request asks for something to run again on
-// each new export, rather than one answer now.
-export const REPEATABLE_REPORT = /\b(?:every|each)\s+(?:week|month|day|quarter|time|export|file|report)\b|\b(?:weekly|daily|quarterly|recurring|regularly|reusable|repeatable|automate|whenever)\b|\bre-?run\b|\b(?:make|build|create|save)\s+(?:me\s+)?(?:a|an|this|the)?\s*(?:reusable\s+)?(?:tool|report|model)\b/i;
+// A repeatable reporting job: the request explicitly asks for something to
+// run again (on every new export or file, as weekly or monthly runs, reusable,
+// automated, or "save this as"). Ordinary questions about periods ("sales
+// each quarter", "create a report of the top products") get one answer now.
+export const REPEATABLE_REPORT = new RegExp([
+  String.raw`\b(?:every|each)\s+(?:new\s+|future\s+|next\s+)?(?:export|file|csv|upload|spreadsheet|download)s?\b`,
+  String.raw`\b(?:every|each)\s+time\s+(?:i|we|a|there)\b`,
+  String.raw`\bwhenever\s+(?:i|we|a|there)\b`,
+  String.raw`\b(?:weekly|monthly|daily|quarterly)\s+runs?\b`,
+  String.raw`\brun\s+(?:it\s+|this\s+|that\s+)?(?:again\s+)?(?:every|each)\s+(?:week|month|day|quarter|time|export|file)\b`,
+  String.raw`\b(?:reusable|repeatable|automate[sd]?|automating)\b`,
+  String.raw`\bsave\s+(?:this|it|that)\s+as\b`,
+  String.raw`\bre-?run\b`,
+].join('|'), 'i');
+// The companion's CSV upload limit (server.mjs: 500 MB).
+export const CSV_LIMIT_BYTES = 500 * 1024 * 1024;
 const ATTACH_NOTE = 'Processed on this Mac · Excluded from training';
 const fileSize = bytes => !Number.isFinite(bytes) ? '' : bytes >= 1e6 ? (Math.round(bytes / 1e5) / 10) + ' MB' : bytes >= 1e3 ? Math.round(bytes / 1e3) + ' KB' : bytes + ' bytes';
 const shortModel = id => String(id || '').split('/').filter(Boolean).pop() || '';
@@ -344,8 +360,12 @@ export function conversationWorkspace(
     // repeatable reporting request (features.reusableTools).
     onReusableModel = null,
     canBuildTools = () => false,
-    // A card in the chat that must not be dropped yet (a tool build running).
+    // A card in the chat that must not be dropped yet: called with the card's
+    // kind ('monthly' for the monthly review, 'tool' for a tool build).
     flowLocked = () => false,
+    // A parked card was shown again (resume anything that stopped while it
+    // was detached).
+    onFlowShown = () => {},
     canChat = () => false,
     canUseSalesCsv = () => true,
     canReviewCsv = () => Boolean(onMonthlyReport),
@@ -366,6 +386,12 @@ export function conversationWorkspace(
     // The chat list lives in the app sidebar; it receives the same
     // account-scoped snapshot plus this workspace's pending submissions.
     onHistory = () => {},
+    // Context and memory (redesign phase 5): pins on messages and the
+    // context panel (features.chatPins), and the "Memory updated" chip's View.
+    canPin = () => false,
+    onViewMemory = null,
+    // "Continue with <model>" starters, first on the landing: [{key, label, model}].
+    personalStarters = () => [],
   } = {},
 ) {
   const uid = Math.random().toString(36).slice(2, 8);
@@ -377,7 +403,7 @@ export function conversationWorkspace(
   const title = el('h1', { class: 'chat-title' }, greeting);
 
   // ── Composer ────────────────────────────────────────────────────────────
-  const file = el('input', { type: 'file', accept: '.csv,text/csv', 'aria-label': 'CSV file', class: 'sr-only', tabindex: '-1' });
+  const file = el('input', { type: 'file', accept: '.csv,text/csv', 'aria-label': 'CSV file', class: 'sr-only chat-file-input', name: 'chat-file', tabindex: '-1' });
   const attachment = el('button', { type: 'button', class: 'chat-file composer-option', role: 'menuitem' }, el('span', {}, 'Attach file'));
   // Private chat is a checkable menu item; the choice is kept in privateChoice.
   let privateChoice = false;
@@ -419,7 +445,7 @@ export function conversationWorkspace(
   const send = el('button', { type: 'submit', class: 'primary composer-send' }, chatIcons.send(), sendLabel);
   send.title = 'Enter to send · Shift+Enter for a new line';
   const form = el('form', { class: 'chat-composer' }, chips, fileNote, original, prompt,
-    el('div', { class: 'composer-toolbar' }, el('div', { class: 'composer-add' }, plus, plusMenu), file, send));
+    el('div', { class: 'composer-toolbar' }, el('div', { class: 'composer-add' }, plus, plusMenu), send));
   const submitForm = () => typeof form.requestSubmit === 'function'
     ? form.requestSubmit()
     : form.dispatchEvent(new (form.ownerDocument.defaultView?.Event || Event)('submit', { bubbles: true, cancelable: true }));
@@ -547,6 +573,14 @@ export function conversationWorkspace(
   const drawer = el('section', { class: 'chat-drawer', hidden: true, 'aria-labelledby': drawerHeading.id },
     el('div', { class: 'chat-drawer-head' }, drawerHeading, drawerClose), settings.element, stylePanel, planDetails, tuner.element, details);
   drawerClose.addEventListener('click', () => { drawer.hidden = true; menuButton.focus(); });
+  const contextPanel = chatContextPanel(api, { onPinsChanged: record => { if (task?.id === record.id) task = { ...task, pins: record.pins }; } });
+  drawer.append(contextPanel.element);
+  // "Using earlier parts of this chat" and the context panel's own entry.
+  function openContext() {
+    if (!openDrawer()) return false;
+    if (!contextPanel.element.hidden) contextPanel.heading.focus();
+    return true;
+  }
   function openDrawer() {
     if (!task) return false;
     drawer.hidden = false;
@@ -602,6 +636,7 @@ export function conversationWorkspace(
   ];
   // The landing shows at most this many starters, in the order above.
   const MAX_STARTERS = 6;
+  let shownPersonal = '[]';
   const starters = el('div', { class: 'chat-starters', role: 'group', 'aria-label': 'Start with a task' });
   for (const choice of choices) {
     choice.button = el('button', { type: 'button', onClick: () => {
@@ -666,17 +701,25 @@ export function conversationWorkspace(
   // Files in chat (redesign phase 4): a monthly report review or a tool build
   // runs as an inline card under the question that started it.
   const flowSlot = el('div', { class: 'chat-flow', hidden: true });
+  const runningOpen = el('button', { type: 'button', class: 'text-button' }, 'Open');
+  const runningText = el('span', {}, 'Monthly report still running');
+  const runningNotice = el('p', { class: 'chat-running-notice', hidden: true }, runningText, el('span', { 'aria-hidden': 'true' }, ' · '), runningOpen);
+  runningOpen.setAttribute('aria-label', 'Open the monthly report that is still running');
   const content = el(
     'div',
     { class: 'chat-main' },
     header,
+    runningNotice,
     drawer,
     landing,
     turns,
     flowSlot,
     tail,
   );
-  const element = el('section', {class:'conversation-workspace', 'data-new':'true'}, content, dock, starters, dropOverlay);
+  // The composer's file input comes first in the workspace, so it is the
+  // first file input a script or assistive tool finds here (the drawer holds
+  // others). Its change event, from a click or set in code, makes the chip.
+  const element = el('section', {class:'conversation-workspace', 'data-new':'true'}, file, content, dock, starters, dropOverlay);
   const drafts = new Map(), submissions = new Map(), ratings = new Map();
   let workspaceEpoch = 0;
   let id,
@@ -695,6 +738,7 @@ export function conversationWorkspace(
     replay,
     attached = null,
     attachSeq = 0,
+    clearedFiles = null,
     flow = null;
   const setStatus = (text, kind = 'info') => {
     noticeKind = kind;
@@ -871,6 +915,8 @@ export function conversationWorkspace(
       modelChoice.replaceChildren(el('span', {}, 'New chat in '), el('strong', {}, chosenModel.name));
     }
     privateChip.hidden = !personalChats() || !privateChoice || !isNew;
+    if (parked && !parkedBusy()) parked = null;
+    runningNotice.hidden = !parked || flow === parked;
     const idle = !(task || job || flow || working || chosen || approval || prompt.value || incoming.value || attached || chosenFile());
     element.dataset.new = String(isNew);
     element.dataset.idle = String(idle);
@@ -902,13 +948,22 @@ export function conversationWorkspace(
       fileNote.textContent = current.state === 'error' ? current.error : ATTACH_NOTE;
       fileNote.dataset.state = current.state === 'error' ? 'error' : '';
     }
-    let shownStarters = 0;
+    // Personalised starters come first ("Continue with <model>").
+    const personal = idle && isNew && !chosenModel ? (personalStarters() || []).slice(0, 2) : [];
+    const personalKey = JSON.stringify(personal.map(item => [item.key, item.label]));
+    if (personalKey !== shownPersonal) {
+      shownPersonal = personalKey;
+      for (const node of [...starters.querySelectorAll('.chat-starter-personal')]) node.remove();
+      starters.prepend(...personal.map(item => el('button', { type: 'button', class: 'chat-starter-personal', 'data-key': item.key,
+        onClick: () => { newChat({ model: item.model }); prompt.focus(); } }, item.label)));
+    }
+    let shownStarters = personal.length;
     for (const choice of choices) {
       const show = shownStarters < MAX_STARTERS && Boolean(choice.available());
       choice.button.hidden = !show;
       if (show) shownStarters++;
     }
-    starters.hidden = !idle || choices.every(choice => choice.button.hidden);
+    starters.hidden = !idle || (!personal.length && choices.every(choice => choice.button.hidden));
     stylePanel.hidden = !['general','email'].includes(task?.recipeKind) || !task?.turns.length;
     saveStyle.hidden = stylePanel.hidden;
     if (!guideDirty) guideEditor.value = task?.writingStyle?.text || '';
@@ -927,7 +982,8 @@ export function conversationWorkspace(
     nextUpdate.hidden = !task?.writingStyle || task.recipeKind === 'email';
     guideText.textContent = task?.writingStyle?.text || '';
     if (task?.writingStyle?.version === 'weekly-source-v1') guideText.textContent += ' Your original teaching is saved on this Mac.';
-    const drawerContent = [settings.element, stylePanel, planDetails, tuner.element, details, profiles.element];
+    contextPanel.update(task, { available: canPin() });
+    const drawerContent = [settings.element, stylePanel, planDetails, tuner.element, details, profiles.element, contextPanel.element];
     settingsItem.hidden = !task || drawerContent.every(node => node.hidden || node.parentElement !== drawer);
     if (settingsItem.hidden) drawer.hidden = true;
     // Keep keyboard focus in the composer while a request is running.
@@ -983,7 +1039,7 @@ export function conversationWorkspace(
     preview = null;
     showPlan(null);
     shownCount = -1;
-    file.value = '';
+    clearedFiles = file.files || null; file.value = '';
     attached = null; attachSeq++;
     clearFlow();
     prompt.value = '';
@@ -1006,6 +1062,26 @@ export function conversationWorkspace(
     if (typeof answer.text === 'string' && answer.text.trim()) return answer.text;
     return (body.innerText || body.textContent || '').trim();
   }
+  // Pin to this chat: the selected part of a message, or all of a short one.
+  const pinnable = (record, turn) => canPin() && ['general', 'email'].includes(record.recipeKind) &&
+    uuidPattern.test(String(record.id)) && uuidPattern.test(String(turn.id));
+  function pinButton(record, turn, role, container, note) {
+    const label = role === 'user' ? 'Pin your message to this chat' : 'Pin to this chat';
+    const button = el('button', { type: 'button', class: 'chat-action chat-pin', 'aria-label': label }, chatIcons.pin(), el('span', {}, 'Pin'));
+    button.addEventListener('click', async () => {
+      if (button.disabled) return;
+      const selection = globalThis.getSelection?.();
+      const picked = selection && !selection.isCollapsed && container.contains(selection.anchorNode) && container.contains(selection.focusNode)
+        ? String(selection).trim() : '';
+      const text = picked || (role === 'user' ? turn.request : turn.answer?.text);
+      button.disabled = true;
+      try {
+        if (task?.id !== record.id) return;
+        note.textContent = await contextPanel.pin(text, { turnId: turn.id, role });
+      } finally { button.disabled = false; }
+    });
+    return button;
+  }
   function actionRow(record, turn, body, answerElement, image) {
     const row = el('div', { class: 'chat-actions', role: 'group', 'aria-label': 'Reply actions' });
     const note = el('small', { class: 'chat-actions-note', role: 'status' });
@@ -1025,6 +1101,7 @@ export function conversationWorkspace(
       });
       row.append(copy);
     }
+    if (!image && pinnable(record, turn)) row.append(pinButton(record, turn, 'assistant', body, note));
     if (answerElement && record.recipeKind === 'general' && turn.answer.kind === 'text') {
       const share = shareResponseAction({ turnId: turn.id, answerElement });
       // The plain copy fallback is already the Copy action.
@@ -1092,8 +1169,13 @@ export function conversationWorkspace(
       let hasDraft = record.turns.slice(0, addedAt).some((t) => t.answer.kind === 'draft');
       for (const turn of record.turns.slice(addedAt)) {
         const kind = image ? 'image' : trip ? 'itinerary' : turn.answer.kind || 'text';
-        const article = el('article', { class: 'chat-turn', 'data-answer': kind },
-          el('div', { class: 'chat-user' }, el('p', { class: 'chat-question chat-bubble' }, turn.request)));
+        const question = el('p', { class: 'chat-question chat-bubble' }, turn.request);
+        const user = el('div', { class: 'chat-user' }, question);
+        if (pinnable(record, turn)) {
+          const userNote = el('small', { class: 'chat-actions-note', role: 'status' });
+          user.append(el('div', { class: 'chat-user-actions', role: 'group', 'aria-label': 'Message actions' }, pinButton(record, turn, 'user', question, userNote), userNote));
+        }
+        const article = el('article', { class: 'chat-turn', 'data-answer': kind }, user);
         if (setupFor && turn.id === setupFor.turnId) {
           setupFor.model ||= shortModel(record.model?.id);
           setupFor.ready = true; setupFor.shown = true; article.append(readyRow());
@@ -1149,7 +1231,14 @@ export function conversationWorkspace(
             }
             body.append(contextDetails);
           } else body.append(el('p', { class: 'muted chat-note' }, recent));
+          if (canPin() && ['general', 'email'].includes(record.recipeKind) && turn.answer.contextWindow.used < turn.answer.contextWindow.total)
+            body.append(el('button', { type: 'button', class: 'text-button chat-context-open', onClick: () => openContext() }, 'Using earlier parts of this chat'));
         }
+        if (turn.memoryUpdated?.length && onViewMemory) {
+          const chip = memoryChip(api, turn.memoryUpdated, { onView: memoryId => onViewMemory(memoryId) });
+          if (chip) body.append(chip);
+        }
+        if (turn.memoryForgotten) body.append(el('p', { class: 'muted chat-note' }, turn.memoryForgotten === 1 ? 'Forgot 1 saved note.' : `Forgot ${turn.memoryForgotten} saved notes.`));
         if (turn.answer.formatChecks?.length) {
           const missed = turn.answer.formatChecks.filter(check => !check.passed);
           if (missed.length) body.append(el('p', { class: 'muted chat-note' }, 'Still needs review · ' + missed.map(check => check.label).join(', ')));
@@ -1260,8 +1349,9 @@ export function conversationWorkspace(
     if (submitting || active(job)) { view.setStatus('Wait for the reply to finish first.'); return; }
     const source = snapshot?.datasets?.find(item => item?.id === record.datasetId) || null;
     const request = record.request || record.turns?.[0]?.request || 'Sales reporting from my CSV';
-    const card = onReusableModel?.(source, request, { name: record.filename || source.name });
-    if (card && typeof card === 'object' && 'nodeType' in card) showFlow({ request, title: request, attachment: { name: record.filename || source.name }, card });
+    const name = record.filename || source?.name || 'CSV file';
+    const card = onReusableModel?.(source, request, { name });
+    if (card && typeof card === 'object' && 'nodeType' in card) showFlow({ request, title: request, attachment: { name }, card, kind: 'tool' });
   }
   function saveDraft() {
     if (id && !active(job) && !submitting) drafts.set(id, {prompt:prompt.value, incoming:incoming.value});
@@ -1304,7 +1394,7 @@ export function conversationWorkspace(
     onChatSelected(null); controls(); prompt.focus();
   }
   function resetWorkspace() {
-    workspaceEpoch++; profiles.reset(true); snapshot = undefined; backgroundSetup = undefined;
+    workspaceEpoch++; profiles.reset(true); snapshot = undefined; backgroundSetup = undefined; parked = null;
     drafts.clear(); submissions.clear(); ratings.clear();
     onHistory({snapshot: undefined, current: null, submissions: [], reset: true});
     for (const button of guideButtons.values()) button.remove();
@@ -1323,37 +1413,46 @@ export function conversationWorkspace(
   // A file chosen in the input but not attached (older hosts that set files
   // without a change event). Removed files stay removed even where clearing
   // the input's value does not clear its file list.
-  let clearedFiles = null;
   function chosenFile() { return file.files?.length && file.files !== clearedFiles ? file.files[0] : null; }
   function clearAttachment() {
     attachSeq++; attached = null; clearedFiles = file.files || null; file.value = '';
     dataset = replay = null; approval = false; approvalInfo = null; preview = null;
     setStatus(''); controls();
   }
+  // The chip is checked at once (type, empty, size) but the file is read on
+  // this Mac only when the message is sent, so a removed chip, a new chat or a
+  // switched chat never leaves an unused upload behind.
   function attach(picked) {
     if (!picked) { clearAttachment(); return; }
     dataset = replay = null; approval = false; approvalInfo = null; preview = null;
     setStatus('');
     const seq = ++attachSeq;
-    const item = attached = { file: picked, name: String(picked.name || 'file'), size: picked.size, state: 'uploading', seq };
+    const item = attached = { file: picked, name: String(picked.name || 'file'), size: picked.size, state: 'chosen', seq };
     const refuse = message => { item.state = 'error'; item.error = message; setStatus(message, 'error'); controls(); };
     if (!/\.csv$/i.test(item.name)) return refuse('This chat reads CSV files. PDFs, documents and images aren’t supported by this companion yet.');
     if (picked.size === 0) return refuse('This file is empty.');
+    if (picked.size > CSV_LIMIT_BYTES) return refuse('This file is larger than 500 MB, the most a chat can read on this Mac.');
     controls();
-    item.upload = (async () => {
-      try {
-        const uploaded = await api.upload(picked, { trend: true });
-        if (attached?.seq !== seq) return null;
-        if (!uploaded || !uploaded.id) throw Error('The companion did not accept this file.');
-        item.state = 'ready'; item.dataset = uploaded;
-        if (Number.isFinite(uploaded.rows)) item.rows = uploaded.rows;
-        controls();
-        return uploaded;
-      } catch (error) {
-        if (attached?.seq === seq) refuse(error.message);
-        return null;
-      }
-    })();
+  }
+  // Upload the attached file once, as text columns for a chat or a monthly
+  // review, or as typed columns for a reusable model.
+  async function uploadAttached(typed) {
+    const item = attached, seq = item?.seq;
+    if (!item || item.state === 'error') return null;
+    if (item.dataset && item.typed === typed) return item.dataset;
+    item.state = 'uploading'; controls();
+    try {
+      const uploaded = await api.upload(item.file, typed ? undefined : { trend: true });
+      if (attached?.seq !== seq) return null;
+      if (!uploaded || !uploaded.id) throw Error('The companion did not accept this file.');
+      item.state = 'ready'; item.dataset = uploaded; item.typed = typed;
+      if (Number.isFinite(uploaded.rows)) item.rows = uploaded.rows;
+      controls();
+      return uploaded;
+    } catch (error) {
+      if (attached?.seq === seq) { item.state = 'error'; item.error = error.message; controls(); }
+      return null;
+    }
   }
   // Files dropped or pasted: one at a time, into a new chat.
   function takeFiles(list, how) {
@@ -1363,7 +1462,7 @@ export function conversationWorkspace(
     if (files.length > 1) { setStatus('Attach one file at a time.', 'error'); controls(); return true; }
     if (submitting || active(job)) { setStatus('Wait for the reply, then attach the file.', 'error'); controls(); return true; }
     if (task || flow) {
-      if (flow && flowLocked()) { setStatus('Wait for the model to finish, or stop it, before starting another chat.', 'error'); controls(); return true; }
+      if (flow && flowLocked(flow.kind)) { setStatus(lockedMessage(flow.kind), 'error'); controls(); return true; }
       const draft = prompt.value;
       newChat(); prompt.value = draft;
       setStatus('Started a new chat for ' + files[0].name + '.');
@@ -1372,9 +1471,12 @@ export function conversationWorkspace(
     if (how === 'drop') prompt.focus();
     return true;
   }
-  function startWithFile(placeholder) {
+  // From a click (a starter), the file picker opens. From an old link there is
+  // no user gesture: focus the composer and point at the + button instead.
+  function startWithFile(placeholder, { pick = true } = {}) {
     chosen = null; prompt.placeholder = placeholder; setStatus(''); controls();
-    file.click(); prompt.focus();
+    if (pick) file.click(); else setStatus('Attach a file with +.');
+    prompt.focus();
   }
   const hasFiles = event => [...(event.dataTransfer?.types || [])].includes('Files');
   let dragDepth = 0;
@@ -1396,6 +1498,8 @@ export function conversationWorkspace(
   });
   element.addEventListener('drop', event => {
     dragDepth = 0; dropOverlay.hidden = true;
+    // A card's own drop zone (such as the monthly review's) handles its file.
+    if (event.defaultPrevented || flowSlot.contains(event.target)) return;
     if (!event.dataTransfer?.files?.length) return;
     event.preventDefault();
     takeFiles(event.dataTransfer.files, 'drop');
@@ -1405,20 +1509,36 @@ export function conversationWorkspace(
     if (files?.length && takeFiles(files, 'paste')) event.preventDefault();
   });
   // ── Inline cards for files (monthly review, reusable model) ─────────────
+  const lockedMessage = kind => kind === 'monthly'
+    ? 'Wait for the monthly report to finish, or stop it, before starting another chat.'
+    : 'Wait for the model to finish, or stop it, before starting another chat.';
+  // A running card that the person navigated away from is parked, not
+  // dropped: "Monthly report still running · Open" brings it back.
+  let parked = null;
+  const parkedBusy = () => Boolean(parked && flowLocked(parked.kind));
   function clearFlow() {
     if (!flow) return;
+    if (flow.kind && flowLocked(flow.kind)) parked = flow;
     flow = null;
     flowSlot.replaceChildren(); flowSlot.hidden = true;
   }
+  runningOpen.addEventListener('click', () => {
+    const card = parked;
+    if (!card) return;
+    if (!parkedBusy()) { parked = null; controls(); }
+    showFlow(card);
+    flowSlot.querySelector('.chat-question, h2, h3')?.focus?.();
+  });
   /**
    * Show a card under the question that started it, as a chat of its own
    * (a monthly report or a tool build is a task, not a conversation).
    * @param {{request: string, title?: string, attachment?: {name: string, size?: number}|null, card: Node}} input
    */
-  function showFlow({ request = '', title = '', attachment: item = null, card }) {
+  function showFlow({ request = '', title = '', attachment: item = null, card, kind = null }) {
     if (task?.id) onChatSelected(null);
     saveDraft(); reset();
-    flow = { request, title };
+    if (parked?.card === card) parked = null;
+    flow = { request, title, attachment: item, card, kind };
     const bubble = el('div', { class: 'chat-user' },
       item ? el('p', { class: 'chat-attachment', title: ATTACH_NOTE }, el('span', { 'aria-hidden': 'true' }, chatIcons.file()), el('span', {}, item.name), item.size ? el('small', {}, fileSize(item.size)) : null) : null,
       request ? el('p', { class: 'chat-question chat-bubble' }, request) : null);
@@ -1426,6 +1546,7 @@ export function conversationWorkspace(
       el('div', { class: 'chat-reply' }, el('span', { class: 'chat-mark', 'aria-hidden': 'true' }), el('div', { class: 'chat-reply-body' }, card))));
     flowSlot.hidden = false;
     controls();
+    if (kind) onFlowShown(kind);
   }
   for (const field of [prompt, incoming])
     field.addEventListener('input', () => {
@@ -1496,7 +1617,7 @@ export function conversationWorkspace(
     // A message sent from under an inline card starts a new chat; the card stays
     // reachable from Models. A running tool build keeps its card.
     if (flow) {
-      if (flowLocked()) { setStatus('Wait for the model to finish, or stop it, before starting another chat.', 'error'); controls(); return; }
+      if (flowLocked(flow.kind)) { setStatus(lockedMessage(flow.kind), 'error'); controls(); return; }
       clearFlow();
     }
     const request = tuning ? (tuning.mode === 'tune' ? 'Test and tune the model with my examples.' : 'Use the original model for this conversation.') : prompt.value.trim();
@@ -1543,6 +1664,12 @@ export function conversationWorkspace(
         /\b(monthly|(?:by|each|every|per) month|month[- ](?:to|over)[- ]month)\b/i.test(request);
       // A repeatable reporting job with a CSV: Make this a reusable model.
       const reusable = !kind && !task && !monthly && Boolean(onReusableModel) && canBuildTools() && REPEATABLE_REPORT.test(request);
+      if (monthly && flowLocked('monthly')) {
+        // One monthly report runs at a time: offer the running one.
+        setStatus(parked ? 'A monthly report is still running. Open it above, or stop it before starting another.'
+          : 'A monthly report is still running. Finish or stop it before starting another.', 'error');
+        return;
+      }
       if (!kind && !monthly && !reusable && !task && !canUseSalesCsv())
         throw Error('This companion can use a CSV for a monthly report. Ask for totals by month.');
       if (preview && (preview.request !== request || preview.kind !== kind)) {
@@ -1568,16 +1695,17 @@ export function conversationWorkspace(
       }
       if (!kind && !task && !dataset) {
         if (attached) {
-          if (attached.state === 'uploading') setStatus('Reading the CSV on this Mac…', 'progress');
-          const ready = attached.state === 'ready' ? attached.dataset : await attached.upload;
+          setStatus('Reading the CSV on this Mac…', 'progress');
+          const ready = await uploadAttached(reusable);
           if (stamp !== version) return;
           if (!ready) throw Error(attached?.error || 'The file could not be attached. Remove it and try again.');
           dataset = ready;
         } else {
           if (!chosenFile() || !/\.csv$/i.test(chosenFile().name))
             throw Error('Attach a CSV file.');
+          if (chosenFile().size > CSV_LIMIT_BYTES) throw Error('This file is larger than 500 MB, the most a chat can read on this Mac.');
           setStatus('Reading the CSV on this Mac…', 'progress');
-          const imported = await api.upload(chosenFile(), { trend: true });
+          const imported = await api.upload(chosenFile(), reusable ? undefined : { trend: true });
           if (stamp !== version) return;
           dataset = imported;
         }
@@ -1585,21 +1713,15 @@ export function conversationWorkspace(
       const source = attached ? { name: attached.name, size: attached.size } : chosenFile() ? { name: chosenFile().name, size: chosenFile().size } : null;
       if (monthly) {
         const card = onMonthlyReport(dataset, request, attached ? [attached.file] : file.files, source);
-        if (card && typeof card === 'object' && 'nodeType' in card) showFlow({ request, title: request, attachment: source, card });
+        if (card && typeof card === 'object' && 'nodeType' in card) showFlow({ request, title: request, attachment: source, card, kind: 'monthly' });
         else reset();
         return;
       }
       if (reusable) {
-        // A reusable sales model needs typed columns (numbers as numbers); the
-        // chat import keeps text, so the same file is read once more for it.
-        let typed = dataset;
-        if (attached?.file && dataset?.columns?.every(column => column.type === 'VARCHAR')) {
-          setStatus('Reading the CSV on this Mac…', 'progress');
-          typed = await api.upload(attached.file);
-          if (stamp !== version) return;
-        }
-        const card = onReusableModel(typed, request, source);
-        if (card && typeof card === 'object' && 'nodeType' in card) showFlow({ request, title: request, attachment: source, card });
+        // A reusable sales model needs typed columns (numbers as numbers): the
+        // file was read once, with types, for this path.
+        const card = onReusableModel(dataset, request, source);
+        if (card && typeof card === 'object' && 'nodeType' in card) showFlow({ request, title: request, attachment: source, card, kind: 'tool' });
         else reset();
         return;
       }
@@ -1673,7 +1795,7 @@ export function conversationWorkspace(
     }
   });
   controls();
-  return { element, content, banners, reset:resetWorkspace, newChat, selectChat, observe, open, openChatSettings: openDrawer,
+  return { element, content, banners, reset:resetWorkspace, newChat, selectChat, observe, open, openChatSettings: openDrawer, openContext,
     refreshCapabilities: controls, current: () => id ?? null, chosenModel: () => chosenModel,
     showFlow, inFlow: () => Boolean(flow), attach, startWithFile };
 }

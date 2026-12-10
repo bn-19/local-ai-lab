@@ -13,6 +13,7 @@ import { macStatus } from './mac-status.js';
 import { settingsDialog, applyAppearance, readAppearance, saveAppearance } from './settings.js';
 import { modelsPage } from './models-page.js';
 import { modelPage, formatBytes } from './model-page.js';
+import { personalisationPanel, modelSuggestion, suggestionCard, personalStarters } from './memory.js';
 const $ = id => document.getElementById(id);
 const api = new LocalAPI();
 applyAppearance(readAppearance());
@@ -41,7 +42,9 @@ const mac = macStatus({chip:$('mac-status'), badge:$('connection-badge'), jobs:$
   onOpen:()=>{ void loadModelList(); }, onReview:()=>reviewUnsaved()});
 // Focus returns to the opener, or to the sidebar toggle or the page when the
 // opener now sits in the closed phone slide-over.
-const settings = settingsDialog($('settings-dialog'), {onSelect: tab => { if (tab === 'account') renderAccountSettings(); },
+const memoryPanel = personalisationPanel(api, {available: () => api.connected && !api.needsSignIn && supports('memory')});
+$('settings-memory').append(memoryPanel.element);
+const settings = settingsDialog($('settings-dialog'), {onSelect: tab => { if (tab === 'account') renderAccountSettings(); if (tab === 'personalisation') void memoryPanel.load(); },
   fallbackFocus: () => [$('sidebar-toggle'), $('main')]});
 const models = modelsPage({
   api,
@@ -108,6 +111,9 @@ const modelView = modelPage(api, {
   onBack: () => view('models'),
   onDeleted: (result, name) => modelDeleted(result, name),
   onChanged: () => modelsChanged(),
+  memorySettings: () => supports('memory') ? latestState?.memory?.settings ?? {} : null,
+  // The newest chat holds the model's writing style: open it with its settings.
+  onWritingStyle: model => { openChat(model.chats[0].id); if (!conversation.openChatSettings()) notify('Open one of this model’s chats to change its writing style.'); },
 });
 $('model-view').append(modelView.element);
 let shownModelId = null;
@@ -116,6 +122,12 @@ function showModelPage(id) {
   shownModelId = id;
   view('model', {focus: false});
   void modelView.show(id);
+}
+// "Memory updated" › View: Settings › Personalisation, focused on the item.
+async function openMemory(id) {
+  openSettings('personalisation');
+  await memoryPanel.load();
+  if (!memoryPanel.focusItem(id)) memoryPanel.heading.focus();
 }
 function openSettings(tab, from = document.activeElement) {
   if (api.connected && api.needsSignIn) { view('account'); return; }
@@ -174,7 +186,14 @@ const conversation=conversationWorkspace(api,{
   onMonthlyReport:(source,request,files)=>{ trends.startMonthly(source,request,files); return trends.element; },
   onReusableModel:(source,request)=>toolCardFor(source,request),
   canBuildTools:()=>supports('reusableTools'),
-  flowLocked:()=>toolBuild.active&&busy,
+  // A running monthly review (or one still planning) and a running tool build
+  // keep their chat card; navigating away parks the monthly one.
+  flowLocked:kind=>kind==='monthly'?trends.active():toolBuild.active&&busy,
+  onFlowShown:kind=>{if(kind==='monthly')trends.resume();},
+  // Context and memory (features.chatPins, features.memory).
+  canPin:()=>supports('chatPins'),
+  onViewMemory:id=>{ void openMemory(id); },
+  personalStarters:()=>supports('memory')&&supports('modelLifecycle')?personalStarters(latestState):[],
 });
 $('conversation-view').append(conversation.element);
 // The monthly CSV report engine runs inside a chat card (or a model page for
@@ -279,8 +298,10 @@ function redirectRetired(name) {
   if (!api.connected) { view('connection'); return true; }
   if (!hasConversations()) { newTool(); return true; }
   startNewChat();
-  if (target === 'file') conversation.startWithFile('Ask about your file, such as “monthly totals of hours”.');
-  else conversation.startWithFile('Describe the report you run every time, such as “weekly sales by product”.');
+  // No user gesture here: the composer shows "Attach a file with +" instead
+  // of opening the file picker.
+  if (target === 'file') conversation.startWithFile('Ask about your file, such as “monthly totals of hours”.', {pick:false});
+  else conversation.startWithFile('Describe the report you run every time, such as “weekly sales by product”.', {pick:false});
   return true;
 }
 function view(name, {focus = true} = {}) {
@@ -515,7 +536,7 @@ async function loadTask(id, openWorkspace=false) {
   if(task.kind==='trend'){
     await trends.open(task);if(generation!==epoch||load!==taskLoad)return;
     view('conversation');conversation.showFlow({request:task.request||'',title:task.trendResult?.definition?.metricLabel||task.request||'Monthly report',
-      attachment:task.trendResult?.datasetName?{name:task.trendResult.datasetName}:null,card:trends.element});
+      attachment:task.trendResult?.datasetName?{name:task.trendResult.datasetName}:null,card:trends.element,kind:'monthly'});
     currentTask=task.id;selectActivityTask(task.id);
     return;
   }
@@ -524,7 +545,7 @@ async function loadTask(id, openWorkspace=false) {
     const job=(state.jobs||[]).filter(j=>j.taskId===task.id&&j.kind==='tool-build').at(-1);
     if(!job){notify('No saved creation job was found. Your existing tools are unchanged.',true);return;}
     const card=toolCardFor(null,task.request||'');if(!card)return;
-    view('conversation');conversation.showFlow({request:task.request||'',title:task.request||'Reusable model',card});
+    view('conversation');conversation.showFlow({request:task.request||'',title:task.request||'Reusable model',card,kind:'tool'});
     currentTask=task.id;selectActivityTask(currentTask);
     showBuild();const setup=savedBuildSetup(task);toolBuild.resume(job,setup.context,setup.body);
     return;
@@ -589,6 +610,19 @@ function updateSaved(state) {
   if (signature !== modelSignature) { modelSignature = signature; if (signature) void loadModelList(); }
   $('settings-mac-queue').textContent = api.connected ? (mac.summary().label || 'Nothing running') : 'Not connected';
 }
+// "You've asked for email replies 4 times. Make a model for this?" on the landing.
+const answeredSuggestions = new Set();
+function showSuggestion(state) {
+  const found = supports('memory') && supports('modelLifecycle') ? modelSuggestion(state) : null;
+  const suggestion = found && !answeredSuggestions.has(found.key) ? found : null;
+  const shown = conversation.banners.querySelector('.model-suggestion');
+  if (shown && shown.dataset.key === suggestion?.key) return;
+  shown?.remove();
+  const card = suggestionCard(api, suggestion, {
+    onMade: made => { answeredSuggestions.add(suggestion.key); notify(made.name + ' is now a model. It is in Models, ready for new chats.'); modelsChanged(); },
+    onDismissed: () => answeredSuggestions.add(suggestion.key)});
+  if (card) conversation.banners.append(card);
+}
 const PROTECT_DISMISSED='local-lab-protect-dismissed';
 let protectDismissedInMemory=false;
 function protectDismissed(){try{return globalThis.sessionStorage?.getItem(PROTECT_DISMISSED)==='1'||protectDismissedInMemory;}catch{return protectDismissedInMemory;}}
@@ -601,12 +635,13 @@ observeLocalActivity(event => {
     if(health?.accounts && !health.accounts.hasAccounts && hasReply && !document.getElementById('protect-chats') && !protectDismissed()) {
       // A slim, dismissible banner on the new-chat landing (the conversation
       // hides its banners once a chat is open). Dismissal lasts for this session.
-      const prompt=el('div',{id:'protect-chats',class:'chat-banner',role:'region','aria-label':'Protect your chats'},el('p',{},'Protect your saved chats with a local account.'));
+      const prompt=el('div',{id:'protect-chats',class:'chat-banner',role:'region','aria-label':'Protect your chats'},el('p',{},'Protect your chats with a local account.'));
       prompt.append(el('button',{type:'button',class:'text-button',onClick:()=>openSettings('account')},'Protect my chats'),
         el('button',{type:'button',class:'icon-button','aria-label':'Dismiss',title:'Not now',onClick:()=>{rememberProtectDismissed();prompt.remove();conversation.element.querySelector('[aria-label="Your question"]')?.focus();}},
           el('span',{'aria-hidden':'true'},'×')));
       conversation.banners.append(prompt);
     }
+    showSuggestion(event.state);
   }
   if (event.type === 'disconnected') { displayedChat = null; updateSaved({}); }
 });
@@ -617,14 +652,14 @@ function useTrendTool(tool) {
   trends.openTool(tool);
   if (currentView === 'model') { modelView.showRun(trends.element); return; }
   view('conversation');
-  conversation.showFlow({request:'Run ' + tool.title + ' on a new file', title:tool.title, card:trends.element});
+  conversation.showFlow({request:'Run ' + tool.title + ' on a new file', title:tool.title, card:trends.element, kind:'monthly'});
 }
 function recreateEmailTool() {
   if (holdActiveBuild()) return;
   const card = toolCardFor(null, 'Work email replies');
   if (!card) return;
   toolBuilder.chooseKind('email');
-  view('conversation'); conversation.showFlow({request:'Make a reusable email reply model', title:'Email replies', card});
+  view('conversation'); conversation.showFlow({request:'Make a reusable email reply model', title:'Email replies', card, kind:'tool'});
 }
 async function openSavedTask(id) {
   const generation=epoch, load=taskLoad+1;

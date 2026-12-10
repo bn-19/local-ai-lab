@@ -45,8 +45,9 @@ function tableView(caption, columns, rows) {
  *   actions?: {label: string, run: (button: HTMLButtonElement, card: object) => any, primary?: boolean, hidden?: boolean}[],
  *   note?: string, kind?: string}} input
  */
+let cardCount = 0;
 export function resultCard({ title, summary, kpis = [], chart = null, table = null, actions = [], note = '', kind = 'csv' }) {
-  const heading = el('h3', { class: 'result-card-title' }, title);
+  const heading = el('h3', { class: 'result-card-title', id: 'result-card-title-' + (++cardCount) + '-' + Math.random().toString(36).slice(2, 6) }, title);
   // The summary keeps the chat-answer class so Copy and the reply checks read it.
   const lead = el('p', { class: 'result-card-summary chat-answer' }, summary);
   const kpiRow = kpis.length ? el('div', { class: 'result-kpis' }, ...kpis.map((item, index) =>
@@ -64,7 +65,7 @@ export function resultCard({ title, summary, kpis = [], chart = null, table = nu
     });
     return button;
   });
-  const element = el('section', { class: 'result-card', 'data-kind': kind, 'aria-labelledby': null },
+  const element = el('section', { class: 'result-card', 'data-kind': kind, 'aria-labelledby': heading.id },
     el('header', { class: 'result-card-head' }, heading), lead, kpiRow, chart ? el('div', { class: 'result-chart' }, chart) : null, details,
     note ? el('p', { class: 'result-card-note' }, note) : null,
     buttons.length ? el('div', { class: 'result-card-actions' }, ...buttons) : null, status);

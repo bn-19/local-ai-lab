@@ -1,0 +1,223 @@
+// Memory in the web workspace (redesign phase 5): Settings › Personalisation
+// (About you), the "Memory updated" chip on a reply, model suggestions from
+// repeated quick chats and personalised starters. Memory text is untrusted
+// data: it is only ever set with textContent through element().
+import { element as el } from './dashboard.js';
+
+export const MEMORY_CHARS = 300;
+const DAY = 24 * 60 * 60 * 1000;
+const list = value => Array.isArray(value) ? value : [];
+
+let panelSeq = 0;
+/**
+ * The About you list with edit and delete, Add, Delete all (inline confirm)
+ * and the two switches. load() reads GET /api/memory.
+ */
+export function personalisationPanel(api, { available = () => true, onChanged = () => {} } = {}) {
+  const uid = 'memory-' + (++panelSeq);
+  const heading = el('h4', { id: uid + '-title', tabindex: '-1' }, 'About you');
+  const intro = el('p', { class: 'settings-note' }, 'Notes Local Lab keeps about you on this Mac. It adds one when you say “Remember that…”, and you can add your own. Replies see them as quoted notes, never as instructions. Private chats never read or change them.');
+  const across = el('input', { type: 'checkbox', role: 'switch', id: uid + '-across' });
+  const learn = el('input', { type: 'checkbox', role: 'switch', id: uid + '-learn' });
+  const switches = el('div', { class: 'memory-switches' },
+    el('label', { class: 'memory-switch', for: across.id }, across, el('span', {}, el('strong', {}, 'Use memory across models'), el('small', {}, 'About you is used by every model. Off: each model keeps only its own notes.'))),
+    el('label', { class: 'memory-switch', for: learn.id }, learn, el('span', {}, el('strong', {}, 'Learn from how I use Local Lab'), el('small', {}, 'Lets the chat’s model suggest notes, and suggests models for tasks you repeat.'))));
+  const field = el('input', { type: 'text', id: uid + '-add', maxlength: MEMORY_CHARS, autocomplete: 'off', placeholder: 'Something Local Lab should remember about you' });
+  const add = el('button', { type: 'submit', class: 'secondary' }, 'Add');
+  const form = el('form', { class: 'memory-add' }, el('label', { for: field.id, class: 'sr-only' }, 'Add to About you'), field, add);
+  const items = el('ul', { class: 'memory-list', role: 'list', 'aria-labelledby': heading.id });
+  const empty = el('p', { class: 'muted memory-empty' }, 'Nothing saved yet.');
+  const clear = el('button', { type: 'button', class: 'text-button danger-text' }, 'Delete all');
+  const confirmText = el('p', {});
+  const confirmYes = el('button', { type: 'button', class: 'danger' }, 'Delete all');
+  const confirmNo = el('button', { type: 'button', class: 'text-button' }, 'Cancel');
+  const confirm = el('div', { class: 'memory-confirm', role: 'group', 'aria-label': 'Confirm deleting all memory', hidden: true }, confirmText, confirmYes, confirmNo);
+  const status = el('p', { class: 'settings-note memory-status', role: 'status' });
+  const unavailable = el('p', { class: 'settings-note' }, 'Connect your Mac to see and change what Local Lab remembers.');
+  const body = el('div', { class: 'memory-body' }, switches, form, items, empty, el('div', { class: 'memory-clear' }, clear), confirm, status);
+  const element = el('section', { class: 'settings-row memory-panel', 'aria-labelledby': heading.id }, el('div', {}, heading, intro, unavailable, body));
+  let memory = { items: [], settings: {} }, busy = false, editing = null;
+
+  const call = async (work, done) => {
+    if (busy) return;
+    busy = true; render();
+    try { const result = await work(); status.textContent = done ? done(result) : ''; onChanged(); return result; }
+    catch (error) { status.textContent = error.message; return null; }
+    finally { busy = false; render(); }
+  };
+  const sourceLabel = item => item.scope === 'model' ? 'Only for one model' : item.source === 'user' ? 'Added by you' : 'From a chat';
+  function row(item) {
+    const text = el('p', { class: 'memory-text' }, item.text);
+    const edit = el('button', { type: 'button', class: 'text-button', 'aria-label': 'Edit: ' + item.text.slice(0, 60) }, 'Edit');
+    const remove = el('button', { type: 'button', class: 'text-button', 'aria-label': 'Delete: ' + item.text.slice(0, 60) }, 'Delete');
+    const li = el('li', { class: 'memory-item', 'data-memory-id': item.id, tabindex: '-1' }, text, el('small', { class: 'muted' }, sourceLabel(item)), el('div', { class: 'memory-actions' }, edit, remove));
+    edit.disabled = remove.disabled = busy;
+    if (editing === item.id) {
+      const input = el('input', { type: 'text', maxlength: MEMORY_CHARS, value: item.text, 'aria-label': 'Edit memory' });
+      input.value = item.text;
+      const save = el('button', { type: 'submit', class: 'secondary' }, 'Save');
+      const cancel = el('button', { type: 'button', class: 'text-button' }, 'Cancel');
+      const editor = el('form', { class: 'memory-edit' }, input, save, cancel);
+      editor.addEventListener('submit', async event => {
+        event.preventDefault();
+        const saved = await call(() => api.patch('/api/memory/' + item.id, { text: input.value }), () => 'Saved.');
+        if (saved) { editing = null; await load(); focusItem(item.id); }
+      });
+      cancel.addEventListener('click', () => { editing = null; render(); focusItem(item.id, { button: 'Edit' }); });
+      li.replaceChildren(editor);
+      queueMicrotask(() => input.focus());
+    }
+    edit.addEventListener('click', () => { editing = item.id; render(); });
+    remove.addEventListener('click', async () => {
+      const index = memory.items.findIndex(other => other.id === item.id);
+      const done = await call(() => api.delete('/api/memory/' + item.id), () => 'Deleted.');
+      if (!done) return;
+      await load();
+      const next = memory.items[Math.min(index, memory.items.length - 1)];
+      if (next) focusItem(next.id); else field.focus();
+    });
+    return li;
+  }
+  function render() {
+    const on = available();
+    unavailable.hidden = on; body.hidden = !on;
+    across.checked = memory.settings?.useAcrossModels !== false;
+    learn.checked = memory.settings?.learnFromUse !== false;
+    for (const node of [across, learn, field, add, clear, confirmYes]) node.disabled = busy || !on;
+    items.replaceChildren(...list(memory.items).slice().reverse().map(row));
+    empty.hidden = memory.items.length > 0;
+    clear.hidden = !memory.items.length || !confirm.hidden;
+  }
+  async function load() {
+    if (!available()) { memory = { items: [], settings: {} }; render(); return memory; }
+    try { memory = await api.get('/api/memory'); status.textContent = ''; }
+    catch (error) { status.textContent = error.message; }
+    render();
+    return memory;
+  }
+  function focusItem(id, { button = null } = {}) {
+    const node = [...items.children].find(item => item.dataset.memoryId === id);
+    if (!node) return false;
+    const target = button ? [...node.querySelectorAll('button')].find(item => item.textContent === button) : node;
+    (target || node).focus();
+    node.dataset.highlight = 'true';
+    return true;
+  }
+  for (const [input, key] of [[across, 'useAcrossModels'], [learn, 'learnFromUse']]) {
+    input.addEventListener('change', async () => {
+      const value = input.checked;
+      const saved = await call(() => api.patch('/api/memory/settings', { [key]: value }), () => 'Saved.');
+      if (saved?.settings) memory = { ...memory, settings: saved.settings };
+      render();
+    });
+  }
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (!field.value.trim()) { status.textContent = 'Write something to remember.'; field.focus(); return; }
+    const saved = await call(() => api.post('/api/memory', { text: field.value }), result => result?.added === false ? 'Already saved.' : 'Added.');
+    if (saved) { field.value = ''; await load(); field.focus(); }
+  });
+  clear.addEventListener('click', () => {
+    confirmText.textContent = `Delete all ${memory.items.length === 1 ? '1 note' : memory.items.length + ' notes'}? This removes them from this Mac and from future workspace archives.`;
+    confirm.hidden = false; render(); confirmNo.focus();
+  });
+  confirmNo.addEventListener('click', () => { confirm.hidden = true; render(); clear.focus(); });
+  confirmYes.addEventListener('click', async () => {
+    const done = await call(() => api.delete('/api/memory', { confirm: true }), () => 'Deleted all memory.');
+    confirm.hidden = true;
+    if (done) await load();
+    render(); field.focus();
+  });
+  render();
+  return { element, load, focusItem, heading, current: () => memory };
+}
+
+/**
+ * "Memory updated" under a reply: what was saved, with View and Undo.
+ * items: [{id, text}] from turn.memoryUpdated.
+ */
+export function memoryChip(api, items, { onView = () => {} } = {}) {
+  const saved = list(items).filter(item => item && typeof item.text === 'string');
+  if (!saved.length) return null;
+  const label = el('span', { class: 'memory-chip-label' }, 'Memory updated');
+  const detail = el('span', { class: 'memory-chip-text' }, saved.map(item => item.text).join(' · '));
+  const view = el('button', { type: 'button', class: 'text-button', 'aria-label': 'View in About you' }, 'View');
+  const undo = el('button', { type: 'button', class: 'text-button', 'aria-label': 'Undo: forget ' + saved.map(item => item.text).join(', ').slice(0, 80) }, 'Undo');
+  const note = el('span', { class: 'memory-chip-note', role: 'status' });
+  const element = el('p', { class: 'memory-chip' }, label, detail, view, undo, note);
+  view.addEventListener('click', () => onView(saved[0].id));
+  undo.addEventListener('click', async () => {
+    undo.disabled = true;
+    try {
+      for (const item of saved) await api.delete('/api/memory/' + item.id);
+      label.textContent = 'Removed from memory';
+      view.hidden = undo.hidden = true; note.textContent = 'Removed.';
+    } catch (error) { note.textContent = error.message; undo.disabled = false; }
+  });
+  return element;
+}
+
+// Quick chats that repeat one kind of task suggest a model for it.
+const TASKS = [
+  { key: 'email-replies', label: 'email replies', test: task => task.recipeKind === 'email' || /\b(?:reply|respond|answer)\b.{0,40}\b(?:e-?mail|message)s?\b|\be-?mail\b.{0,40}\brepl(?:y|ies)\b/i.test(task.request) },
+  { key: 'summaries', label: 'summaries', test: task => /\bsummar(?:y|ies|i[sz]e)\b|\btl;?dr\b/i.test(task.request) },
+  { key: 'translations', label: 'translations', test: task => /\btranslat/i.test(task.request) },
+  { key: 'code-fixes', label: 'code fixes', test: task => /\b(?:fix|debug)\b.{0,40}\b(?:code|function|script|bug|error)\b/i.test(task.request) },
+  { key: 'meeting-notes', label: 'meeting notes', test: task => /\bmeeting (?:notes|minutes)\b|\bminutes of\b/i.test(task.request) },
+  { key: 'cover-letters', label: 'cover letters', test: task => /\bcover letter/i.test(task.request) },
+];
+/**
+ * A model suggestion, or null: three or more quick chats (not private, not
+ * already in a model) of one kind in the last 14 days, while Learn from how
+ * I use Local Lab is on and the suggestion was not dismissed.
+ */
+export function modelSuggestion(state, now = Date.now()) {
+  const settings = state?.memory?.settings || {};
+  if (!state?.memory || settings.learnFromUse === false) return null;
+  const dismissed = new Set(list(settings.dismissedSuggestions));
+  const inModel = new Set(list(state.models).filter(model => model.kind !== 'chat' || model.status === 'saved').flatMap(model => list(model.chatIds)));
+  const quick = list(state.tasks).filter(task => task?.kind === 'conversation' && ['general', 'email'].includes(task.recipeKind) &&
+    !task.personalProfile && task.useModelMemory !== false && typeof task.request === 'string' && !inModel.has(task.id) && !task.modelId &&
+    Number.isFinite(task.createdAt) && now - task.createdAt <= 14 * DAY && task.turns?.length);
+  let best = null;
+  for (const kind of TASKS) {
+    const key = 'suggest:' + kind.key;
+    if (dismissed.has(key)) continue;
+    const matches = quick.filter(task => { try { return kind.test(task); } catch { return false; } });
+    if (matches.length >= 3 && (!best || matches.length > best.count)) {
+      const latest = matches.reduce((a, b) => (b.createdAt > a.createdAt ? b : a));
+      best = { key, label: kind.label, count: matches.length, chatId: latest.id };
+    }
+  }
+  return best;
+}
+
+export function suggestionCard(api, suggestion, { onMade = () => {}, onDismissed = () => {} } = {}) {
+  if (!suggestion) return null;
+  const text = el('p', {}, `You’ve asked for ${suggestion.label} ${suggestion.count} times. Make a model for this?`);
+  const make = el('button', { type: 'button', class: 'text-button' }, 'Make a model');
+  const dismiss = el('button', { type: 'button', class: 'icon-button', 'aria-label': 'Not now', title: 'Not now' }, el('span', { 'aria-hidden': 'true' }, '×'));
+  const status = el('span', { class: 'sr-only', role: 'status' });
+  const element = el('div', { class: 'chat-banner model-suggestion', role: 'region', 'aria-label': 'Model suggestion', 'data-key': suggestion.key }, text, make, dismiss, status);
+  make.addEventListener('click', async () => {
+    make.disabled = dismiss.disabled = true;
+    try {
+      const made = await api.post('/api/models', { chatId: suggestion.chatId });
+      await api.post('/api/memory/suggestions/dismiss', { key: suggestion.key });
+      element.remove(); onMade(made);
+    } catch (error) { text.textContent = error.message; make.disabled = dismiss.disabled = false; }
+  });
+  dismiss.addEventListener('click', async () => {
+    dismiss.disabled = make.disabled = true;
+    try { await api.post('/api/memory/suggestions/dismiss', { key: suggestion.key }); element.remove(); onDismissed(suggestion); }
+    catch (error) { text.textContent = error.message; dismiss.disabled = make.disabled = false; }
+  });
+  return element;
+}
+
+/** "Continue with <model>": the two most recently used chat models, first on the landing. */
+export function personalStarters(state) {
+  return list(state?.models).filter(model => ['chat', 'profile'].includes(model.kind) && model.status !== 'deleting' && model.name)
+    .sort((a, b) => (b.lastUsedAt || 0) - (a.lastUsedAt || 0)).slice(0, 2)
+    .map(model => ({ key: 'continue:' + model.id, label: 'Continue with ' + model.name, model }));
+}

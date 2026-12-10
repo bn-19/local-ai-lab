@@ -238,7 +238,7 @@ test('a resumed delete honours a new choice to keep chats, and refuses to widen 
   // The model page shows the plan that will run, with both choices still open.
   const shown = await f.store.get(tunedId);
   assert.equal(shown.status, 'deleting');
-  assert.deepEqual(shown.deletion, { pending: true, deleteChats: true, chatsDone: 0, chatCount: 2 });
+  assert.deepEqual(shown.deletion, { pending: true, deleteChats: true, chatsDone: 0, chatCount: 2, baseMayBeFreed: false }, 'its shared base model was never in the plan');
   assert.deepEqual(new Set(shown.chatIds), new Set([f.ids.tuned1, f.ids.tuned2]), 'the chats stay with the model until the delete finishes');
   assert.ok(shown.deletePreview.keepChats && shown.deletePreview.deleteChats);
   assert.equal(shown.deletePreview.keepChats.freedBytes, 10, 'the adapter was already freed and still counts');
@@ -312,6 +312,8 @@ test('delete frees a tuned adapter that its own training records refer to, and k
   await putRecord(g, 'task:' + chatId, g.chat(chatId, 'Tune on my notes', { prepared: { selected: 'adapter', binding: g.adapter(runJob) } }));
   await putRecord(g, 'job:' + runJob, { id: runJob, kind: 'conversation-turn', taskId: chatId, status: 'ready', payload: { mode: 'tune' } });
   await putRecord(g, 'trainingRun:' + runJob, { id: runJob, kind: 'adapter-run' });
+  await putRecord(g, 'fineTune:' + runJob, { adapterPath: path.join(g.root, 'finetune', runJob, 'adapter', 'adapters.safetensors'), model: mlx });
+  await putRecord(g, 'selectedAdapter:notes', { jobId: runJob });
   const owner = liveModel([sharer], 'Shared notes');
   await putRecord(g, 'task:' + sharer, g.chat(sharer, 'Also uses it', { prepared: { selected: 'adapter', binding: g.adapter(runJob) } }));
   await putRecord(g, 'model:' + owner.id, owner);
@@ -319,6 +321,7 @@ test('delete frees a tuned adapter that its own training records refer to, and k
   assert.equal(kept.freedBytes, 0);
   assert.ok(kept.kept.some(item => item.kind === 'adapter' && item.reason === 'shared'));
   assert.equal(await exists(path.join(g.root, 'finetune', runJob, 'adapter', 'adapters.safetensors')), true);
+  assert.equal((await g.state())['selectedAdapter:notes'].jobId, runJob, 'a kept, shared adapter stays the selected adapter');
 });
 
 test('deleting a profile model disables the profile and frees its own adapter', async t => {

@@ -113,3 +113,32 @@ Public model shape (`GET /api/models`, `GET /api/models/:id`, and without sizes 
 - `POST /api/conversations/:id/turns` accepts optional `modelId` (UUID) on a new chat: New chat in this model. The model must be a `chat` or `profile` model that is not being deleted; a profile model also needs its `profileId`. The chat stores `modelId`, and a later turn cannot change it. A new chat in a `chat` model runs on its base model; reusing a tuned adapter for new chats is not part of this phase.
 
 Deleting a model's weights and forgetting a chat are separate operations: model deletion never forgets chat content unless `deleteChats:true`. Workspace archives do not yet include `model:` records; after a restore, back-filled models reappear and stored names and purposes for chat models are lost.
+
+### Context and memory (additive)
+
+Companions that advertise `features.chatPins` and `features.memory` accept the routes below. Bodies are JSON of at most 32 KB; unknown fields, invalid UUIDs or values return `400 {"error":"…"}` and change nothing. `DELETE` is a mutation like `POST`/`PATCH`: serialized with other workspace writes, refused while an account deletion runs, and allowed in CORS preflight. Nothing here is sent to Relay or any hosted service.
+
+**Pins** (one chat, stored on its record through the Project actor's `chatPins`; a reply saved from an older read keeps them, and no other write can add any):
+
+- `POST /api/conversations/:id/pins {text, turnId?, role?:"user"|"assistant", id?}` → `{pin:{id,text,source:"user"|{turnId,role},createdAt}, pins:[…]}`. `turnId` and `role` come together. Text is trimmed, control and bidi-override characters are removed, 1–500 characters. Idempotent: the same `id` or the same text returns the existing pin. At most 20 pins and 4,000 characters per chat (`400` beyond).
+- `DELETE /api/conversations/:id/pins/:pinId` (or `DELETE /api/conversations/:id/pins {id}`) → `{pin:null, pins:[…]}`. Idempotent.
+- Every reply packs the pins first, after the system instructions, as quoted data in the first user message, then summaries, then recalled excerpts, the recent dialogue and the request. Pins are never dropped for space. A message that would not fit with the chat's pins (UTF-8 bytes, with 2,000 bytes for instructions and a 1,536-token reply, in the chat's sized context) is refused at `POST /api/conversations/:id/turns` with `400`.
+
+**Context window:** an Ollama chat whose model has recorded facts (`contextSpec` in the catalog: maximum context, layers, KV heads, head size) runs with the largest power of two from 8,192 up to the model's maximum whose 16-bit KV cache fits in half of (available memory − weights − 2 GB). The saved chat keeps its catalog `context`; the sized value applies per turn. MLX chats stay at 8,192 (the worker accepts only 2,048, 4,096 or 8,192).
+
+**Rolling summaries:** after a reply whose `answer.contextWindow` shows `used < total`, the companion queues a `chat-summary` job (`payload:{from,to,fromTurnId,toTurnId}`, positions in the packed history, blocks of 8 turns entirely outside the reply) unless that range already has a summary or a job that was not cancelled. The Device actor reserves replies before summaries, and a new reply cancels a running summary (it is queued again after a later reply). A failed summary is not retried automatically; recall by keyword covers those turns. The summary (`{id,from,to,fromTurnId,toTurnId,text≤1500,at,jobId}`) is stored on that chat (`task.summaries`, at most 24, one per range) and is used only by that chat. `answer.contextWindow.summaries` lists the ids packed for a reply. Summary jobs do not block sending a message; deleting a chat cancels its queued summary.
+
+**Memory:**
+
+- `GET /api/memory` → `{items:[{id,text,source:"user"|{chatId,turnId},createdAt,updatedAt,scope:"global"|"model",modelId?}], settings:{useAcrossModels,learnFromUse,modelsWithoutAboutYou:[modelId],dismissedSuggestions:[key]}}`. `/api/state` includes the same object as `memory`.
+- `POST /api/memory {text, scope?:"global"|"model", modelId?}` → `201 {item, added}` (`added:false` when the same text already exists in that scope). Text: control characters removed, whitespace collapsed, 1–300 characters; at most 200 items.
+- `PATCH /api/memory/:id {text}` → `{item}`. `DELETE /api/memory/:id` → `{deleted:true}` (idempotent).
+- `DELETE /api/memory {confirm:true}` → `{deleted:true}`: Delete all.
+- `PATCH /api/memory/settings {useAcrossModels?, learnFromUse?, modelId?, useAboutYou?}` → `{settings}` (`modelId` and `useAboutYou` together).
+- `POST /api/memory/suggestions/dismiss {key}` → `{settings}`. Keys look like `suggest:email-replies`.
+- A turn that saved notes carries `memoryUpdated:[{id,text}]` in `GET /api/tasks/:id` and `/api/state` (stored as ids; text is the current note; deleted notes drop out). A turn that removed notes with "Forget that…" carries `memoryForgotten:<count>`.
+- Ordinary turns of chats that are not private read notes: About you (when `useAcrossModels` is on and the chat's model is not in `modelsWithoutAboutYou`) plus that model's notes, newest first, at most 1,200 characters, packed as quoted "Saved notes about the user" after the request's other quoted context and dropped before writing preferences when space runs out. Email chats fold them, labelled, into the quoted preferences. Private chats (`useModelMemory:false`, private turns) and personal-profile chats never read, create or update memory.
+- Memory is exported in the encrypted workspace archive as `memory:{items}` (settings stay on this Mac). A restore merges items (same text once, up to 200); model notes restore as About you notes because restored models get new ids. Generic actor saves of the `memory` record are refused; it changes only through these routes, turn memory and restore. Account deletion erases it.
+
+**Meaning-based recall:** an `embed(texts)` provider backed by a reviewed local embedding model in the project Ollama runtime, used only when that exact model is installed. Vectors live in `.local-lab/vectors/<chatId>.json` (at most 4,000 per chat, 256 new per turn) and are deleted with the chat or account. Without the provider, or on any embedding error, recall uses keywords. Cross-chat recall considers only the candidates keyword recall may use (never private chats or private turns). This build ships without a reviewed embedding model digest, so the provider is unavailable and recall is keyword-only.
+

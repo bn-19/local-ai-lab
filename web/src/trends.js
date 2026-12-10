@@ -135,7 +135,7 @@ export { recentWorkView as recentReportsView } from './recent-work.js';
 // Save as a model, Download CSV and Open full report.
 export function trendWorkspace(api,{onTask=()=>{},onSaved=()=>{},card=false,renderResult=null,onOpenReport=null}={}){
  const H=card?'h2':'h1';
- let planJobId=null, finishDraft=null, backgroundTimer=null;
+ let planJobId=null, finishDraft=null, backgroundTimer=null, resumeBackground=null;
  let dataset=null,task=null,jobId=null,timer=null,generation=0,busy=false,stopRequested=false,connected=false,creationUnknown=false,lockedFields=null,approvalPanel=null,reuseTool=null;
  const panel=el('section',{class:'trend-workspace'}),surface=el('div'),feedback=el('p',{role:'status','aria-live':'polite'}),stop=el('button',{type:'button',class:'secondary',hidden:true},'Stop');
  const file=el('input',{type:'file',accept:'.csv,text/csv','aria-label':'Trend CSV'}),question=el('textarea',{'aria-label':'Trend question',rows:2,maxlength:2000,required:true,placeholder:'Example: How many support tickets did we resolve each month?'}),start=el('button',{type:'submit',class:'primary'},'Review monthly trend'),filename=el('p',{},'Processed on this Mac · Excluded from training');
@@ -497,10 +497,10 @@ export function trendWorkspace(api,{onTask=()=>{},onSaved=()=>{},card=false,rend
       view.setStatus('Saved as a model. It is in Models, ready for the next export.');
       try{await onSaved(tool);}catch{/* saved; the sidebar refreshes on the next poll */}
     }}]:[]),
-    ...(usedTool?[{id:'run-again',label:'Run on a new file',primary:true,run:()=>openTool(usedTool)}]:[]),
+    ...(usedTool?[{id:'run-again',label:'Run on a new file',primary:true,run:()=>{openTool(usedTool);focusHeading();}}]:[]),
     {id:'download-csv',label:'Download CSV',run:(button,view)=>{view.setStatus(view.download()?'Downloaded the monthly values as CSV.':'Downloading is not available here. Open the full report to copy the table.');}},
     ...(onOpenReport?[{id:'open-report',label:'Open full report',run:()=>onOpenReport(sourceTask)}]:[]),
-    ...(task.trendReview&&!background&&!usedId?[{id:'edit-definition',label:'Edit definition',run:()=>review()}]:background?[{id:'edit-definition',label:'Edit definition',run:()=>review(task.trendResult.definition,background)}]:[]),
+    ...(task.trendReview&&!background&&!usedId?[{id:'edit-definition',label:'Edit definition',run:()=>{review();focusHeading();}}]:background?[{id:'edit-definition',label:'Edit definition',run:()=>{review(task.trendResult.definition,background);focusHeading();}}]:[]),
   ];
   if(options)range.input.addEventListener('change',()=>{const save=surface.querySelector('[data-action=save-model]');if(save)save.textContent=label();});
   const view=renderResult(task,{actions});
@@ -508,6 +508,12 @@ export function trendWorkspace(api,{onTask=()=>{},onSaved=()=>{},card=false,rend
   if(task.error)view.element.prepend(el('p',{role:'status'},'The latest attempt failed. This is the previous saved result. '+task.error));
   surface.replaceChildren(view.element);
   if(background)showModelStatus(view.element,background);
+ }
+ // The result card is replaced by a form: keyboard focus moves to its heading.
+ function focusHeading(){
+  const heading=surface.querySelector('.trend-heading h1, .trend-heading h2, .trend-heading h3');
+  if(!heading)return;
+  heading.setAttribute('tabindex','-1');heading.focus?.({preventScroll:false});
  }
  function showModelStatus(result,plannerId) {
   clearTimeout(backgroundTimer);
@@ -517,23 +523,27 @@ export function trendWorkspace(api,{onTask=()=>{},onSaved=()=>{},card=false,rend
   const status=el('div',{class:'review-assistance'},message,stopSetup);
   const anchor=result.querySelector('.heading-note')||result.querySelector('.result-card-summary');
   if(anchor)anchor.after(status);else result.append(status);
-  const visible=()=>version===generation && result.parentNode===surface;
+  // Detached (the chat moved on): stop polling; resume() restarts it when
+  // the card is shown again.
+  const visible=()=>version===generation && result.parentNode===surface && panel.isConnected;
   let stoppingSetup=false;
   stopSetup.addEventListener('click',async()=>{
    stoppingSetup=true;stopSetup.disabled=true;message.textContent='Stopping background model setup…';
    try { await api.post(`/api/jobs/${plannerId}/cancel`); }
    catch { stoppingSetup=false;stopSetup.disabled=false;message.textContent='The stop request could not be confirmed. Check Activity.'; }
   });
+  const parked=()=>version===generation && result.parentNode===surface && !panel.isConnected;
   async function refresh(){
-   if(!visible())return;
+   if(!visible()){if(parked())resumeBackground=refresh;return;}
    try{
     const job=await api.get(`/api/jobs/${plannerId}`);
-    if(!visible())return;
+    if(!visible()){if(parked())resumeBackground=refresh;return;}
     const active=['queued','running'].includes(job.status);
     stopSetup.hidden=!active;
     if(active){
      if(!stoppingSetup)message.textContent='Background model setup · '+(job.stage||job.status);
      backgroundTimer=setTimeout(()=>void refresh(),1000);
+     resumeBackground=null;
     }else if(job.status==='ready'){
      message.textContent=job.result?.plan?.intent==='clarify'?'The model needs clarification about the original question. Your confirmed monthly totals are saved.':'Background model setup is complete.';
     }else{
@@ -591,7 +601,10 @@ export function trendWorkspace(api,{onTask=()=>{},onSaved=()=>{},card=false,rend
     }catch(error){feedback.textContent=error.message;lock(false);}
   });
  }
- return {element:panel,startMonthly,beginReport,setConnected(value){if(value===connected)return;connected=value;if(!value)clearSource();else lock(false);},openTool,async open(saved){
+ // active(): a report is running or still planning (its chat card is locked).
+ // resume(): the card is shown again; restart a poll that stopped while detached.
+ return {element:panel,startMonthly,beginReport,active:()=>busy||Boolean(planJobId),
+  resume(){const again=resumeBackground;resumeBackground=null;clearTimeout(backgroundTimer);if(again)void again();},setConnected(value){if(value===connected)return;connected=value;if(!value)clearSource();else lock(false);},openTool,async open(saved){
   if ((busy||planJobId) && saved.id!==task?.id) throw Error('Finish or stop the current trend first.');
   if (planJobId && saved.id===task?.id && finishDraft) return;
   const g=++generation; clearTimeout(timer); finishDraft=lockedFields=planJobId=null; stopRequested=false;

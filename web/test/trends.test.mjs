@@ -251,6 +251,8 @@ test('confirmed report reopens, saves, and reuses while its separate model job i
     get:async route=>route==='/api/state'?{jobs:[planner],trendTools:[]}:planner,
     post:async(route,body)=>{calls.push([route,body]);return tool;},
   });
+  // The card is on the page: its background poll stops when it is detached.
+  document.body.append(flow.element);
   t.after(()=>flow.dispose());flow.setConnected(true);await flow.open(saved);await flush();
   assert.equal(flow.element.querySelector('.report-total strong').textContent,'250');
   assert.match(flow.element.textContent,/50 MB received/);

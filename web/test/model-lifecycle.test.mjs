@@ -301,6 +301,7 @@ test('an interrupted delete reads Finishing delete… and only offers Resume, wh
   assert.equal(step.querySelector('.model-delete-title').textContent, 'Finish deleting Weekly update writer?');
   assert.equal([...step.querySelectorAll('fieldset label')].filter(label => !label.hidden).length, 1, 'a keep-chats journal cannot widen to deleting chats');
   assert.equal(step.querySelector('button.danger').textContent, 'Finish and free 84 MB');
+  assert.equal(step.querySelector('.model-delete-base'), null, 'no base model note when the plan kept the base model');
   assert.ok(api.calls.some(([method, path]) => method === 'GET' && path === '/api/models/' + MODEL), 'the plan is read fresh');
   step.querySelector('button.danger').click(); await flush();
   assert.deepEqual(api.calls.find(([method, path]) => method === 'POST' && path.endsWith('/delete')), ['POST', '/api/models/' + MODEL + '/delete', { deleteChats: false }]);
@@ -313,6 +314,16 @@ test('an interrupted delete reads Finishing delete… and only offers Resume, wh
   assert.equal(button(view.element, 'Resume delete').hidden, false);
   assert.equal(button(view.element, 'Delete model').hidden, true);
   assert.equal(button(view.element, 'New chat in this model').hidden, true);
+});
+
+test('a resumed delete that planned to free the base model says it may download again', async t => {
+  dom(t);
+  const deleting = record({ status: 'deleting', deletion: { pending: true, deleteChats: false, chatsDone: 0, chatCount: 1, baseMayBeFreed: true },
+    deletePreview: { keepChats: { freedBytes: 0, released: [], kept: [], blockedBy: [] } } });
+  const step = deleteConfirm(fakeApi(deleting), deleting);
+  document.body.append(step.element);
+  await flush();
+  assert.match(step.element.querySelector('.model-delete-base').textContent, /base model may already be freed.*download again/);
 });
 
 test('Models lists Other saved work, and a model with no files reads plainly', t => {

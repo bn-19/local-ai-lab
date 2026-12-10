@@ -46,33 +46,83 @@ function chatFixture(t, options = {}, apiOverrides = {}) {
   return { window, api, chat, root, input, pick, chip, settle: value => pending.resolve(value), fail: error => pending.reject(error) };
 }
 
-test('an attached CSV is a chip that uploads at once, shows its state and can be removed', async t => {
-  const { api, root, pick, chip, settle } = chatFixture(t);
+test('an attached CSV is a chip that uploads on Send, shows its state and can be removed', async t => {
+  const { window, api, root, pick, chip, settle } = chatFixture(t, {}, {
+    get: async path => path.startsWith('/api/conversations/setup') ? { runtimeReady: true, modelCached: true } : { tasks: [], jobs: [] } });
   assert.equal(chip().hidden, true, 'no chip before a file');
   // The + menu offers Attach file.
   assert.ok([...root.querySelectorAll('.composer-popover button, .composer-popover [role=menuitem]')].some(node => /Attach file/.test(node.textContent)));
   pick([{ name: 'sales.csv', size: 2048 }]);
-  assert.equal(api.uploads.length, 1, 'uploads as soon as it is chosen');
-  assert.deepEqual(api.uploads[0], { name: 'sales.csv', opts: { trend: true } });
+  assert.equal(api.uploads.length, 0, 'nothing is uploaded until the message is sent');
   assert.equal(chip().hidden, false);
-  assert.equal(chip().dataset.state, 'uploading');
+  assert.equal(chip().dataset.state, 'chosen');
   assert.equal(chip().querySelector('.file-chip-name').textContent, 'sales.csv');
-  assert.equal(chip().querySelector('.file-chip-meta').textContent, 'Uploading…');
-  assert.equal(root.querySelector('.composer-send').disabled, true, 'Send waits for the upload');
+  assert.equal(chip().querySelector('.file-chip-meta').textContent, '2 KB');
   assert.equal(root.querySelector('.composer-file-note').hidden, false);
   assert.equal(root.querySelector('.composer-file-note').textContent, 'Processed on this Mac · Excluded from training');
-  settle(DATASET); await flush();
-  assert.equal(chip().dataset.state, 'ready');
-  assert.equal(chip().querySelector('.file-chip-meta').textContent, '2 KB');
+  // Removing the chip leaves nothing behind on the Mac.
   const remove = chip().querySelector('.file-chip-remove');
   assert.equal(remove.getAttribute('aria-label'), 'Remove sales.csv');
   remove.click(); await flush();
   assert.equal(chip().hidden, true);
   assert.equal(root.querySelector('.composer-file-note').hidden, true);
+  assert.equal(api.uploads.length, 0, 'a removed chip was never uploaded');
+  // Attach again and send: the file uploads once, as text columns for the chat.
+  pick([{ name: 'sales.csv', size: 2048 }]);
+  const prompt = root.querySelector('[aria-label="Your question"]');
+  prompt.value = 'Top products last quarter'; prompt.dispatchEvent(new window.Event('input'));
+  root.querySelector('form.chat-composer').dispatchEvent(new window.Event('submit', { cancelable: true })); await flush();
+  assert.equal(api.uploads.length, 1);
+  assert.deepEqual(api.uploads[0], { name: 'sales.csv', opts: { trend: true } });
+  assert.equal(chip().dataset.state, 'uploading');
+  assert.equal(chip().querySelector('.file-chip-meta').textContent, 'Uploading…');
+  assert.equal(root.querySelector('.composer-send').disabled, true, 'Send waits for the upload');
+  settle(DATASET); await flush();
+  assert.equal(api.uploads.length, 1, 'uploaded once');
+  assert.ok(api.posts.some(({ url, body }) => /\/turns$/.test(url) && body.datasetId === 'csv'), 'the chat uses the uploaded file');
+});
+
+test('a new chat or a switched chat drops an attached file without uploading it', async t => {
+  const { api, chat, pick, chip } = chatFixture(t);
+  pick([{ name: 'sales.csv', size: 10 }]);
+  chat.newChat(); await flush();
+  assert.equal(chip().hidden, true);
+  pick([{ name: 'sales.csv', size: 10 }]);
+  const task = { id: CHAT, kind: 'conversation', recipeKind: 'general', request: 'Hi', createdAt: 1, turns: [] };
+  chat.observe({ tasks: [task], jobs: [] }); chat.selectChat(CHAT); await flush();
+  assert.equal(chip().hidden, true);
+  assert.equal(api.uploads.length, 0, 'never uploaded');
+});
+
+test('a CSV over the companion’s 500 MB limit is refused on the chip, before any upload', async t => {
+  const { window, api, root, pick, chip } = chatFixture(t);
+  pick([{ name: 'huge.csv', size: 500 * 1024 * 1024 + 1 }]);
+  assert.equal(chip().dataset.state, 'error');
+  assert.equal(chip().querySelector('.file-chip-meta').textContent, 'Couldn’t attach');
+  assert.match(root.querySelector('.composer-file-note').textContent, /larger than 500 MB/);
+  const prompt = root.querySelector('[aria-label="Your question"]');
+  prompt.value = 'Top products'; prompt.dispatchEvent(new window.Event('input'));
+  root.querySelector('form.chat-composer').dispatchEvent(new window.Event('submit', { cancelable: true })); await flush();
+  assert.equal(api.uploads.length, 0);
+  assert.equal(api.posts.length, 0);
+  // Exactly the limit is accepted.
+  pick([{ name: 'big.csv', size: 500 * 1024 * 1024 }]);
+  assert.equal(chip().dataset.state, 'chosen');
+});
+
+test('the composer input is the first file input in the workspace, and a programmatic change shows the chip', async t => {
+  const { window, root, chip } = chatFixture(t);
+  const first = root.querySelector('input[type=file]');
+  assert.equal(first.getAttribute('aria-label'), 'CSV file', 'not the personal-profile reporting input in the drawer');
+  Object.defineProperty(first, 'files', { configurable: true, value: [{ name: 'set-in-code.csv', size: 3 }] });
+  first.dispatchEvent(new window.Event('change', { bubbles: true }));
+  assert.equal(chip().hidden, false);
+  assert.equal(chip().querySelector('.file-chip-name').textContent, 'set-in-code.csv');
 });
 
 test('an unsupported, empty or failed file shows an error chip and is never sent', async t => {
-  const { window, api, root, pick, chip, fail } = chatFixture(t);
+  const { window, api, root, pick, chip, fail } = chatFixture(t, {}, {
+    get: async path => path.startsWith('/api/conversations/setup') ? { runtimeReady: true, modelCached: true } : { tasks: [], jobs: [] } });
   const prompt = root.querySelector('[aria-label="Your question"]');
   const form = root.querySelector('form.chat-composer');
   pick([{ name: 'notes.pdf', size: 900 }]);
@@ -87,16 +137,19 @@ test('an unsupported, empty or failed file shows an error chip and is never sent
   assert.equal(api.uploads.length, 0);
   assert.match(root.textContent, /This file is empty/);
   pick([{ name: 'sales.csv', size: 10 }]);
-  assert.equal(api.uploads.length, 1);
+  assert.equal(api.uploads.length, 0);
+  form.dispatchEvent(new window.Event('submit', { cancelable: true })); await flush();
+  assert.equal(api.uploads.length, 1, 'uploaded on Send');
   fail(Error('The CSV could not be read on this Mac.')); await flush();
   assert.equal(chip().dataset.state, 'error');
   assert.match(root.textContent, /The CSV could not be read on this Mac/);
   form.dispatchEvent(new window.Event('submit', { cancelable: true })); await flush();
   assert.equal(api.posts.length, 0);
+  assert.equal(api.uploads.length, 1, 'an error chip is not uploaded again');
 });
 
 test('dragging a file shows Drop to attach; dropping or pasting attaches it', async t => {
-  const { window, api, root, chip, settle } = chatFixture(t);
+  const { window, api, root, chip } = chatFixture(t);
   const overlay = root.querySelector('.chat-drop');
   const drag = (type, files = []) => {
     const event = new window.Event(type, { cancelable: true, bubbles: true });
@@ -120,16 +173,15 @@ test('dragging a file shows Drop to attach; dropping or pasting attaches it', as
   assert.equal(api.uploads.length, 0);
   assert.match(root.textContent, /Attach one file at a time/);
   drag('drop', [{ name: 'dropped.csv', size: 1 }]);
-  assert.equal(api.uploads.length, 1);
+  assert.equal(api.uploads.length, 0);
   assert.equal(chip().querySelector('.file-chip-name').textContent, 'dropped.csv');
-  settle(DATASET); await flush();
   // Paste attaches too, replacing the chip.
   const prompt = root.querySelector('[aria-label="Your question"]');
   const paste = new window.Event('paste', { cancelable: true });
   Object.defineProperty(paste, 'clipboardData', { value: { files: [{ name: 'pasted.csv', size: 5 }] } });
   prompt.dispatchEvent(paste);
   assert.equal(paste.defaultPrevented, true);
-  assert.equal(api.uploads.length, 2);
+  assert.equal(api.uploads.length, 0);
   assert.equal(chip().querySelector('.file-chip-name').textContent, 'pasted.csv');
   // Pasting text is left alone.
   const plain = new window.Event('paste', { cancelable: true });

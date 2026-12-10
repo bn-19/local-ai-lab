@@ -28,6 +28,24 @@ function archivedFeedback(record: any): any {
   }) };
 }
 
+// Pins and summaries belong to chatPins and chatSummary alone (redesign
+// phase 5), like feedback: a reply saved from an earlier read keeps the pins
+// added while it ran, and a first save cannot carry any in.
+function withChatContext(previous: any, record: any): any {
+  if (record?.kind !== 'conversation') return record;
+  const { pins: _pins, summaries: _summaries, ...rest } = record;
+  return {
+    ...rest,
+    ...(Array.isArray(previous?.pins) && previous.pins.length ? { pins: previous.pins } : {}),
+    ...(Array.isArray(previous?.summaries) && previous.summaries.length ? { summaries: previous.summaries } : {}),
+  };
+}
+const MAX_PINS = 20, PIN_CHARS = 500, PIN_TOTAL = 4000;
+const MAX_SUMMARIES = 24, SUMMARY_CHARS = 1500;
+const MAX_MEMORY = 200, MEMORY_CHARS = 300;
+const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const emptyMemory = () => ({ items: [], settings: { useAcrossModels: true, learnFromUse: true, modelsWithoutAboutYou: [], dismissedSuggestions: [] } });
+
 // Single persisted assignment makes every state transition atomic.
 export class Project extends Actor {
   @Persisted private state = "{}";
@@ -48,10 +66,12 @@ export class Project extends Actor {
     const next = JSON.parse(value);
     const taskId = key.startsWith('task:') ? key.slice(5) : key.startsWith('job:') ? next?.taskId : null;
     if (taskId && state['forgottenChat:' + taskId]) throw Error('This conversation was deleted.');
+    // Memory changes only through memoryChange (validated there).
+    if (key === 'memory') throw Error('Change memory through its own endpoint.');
     // Feedback belongs to turnFeedback alone. A reply saved from an earlier read
     // keeps the ratings given while it ran instead of erasing them.
     const previous = key.startsWith('task:') ? state[key] : null;
-    let record = key.startsWith('task:') ? withoutFeedback(next) : next;
+    let record = key.startsWith('task:') ? withChatContext(previous, withoutFeedback(next)) : next;
     if (previous?.kind === 'conversation' && record?.kind === 'conversation' && Array.isArray(record.turns)) {
       const ratings = new Map((previous.turns ?? []).filter((turn: any) => turn?.feedback).map((turn: any) => [turn.id, turn.feedback]));
       record = { ...record, turns: record.turns.map((turn: any) => ratings.has(turn?.id) ? { ...turn, feedback: ratings.get(turn.id) } : turn) };
@@ -97,7 +117,17 @@ export class Project extends Actor {
       if (state.workspaceImportPending !== ticket) return 'aborted';
       delete state.workspaceImportPending;
     } else if (action === 'commit' && state.workspaceImportPending === ticket) {
-      for (const [name, record] of Object.entries(JSON.parse(input))) {
+      for (const [name, record] of Object.entries<any>(JSON.parse(input))) {
+        if (name === 'memory') {
+          // Restored memory joins what this account already has: settings stay,
+          // items are added (same text once) up to the limit.
+          const current = state.memory ?? emptyMemory();
+          const known = new Set(current.items.map((item: any) => item.text.toLowerCase()));
+          const added = (Array.isArray(record?.items) ? record.items : []).filter((item: any) =>
+            item && typeof item.text === 'string' && !known.has(item.text.toLowerCase()));
+          state.memory = { ...current, items: [...current.items, ...added].slice(-MAX_MEMORY) };
+          continue;
+        }
         if (Object.hasOwn(state, name) && !/^(modelMemory:|selectedAdapter:|storageRef:|recipe$)/.test(name))
           throw Error('Workspace record already exists.');
         state[name] = name.startsWith('task:') ? archivedFeedback(record) : record;
@@ -107,6 +137,91 @@ export class Project extends Actor {
     } else throw Error('Workspace restore ticket is no longer active.');
     this.state = JSON.stringify(state);
     return action === 'commit' ? 'committed' : action === 'abort' ? 'aborted' : 'pending';
+  }
+  // Pins on one chat: add (idempotent by id, and by the same text) or remove
+  // (idempotent). Input is validated again in lib/chat-pins.mjs.
+  async chatPins(id: string, input: string): Promise<string> {
+    const records = JSON.parse(this.state), key = 'task:' + id, task = records[key];
+    if (records['forgottenChat:' + id] || task?.kind !== 'conversation') throw Error('Conversation not found.');
+    const change = JSON.parse(input), pins = Array.isArray(task.pins) ? task.pins : [];
+    if (change.action === 'remove') {
+      task.pins = pins.filter((pin: any) => pin.id !== change.id);
+    } else if (change.action === 'add') {
+      const pin = change.pin;
+      if (!pin || !uuidPattern.test(pin.id) || typeof pin.text !== 'string' || !pin.text.trim() || pin.text.length > PIN_CHARS)
+        throw Error('Invalid pin.');
+      const same = pins.find((item: any) => item.id === pin.id || item.text === pin.text);
+      if (same) return JSON.stringify({ pin: same, pins });
+      if (pins.length >= MAX_PINS) throw Error('This chat has 20 pins. Remove one first.');
+      if (pins.reduce((sum: number, item: any) => sum + item.text.length, 0) + pin.text.length > PIN_TOTAL)
+        throw Error('Pins in this chat are full. Remove one first.');
+      task.pins = [...pins, pin];
+    } else throw Error('Invalid pin change.');
+    if (!task.pins.length) delete task.pins;
+    this.state = JSON.stringify(records);
+    return JSON.stringify({ pin: change.action === 'add' ? change.pin : null, pins: task.pins ?? [] });
+  }
+  // A rolling summary for one range of turns; the same range is kept once.
+  async chatSummary(id: string, input: string): Promise<string> {
+    const records = JSON.parse(this.state), key = 'task:' + id, task = records[key];
+    if (records['forgottenChat:' + id] || task?.kind !== 'conversation') throw Error('Conversation not found.');
+    const summary = JSON.parse(input);
+    if (!summary || !uuidPattern.test(summary.id) || typeof summary.text !== 'string' || !summary.text.trim() ||
+        summary.text.length > SUMMARY_CHARS || !Number.isInteger(summary.from) || !Number.isInteger(summary.to) || summary.from < 1 || summary.to < summary.from)
+      throw Error('Invalid summary.');
+    // from/to are positions in the history the reply packed; the turn ids
+    // must still be in this chat, in order.
+    const ids = (task.turns ?? []).map((turn: any) => turn.id);
+    const first = ids.indexOf(summary.fromTurnId), last = ids.indexOf(summary.toTurnId);
+    if (first < 0 || last < first) throw Error('This chat changed before the summary finished.');
+    const summaries = Array.isArray(task.summaries) ? task.summaries : [];
+    const same = summaries.find((item: any) => item.fromTurnId === summary.fromTurnId && item.toTurnId === summary.toTurnId);
+    if (same) return JSON.stringify(same);
+    task.summaries = [...summaries, summary].sort((a: any, b: any) => a.from - b.from).slice(-MAX_SUMMARIES);
+    this.state = JSON.stringify(records);
+    return JSON.stringify(summary);
+  }
+  // About you and model memory (redesign phase 5), one record, one assignment
+  // per change. Items are data the person can see, edit and delete; they are
+  // validated in lib/memory.mjs and bounded again here.
+  async memoryChange(input: string): Promise<string> {
+    const records = JSON.parse(this.state), change = JSON.parse(input);
+    const memory = records.memory ?? emptyMemory();
+    const valid = (text: any) => typeof text === 'string' && text.trim() && text.length <= MEMORY_CHARS;
+    let result: any = null;
+    if (change.action === 'add') {
+      const item = change.item;
+      if (!item || !uuidPattern.test(item.id) || !valid(item.text) || !['global', 'model'].includes(item.scope)) throw Error('Invalid memory.');
+      const same = memory.items.find((other: any) => other.id === item.id ||
+        (other.text.toLowerCase() === item.text.toLowerCase() && other.scope === item.scope && (other.modelId ?? null) === (item.modelId ?? null)));
+      if (same) return JSON.stringify({ item: same, added: false });
+      if (memory.items.length >= MAX_MEMORY) throw Error('Memory is full (200 items). Delete some first.');
+      memory.items = [...memory.items, item];
+      result = { item, added: true };
+    } else if (change.action === 'update') {
+      const index = memory.items.findIndex((item: any) => item.id === change.id);
+      if (index < 0) throw Error('Memory not found.');
+      if (!valid(change.text)) throw Error('Invalid memory.');
+      memory.items[index] = { ...memory.items[index], text: change.text, updatedAt: change.at };
+      result = { item: memory.items[index] };
+    } else if (change.action === 'delete') {
+      memory.items = memory.items.filter((item: any) => item.id !== change.id);
+      result = { deleted: true };
+    } else if (change.action === 'forget') {
+      // "Forget that…": every item matching the phrase the person gave.
+      const removed = memory.items.filter((item: any) => (change.ids ?? []).includes(item.id));
+      memory.items = memory.items.filter((item: any) => !(change.ids ?? []).includes(item.id));
+      result = { removed: removed.map((item: any) => item.id) };
+    } else if (change.action === 'clear') {
+      memory.items = [];
+      result = { deleted: true };
+    } else if (change.action === 'settings') {
+      memory.settings = { ...memory.settings, ...change.settings };
+      result = { settings: memory.settings };
+    } else throw Error('Invalid memory change.');
+    records.memory = memory;
+    this.state = JSON.stringify(records);
+    return JSON.stringify(result);
   }
   async forgetConversation(id: string): Promise<string> {
     const records = JSON.parse(this.state);
@@ -201,7 +316,8 @@ export class Device extends Actor {
       )
     ) {
       s.queue.push({ ...job, status: "queued" });
-      if(job.kind === "conversation-turn" && s.active?.kind === "profile-adapt")s.active.cancel=true;
+      // Interactive replies stop background learning and rolling summaries.
+      if(job.kind === "conversation-turn" && ["profile-adapt", "chat-summary"].includes(s.active?.kind))s.active.cancel=true;
       this.state = JSON.stringify(s);
       if (job.notBefore > Date.now()) await this.alarm.set(job.notBefore);
     }
@@ -217,8 +333,9 @@ export class Device extends Actor {
         ((j.payload?.fromCsv === true && j.payload.confirmedOperation === 'monthly-sum') || typeof j.payload?.reuseToolId === 'string');
       return confirmedReport === reportOnly && (!j.notBefore || j.notBefore <= Date.now());
     };
-    // A waiting conversation gets the device before an idle model check.
-    let index = s.queue.findIndex(j => !['model-check','profile-adapt'].includes(j.kind) && eligible(j));
+    // A waiting conversation gets the device before an idle model check or
+    // background work (profile learning, rolling chat summaries).
+    let index = s.queue.findIndex(j => !['model-check','profile-adapt','chat-summary'].includes(j.kind) && eligible(j));
     if (index < 0) index = s.queue.findIndex(eligible);
     if (index < 0) return "null";
     const [job] = s.queue.splice(index, 1);

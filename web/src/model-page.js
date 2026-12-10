@@ -59,8 +59,11 @@ export function deleteConfirm(api, model, { onDeleted = () => {}, onCancel = () 
   const note = resuming
     ? 'An earlier delete of this model was interrupted. Finishing it removes the rest of its tuned weights and run files. Anything another model now uses is kept.'
     : 'Deleting removes this model’s tuned weights and run files from this Mac. Base models other models or chats use are kept.';
+  // Only when it applies: the interrupted delete planned to free a base model.
+  const baseNote = resuming && model.deletion?.baseMayBeFreed
+    ? el('p', { class: 'model-delete-note model-delete-base' }, 'Its base model may already be freed, so it could download again if another chat needs it later.') : null;
   const element = el('section', { class: 'model-delete', 'aria-labelledby': title.id, 'data-resume': String(resuming) }, title,
-    el('p', { class: 'model-delete-note' }, note),
+    el('p', { class: 'model-delete-note' }, note), baseNote,
     freed, kept, choice, el('div', { class: 'model-delete-actions' }, confirm, cancel), status);
   let preview = null, busy = false;
   const dropping = () => dropChats.checked === true;
@@ -110,7 +113,10 @@ export function deleteConfirm(api, model, { onDeleted = () => {}, onCancel = () 
  * A model's page: name (inline rename), purpose, base model, status, size on
  * disk, last used, its chats, New chat in this model, Save model and Delete.
  */
-export function modelPage(api, { onOpenChat = () => {}, onNewChat = () => {}, onOpenTool = () => {}, onBack = () => {}, onDeleted = () => {}, onChanged = () => {}, now = () => Date.now() } = {}) {
+export function modelPage(api, { onOpenChat = () => {}, onNewChat = () => {}, onOpenTool = () => {}, onBack = () => {}, onDeleted = () => {}, onChanged = () => {}, now = () => Date.now(),
+  // Memory settings from the companion (features.memory), or null; and the
+  // model's writing style, which lives in its chats' settings.
+  memorySettings = () => null, onWritingStyle = null } = {}) {
   const back = el('button', { type: 'button', class: 'text-button model-page-back', onClick: () => onBack() }, '← Models');
   const heading = el('h1', { id: 'model-page-title', tabindex: '-1' });
   const purpose = el('p', { class: 'model-page-purpose' });
@@ -136,10 +142,18 @@ export function modelPage(api, { onOpenChat = () => {}, onNewChat = () => {}, on
   const noChats = el('p', { class: 'muted' }, 'No chats yet.');
   const confirmSlot = el('div', { class: 'model-page-confirm' });
   const status = el('p', { class: 'model-page-status', role: 'status' });
+  // Personalisation for this model: About you on or off, and its writing style.
+  const aboutYou = el('input', { type: 'checkbox', role: 'switch', id: 'model-page-about-you' });
+  const aboutYouNote = el('small', {}, 'Replies in this model’s chats see your About you notes. Its own notes are always used.');
+  const styleButton = el('button', { type: 'button', class: 'secondary', hidden: true }, 'Writing style');
+  const personal = el('section', { class: 'model-page-section model-page-personal', 'aria-labelledby': 'model-page-personal-title', hidden: true },
+    el('h2', { id: 'model-page-personal-title' }, 'Personalisation'),
+    el('label', { class: 'memory-switch', for: aboutYou.id }, aboutYou, el('span', {}, el('strong', {}, 'Use About you'), aboutYouNote)),
+    el('p', { class: 'muted' }, 'Writing style is saved in this model’s chats. Open one to see or change it.'), styleButton);
   const element = el('article', { class: 'model-page', 'aria-labelledby': heading.id }, back,
     el('header', { class: 'model-page-header' }, icon, el('div', { class: 'model-page-title' }, el('div', { class: 'model-page-name' }, heading, rename), purpose, renameForm)),
     el('div', { class: 'model-page-actions' }, newChat, openTool, save, remove, resume),
-    deletingNote, confirmSlot, runSlot, facts,
+    deletingNote, confirmSlot, runSlot, facts, personal,
     el('section', { class: 'model-page-section', 'aria-labelledby': 'model-page-chats-title' }, el('h2', { id: 'model-page-chats-title' }, 'Chats'), chats, noChats),
     status);
   let model = null, version = 0, busy = false, confirmer = null;
@@ -172,7 +186,24 @@ export function modelPage(api, { onOpenChat = () => {}, onNewChat = () => {}, on
     chats.replaceChildren(...(model.chats || []).map(chat => el('li', {}, el('button', { type: 'button', class: 'model-page-chat', 'data-chat-id': chat.id, onClick: () => onOpenChat(chat.id) },
       el('span', { class: 'model-page-chat-title' }, chat.title), el('small', {}, lastUsedLabel(chat.at, now()))))));
     noChats.hidden = Boolean(model.chats?.length);
+    const memory = memorySettings();
+    personal.hidden = !memory || !canStartChat(model) || deleting;
+    aboutYou.checked = !(memory?.modelsWithoutAboutYou || []).includes(model.id);
+    aboutYou.disabled = busy;
+    styleButton.hidden = !onWritingStyle || !model.chats?.length;
   }
+  aboutYou.addEventListener('change', async () => {
+    if (!model || busy) return;
+    const value = aboutYou.checked;
+    busy = true; render(); status.textContent = 'Saving…';
+    try {
+      await api.patch('/api/memory/settings', { modelId: model.id, useAboutYou: value });
+      status.textContent = value ? 'This model uses About you.' : 'This model no longer uses About you.';
+      onChanged(model);
+    } catch (error) { status.textContent = error.message; aboutYou.checked = !value; }
+    finally { busy = false; render(); aboutYou.focus(); }
+  });
+  styleButton.addEventListener('click', () => { if (model?.chats?.length) onWritingStyle(model); });
   async function show(id, { focus = true } = {}) {
     const stamp = ++version;
     confirmer = null; confirmSlot.replaceChildren(); runSlot.replaceChildren(); renameForm.hidden = true; status.textContent = '';

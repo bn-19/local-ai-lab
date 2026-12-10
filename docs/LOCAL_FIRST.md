@@ -63,3 +63,7 @@ Using the public [UCI Bike Sharing](https://archive.ics.uci.edu/dataset/275/bike
 | Native source updater | Preservation, hash/dependency failures, cancellation and post-transfer rollback passed |
 
 The native update preserved all three existing saved tasks and all nine model files with unchanged sizes/inodes; it paired without a cloud setup prompt and completed the same CSV workflow through the local queue. The updater CLI resource-path regression and rollback checks passed.
+
+## Context and memory stay on this Mac
+
+Pins, rolling chat summaries, About you and model notes, and meaning-based recall vectors are stored only in this account's local actor records and `.local-lab/vectors/`. Summaries and memory proposals run through the same Device queue reservation as replies; summaries run only when no reply is waiting and stop when one arrives. None of this is sent to Relay, Supabase or any hosted service, including when Relay is enabled: Relay messages carry only job and task ids, the job kind and its status (`lib/relay.mjs`), and summary jobs are always queued locally. Meaning-based recall uses a local embedding model only when a reviewed one is installed; it is never downloaded without the normal approval, and this build has no reviewed embedding model yet, so recall uses keywords. Deleting a chat deletes its vectors; deleting the account deletes memory, pins, summaries and vectors.

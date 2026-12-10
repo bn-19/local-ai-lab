@@ -12,7 +12,7 @@ test('saved-task navigation cannot discard Stop before creation acknowledgement'
  globalThis.fetch=async (url,options)=>{let result;
   if(url.endsWith('/api/health'))result={machine:{},models:[],runtimes:{},features:{reusableTools:true,generalConversations:true,salesConversations:true}};
   else if(url.endsWith('/api/state'))result={tasks:[{id:'old',request:'Existing report',status:'ready',dashboard:{kpis:[],charts:[]}}],jobs:[]};
-  // The chat import keeps text columns; the model build reads the same file again with types.
+  // A chat import keeps text columns; a reusable model reads the file once, with types.
   else if(url.endsWith('/api/trends/datasets')){uploads++;result={...dataset,id:'csv-text',columns:dataset.columns.map(c=>({...c,type:'VARCHAR'}))};}
   else if(url.endsWith('/api/datasets')){typedUploads++;result=dataset;}
   else if(url.endsWith('/api/tools/recommend'))result={compatible:true,model:{},setup:{runtimeReady:true,modelCached:true},reasons:[]};
@@ -29,16 +29,19 @@ test('saved-task navigation cannot discard Stop before creation acknowledgement'
   await import('../src/app.js');$('pair-token').value='fixture';$('pair-form').dispatchEvent(new window.Event('submit',{cancelable:true}));await flush();
   assert.equal($('conversation-view').hidden,false);
   const chat=$('conversation-view');
-  // Attach the CSV in the composer: a chip that uploads at once.
-  const input=chat.querySelector('input[aria-label="CSV file"]');
+  // Attach the CSV in the composer: a chip; nothing is uploaded until Send.
+  // The composer's input is the first file input in the conversation view.
+  const input=chat.querySelector('input[type=file]');
+  assert.equal(input.getAttribute('aria-label'),'CSV file');
   Object.defineProperty(input,'files',{configurable:true,value:[{name:'sales.csv',size:111}]});input.dispatchEvent(new window.Event('change'));await flush();
-  assert.equal(uploads,1);assert.equal(chat.querySelector('.file-chip').dataset.state,'ready');
+  assert.equal(uploads,0);assert.equal(typedUploads,0);assert.equal(chat.querySelector('.file-chip').hidden,false);assert.equal(chat.querySelector('.file-chip').dataset.state,'chosen');
   const prompt=chat.querySelector('[aria-label="Your question"]');
   prompt.value='Make me a reusable sales report I can run every week';prompt.dispatchEvent(new window.Event('input'));
   chat.querySelector('form.chat-composer').dispatchEvent(new window.Event('submit',{cancelable:true}));await flush();
   const card=chat.querySelector('.chat-flow .chat-tool-card');
   assert.ok(card,'a repeatable request offers Make this a reusable model in the chat');
-  assert.equal(typedUploads,1,'the attached file is read once more with column types for the model');
+  assert.equal(typedUploads,1,'the attached file is read once, with column types, for the model');
+  assert.equal(uploads,0,'and never as a text-only chat import too');
   assert.equal(card.querySelector('.chat-tool-file').hidden,true,'no second file choice when the attachment can be used');
   assert.match(card.querySelector('h2').textContent,/Make this a reusable model/);
   assert.equal(card.querySelector('input[aria-label="Tool description"]').value,'Make me a reusable sales report I can run every week','the request prefills the description');
