@@ -1,5 +1,4 @@
 import {personalProfiles} from './personal-profiles.js';
-import { chatHistory } from './chat-history.js';
 import { element as el } from './dashboard.js';
 import { chatFactCheck, conversationKind } from './task-routing.js';
 import { chatSettings } from './chat-settings.js';
@@ -258,17 +257,15 @@ export function conversationWorkspace(
     chatSetupOffer = () => null,
     personalChats = () => false,
     onChatSelected = () => {},
+    // The chat list lives in the app sidebar; it receives the same
+    // account-scoped snapshot plus this workspace's pending submissions.
+    onHistory = () => {},
   } = {},
 ) {
   const profiles=personalProfiles(api,{changed:()=>{preview=replay=null;approval=false;controls();}});
   const settings = chatSettings(api, { openChat: record => { open(record); prompt.focus(); }, deleted: () => { reset(); prompt.focus(); } });
   const openingTitle = 'What would you like to work on?';
   const title = el('h1', {}, openingTitle);
-  const fresh = el(
-    'button',
-    { type: 'button', class: 'secondary new-chat' },
-    'New chat',
-  );
   const file = el('input', {
     type: 'file',
     accept: '.csv,text/csv',
@@ -450,8 +447,6 @@ export function conversationWorkspace(
   const element = el('section', {class:'conversation-workspace', 'data-new':'true'}, content);
   const drafts = new Map(), submissions = new Map();
   let workspaceEpoch = 0;
-  const history = chatHistory({newButton:fresh, onOpen:selectChat});
-  element.prepend(history.element);
   let id,
     task,
     dataset,
@@ -541,9 +536,7 @@ export function conversationWorkspace(
     attachment.hidden = Boolean(task || chosen) || !(canUseSalesCsv() || canReviewCsv());
     attachments.hidden = attachment.hidden && original.hidden && autoMode.hidden;
     stop.hidden = !active(job);
-    fresh.hidden = false;
-    fresh.disabled = false;
-    history.update(snapshot, id, [...submissions.values()]);
+    onHistory({snapshot, current: id ?? null, submissions: [...submissions.values()]});
     const searching = kind === 'research';
     if (!task) {
       source.hidden = !searching && kind !== 'trip';
@@ -823,7 +816,8 @@ export function conversationWorkspace(
   }
   function resetWorkspace() {
     workspaceEpoch++; profiles.reset(true); snapshot = undefined; backgroundSetup = undefined;
-    drafts.clear(); submissions.clear(); history.reset();
+    drafts.clear(); submissions.clear();
+    onHistory({snapshot: undefined, current: null, submissions: [], reset: true});
     for (const button of guideButtons.values()) button.remove();
     guideButtons.clear(); reset();
   }
@@ -832,7 +826,6 @@ export function conversationWorkspace(
     const picked = { id: task.writingStyle.id || task.id, kind: task.recipeKind, label: task.writingStyle.text.slice(0,80) };
     reset(); selectedGuide = picked; controls(); prompt.focus();
   });
-  fresh.addEventListener('click', newChat);
   file.addEventListener('change', () => {
     dataset = replay = null;
     approval = false;
@@ -1023,7 +1016,7 @@ export function conversationWorkspace(
     }
   });
   controls();
-  return { element, content, reset:resetWorkspace, newChat, observe, open, refreshCapabilities: controls };
+  return { element, content, reset:resetWorkspace, newChat, selectChat, observe, open, refreshCapabilities: controls, current: () => id ?? null };
 }
 
 export { conversationWorkspace as salesConversation };

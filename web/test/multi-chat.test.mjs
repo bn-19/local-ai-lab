@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {parseHTML} from 'linkedom';
 import {conversationWorkspace} from '../src/conversation.js';
+import {chatSidebar} from '../src/sidebar.js';
 const tick = () => new Promise(resolve=>setImmediate(resolve));
 function fixture(t, post) {
   const {window,document}=parseHTML('<html><body></body></html>');
@@ -11,12 +12,14 @@ function fixture(t, post) {
   const calls=[];
   const api={get:async path=>path.includes('/setup')?{modelCached:true,runtimeReady:true}:state,
     post:async(path,body)=>{calls.push({path,body});return post?post(path,body):{jobId:'job-'+calls.length};}};
-  const chat=conversationWorkspace(api,{canChat:()=>true,personalChats:()=>true});
-  document.body.append(chat.element);
+  // The chat list lives in the app sidebar, fed by the workspace.
+  const sidebar=chatSidebar({onOpenChat:id=>chat.selectChat(id),onNewChat:()=>chat.newChat()});
+  const chat=conversationWorkspace(api,{canChat:()=>true,personalChats:()=>true,onHistory:sidebar.update});
+  document.body.append(sidebar.element,chat.element);
   const field=chat.element.querySelector('[aria-label="Your question"]');
-  return {chat,calls,field,document,window,
+  return {chat,sidebar,calls,field,document,window,
     observe(value){state=value;chat.observe(value);},
-    row(id){return chat.element.querySelector(`[data-chat-id="${id}"]`);},
+    row(id){return sidebar.element.querySelector(`[data-chat-id="${id}"]`);},
     async send(text){field.value=text;field.dispatchEvent(new window.Event('input'));chat.element.querySelector('form').dispatchEvent(new window.Event('submit',{cancelable:true}));await tick();}};
 }
 const record=(id,request,turns=[])=>({id,request,kind:'conversation',recipeKind:'general',createdAt:1,useModelMemory:false,model:{id:'same-cache'},prepared:{evidence:{total:0,checks:[]}},turns});
@@ -28,8 +31,8 @@ test('switching chats routes replies and per-chat queue state, preserves drafts 
  f.observe({tasks:[a,b,record('c','Gamma'),record('d','Delta',[turn('d1','Delta','needle <script>private</script>')])],jobs:[job('ja','a','running','Alpha','a1')]});
  f.row('a').click();
  assert.match(f.row('a').textContent,/Replying/);
- assert.equal(f.chat.element.querySelector('.new-chat').disabled,false);
- f.chat.element.querySelector('.new-chat').click();
+ assert.equal(f.sidebar.element.querySelector('.new-chat').disabled,false);
+ f.sidebar.element.querySelector('.new-chat').click();
  assert.equal(f.chat.element.querySelector('.chat-answer'),null);
  f.row('b').click();f.field.value='Unsent beta draft';
  f.row('a').click();f.row('b').click();assert.equal(f.field.value,'Unsent beta draft');
@@ -39,13 +42,13 @@ test('switching chats routes replies and per-chat queue state, preserves drafts 
  assert.match(f.row('a').textContent,/Saved/);assert.match(f.row('b').textContent,/Queued/);
  f.row('a').click();assert.match(f.chat.element.querySelector('.chat-answer').textContent,/Only A reply/);
  f.observe({tasks:[completed,b,record('c','Gamma'),record('d','Delta',[turn('d1','Delta','needle <script>private</script>')])],jobs:[]});
- const search=f.chat.element.querySelector('[aria-label="Search chats"]');
+ const search=f.sidebar.element.querySelector('[aria-label="Search chats"]');
  search.value='NEEDLE';search.dispatchEvent(new f.window.Event('input'));
- assert.equal(f.chat.element.querySelectorAll('[data-chat-id]').length,1);assert.ok(f.row('d'));
- assert.equal(f.chat.element.querySelector('script'),null);
+ assert.equal(f.sidebar.element.querySelectorAll('[data-chat-id]').length,1);assert.ok(f.row('d'));
+ assert.equal(f.sidebar.element.querySelector('script'),null);assert.equal(f.chat.element.querySelector('[data-chat-id]'),null,'one chat list only');
  const old=f.row('d');f.chat.observe({tasks:[record('d','Delta',[turn('d1','Delta','needle')])],jobs:[]});assert.equal(f.row('d'),old);
- search.value='absent';search.dispatchEvent(new f.window.Event('input'));assert.match(f.chat.element.querySelector('.chat-history-empty').textContent,/No chats/);
- f.chat.reset();assert.equal(search.value,'');assert.equal(f.chat.element.querySelectorAll('[data-chat-id]').length,0);
+ search.value='absent';search.dispatchEvent(new f.window.Event('input'));assert.match(f.sidebar.element.querySelector('.sidebar-empty').textContent,/No chats/);
+ f.chat.reset();assert.equal(search.value,'');assert.equal(f.sidebar.element.querySelectorAll('[data-chat-id]').length,0);
 });
 
 test('a delayed acknowledgement remains attached to its chat while a fresh private chat is submitted',async t=>{
@@ -67,7 +70,7 @@ test('a delayed acknowledgement remains attached to its chat while a fresh priva
 test('disconnect clears history and ignores a late submission response',async t=>{
  let done;const f=fixture(t,()=>new Promise(r=>done=r));await f.send('Synthetic private request');
  f.chat.reset();done({jobId:'old'});await tick();await tick();
- assert.equal(f.chat.element.querySelectorAll('[data-chat-id]').length,0);
+ assert.equal(f.sidebar.element.querySelectorAll('[data-chat-id]').length,0);
  assert.equal(f.field.value,'');assert.equal(f.chat.element.querySelector('.chat-answer'),null);
 });
 

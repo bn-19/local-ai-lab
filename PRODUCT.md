@@ -25,7 +25,7 @@ In a general conversation, choose **Check installed models** to queue a comparis
 
 For quarterly product sales, a person attaches a sales CSV and asks which product sold the most last quarter. The Mac prepares a pinned local model and compares its original and tuned weights on ten held-out questions about ranking, comparisons and unsupported requests. A candidate must pass every check before the first answer. DuckDB calculates net units from the file. A follow-up can compare the same leaders with the preceding calendar quarter.
 
-A monthly reporting question entered with a new CSV opens the monthly definition for review. The person can save the confirmed rules and apply them to subsequent exports from Tools & tasks.
+A monthly reporting question entered with a new CSV opens the monthly definition for review. The person can save the confirmed rules and apply them to subsequent exports from Models (or More › Tools & tasks).
 
 The quarterly workflow uses a predefined model and evaluation set. General weight tuning uses user-provided reference answers. Broader model discovery and evaluation of open-ended quality remain future work. Picture conversations select a pinned Stable Diffusion 1.5 checkpoint on compatible Macs. Before the first picture, Local Lab checks generation and editing on a separate example. A follow-up uses the preceding saved picture and scene description.
 

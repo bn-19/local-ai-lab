@@ -93,3 +93,22 @@ export function monitorView(state, now=Date.now(), rates={input:0.25,output:2}) 
   const cost=measured.length&&validRates?measured.reduce((sum,j)=>sum+(j.usage.inputTokens*rates.input+j.usage.outputTokens*rates.output)/1e6,0):null;
   return {job,steps,elapsed,eta,cost,covered:measured.length,total:relevant.length,history:jobs.slice(0,8)};
 }
+
+// The device queue as the Mac status chip shows it: actual saved jobs only.
+const JOB_LABELS = {
+  'conversation-turn':'Chat reply', 'chat-setup':'Preparing chat', 'model-check':'Model checks', 'install':'Model download',
+  'tool-build':'Creating a tool', 'tool-run':'Running a tool', 'tool-calculate':'Calculating a report', 'profile-adapt':'Tuning a personal model',
+  'trend-plan':'Reading a CSV', 'trend-calculate':'Monthly report', 'document':'Reading a document', 'text':'Local answer', 'plan':'Planning a task',
+};
+export function queueSummary(state = {}) {
+  const live = list(state?.jobs).filter(job => job && ['running','queued'].includes(job.status))
+    .sort((a,b) => (a.status === b.status ? 0 : a.status === 'running' ? -1 : 1) || (a.createdAt||0) - (b.createdAt||0));
+  const running = live.filter(job => job.status === 'running').length;
+  const queued = live.length - running;
+  const parts = [];
+  if (running) parts.push(`${running} ${running === 1 ? 'job' : 'jobs'} running`);
+  if (queued) parts.push(`${queued} waiting`);
+  return {running, queued, label: parts.join(' · '),
+    jobs: live.slice(0, 6).map(job => ({id: job.id, label: text(job.stage).slice(0, 120) || JOB_LABELS[job.kind] || 'Local job', status: job.status})),
+    more: Math.max(0, live.length - 6)};
+}

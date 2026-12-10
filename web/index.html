@@ -10,16 +10,31 @@
 </head>
 <body>
 <a class="skip" href="#main">Skip to workspace</a>
-<div class="shell">
-  <aside class="rail">
-    <a class="brand" href="./" aria-label="Local Lab home"><img src="./favicon.svg" width="34" height="34" alt=""><span>Local Lab</span></a>
-    <nav aria-label="Workspace"><button class="nav" id="conversation-nav" data-view="conversation" hidden><svg class="nav-icon" viewBox="0 0 22 22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M4 3.5h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-8l-6 4v-4a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2z"/></svg> Conversation</button><button class="nav" data-view="workspace"><svg class="nav-icon" viewBox="0 0 22 22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"><rect x="3" y="3" width="6" height="6" rx="1"/><rect x="13" y="3" width="6" height="6" rx="1"/><rect x="3" y="13" width="6" height="6" rx="1"/><rect x="13" y="13" width="6" height="6" rx="1"/></svg> Create a tool</button><button class="nav" id="trends-nav" data-view="trends" hidden><svg class="nav-icon" viewBox="0 0 22 22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4v14h16M6 14l4-5 3 2 5-6"/></svg> CSV trends</button><button class="nav" data-view="saved"><svg class="nav-icon" viewBox="0 0 22 22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"><path d="M5 3h12v17l-6-4-6 4z"/></svg> Tools & tasks <span id="saved-count" class="count">0</span></button><button class="nav" data-view="activity"><svg class="nav-icon" viewBox="0 0 22 22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"><path d="M2 12h4l3-8 4 16 3-8h4"/></svg> Activity</button></nav>
-    <div class="rail-bottom">
-      <button type="button" id="account-link" class="device-link" hidden>Account &amp; storage</button>
-      <button type="button" id="connection-link" class="device-link">
-        <span class="device-text"><strong id="connection-badge">Connect your Mac</strong><small id="rail-device" hidden></small></span>
-        <span class="device-chevron" aria-hidden="true">›</span>
-      </button>
+<div class="shell" data-sidebar="open">
+  <button type="button" id="sidebar-toggle" class="sidebar-toggle" aria-controls="sidebar" aria-expanded="true" aria-label="Close sidebar"><svg viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><rect x="2.75" y="3.75" width="14.5" height="12.5" rx="2.5"/><path d="M7.75 3.75v12.5"/></svg></button>
+  <div id="sidebar-backdrop" class="sidebar-backdrop" hidden></div>
+  <aside id="sidebar" class="sidebar" aria-label="Sidebar">
+    <div class="sidebar-top"><a class="brand" href="./" aria-label="Local Lab home"><img src="./favicon.svg" width="26" height="26" alt=""><span>Local Lab</span></a></div>
+    <div id="sidebar-slot" class="sidebar-slot"></div>
+    <nav class="sidebar-more" aria-label="More">
+      <details id="more-menu"><summary class="sidebar-item"><svg class="sidebar-icon" viewBox="0 0 20 20" aria-hidden="true" fill="currentColor"><circle cx="5" cy="10" r="1.3"/><circle cx="10" cy="10" r="1.3"/><circle cx="15" cy="10" r="1.3"/></svg><span>More</span></summary>
+        <div class="sidebar-more-items">
+          <button type="button" class="sidebar-item" data-view="workspace">Create a tool</button>
+          <button type="button" class="sidebar-item" id="trends-nav" data-view="trends" hidden>CSV trends</button>
+          <button type="button" class="sidebar-item" data-view="saved">Tools &amp; tasks <span id="saved-count" class="count">0</span></button>
+          <button type="button" class="sidebar-item" data-view="activity">Activity</button>
+        </div>
+      </details>
+    </nav>
+    <div class="sidebar-footer">
+      <button type="button" id="account-link" class="sidebar-item sidebar-account" data-initial="" aria-haspopup="dialog">Settings</button>
+      <div class="mac-status-wrap">
+        <button type="button" id="mac-status" class="mac-status" aria-controls="mac-popover" aria-expanded="false">
+          <span class="status-dot" aria-hidden="true"></span>
+          <span class="mac-status-text"><strong id="connection-badge">Connect your Mac</strong><small id="mac-jobs" hidden></small></span>
+        </button>
+        <div id="mac-popover" class="mac-popover" role="dialog" aria-labelledby="mac-popover-title" hidden></div>
+      </div>
     </div>
   </aside>
   <div class="body">
@@ -52,6 +67,7 @@
       <section id="account-view" hidden></section>
       <section id="conversation-view" hidden></section>
       <section id="trends-view" hidden></section>
+      <section id="models-view" hidden aria-labelledby="models-heading"></section>
       <section id="saved-view" hidden><h1>Your tools & tasks</h1><div id="saved-list"></div></section>
       <section id="activity-view" hidden><h1>Activity</h1><div id="monitor-panel"></div></section>
       <section id="connection-view" hidden>
@@ -76,11 +92,55 @@
           </section>
         </div>
         </details>
-        <div id="connection-actions" class="connection-actions" hidden><button class="secondary" id="retry-connection">Check connection</button><button class="secondary" id="disconnect">Disconnect</button></div>
-        <p id="connection-detail" role="status" hidden></p>
       </section>
     </main>
   </div>
 </div>
+<dialog id="settings-dialog" class="settings-dialog" aria-labelledby="settings-title">
+  <div class="settings-frame">
+    <header class="settings-header"><h2 id="settings-title">Settings</h2><button type="button" class="icon-button settings-close" aria-label="Close settings"><svg viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M5 5l10 10M15 5 5 15"/></svg></button></header>
+    <div class="settings-body">
+      <div class="settings-tabs" role="tablist" aria-label="Settings sections" aria-orientation="vertical">
+        <button type="button" role="tab" id="settings-tab-general" data-tab="general" aria-controls="settings-panel-general" aria-selected="true">General</button>
+        <button type="button" role="tab" id="settings-tab-personalisation" data-tab="personalisation" aria-controls="settings-panel-personalisation" aria-selected="false" tabindex="-1">Personalisation</button>
+        <button type="button" role="tab" id="settings-tab-account" data-tab="account" aria-controls="settings-panel-account" aria-selected="false" tabindex="-1">Account</button>
+        <button type="button" role="tab" id="settings-tab-mac" data-tab="mac" aria-controls="settings-panel-mac" aria-selected="false" tabindex="-1">This Mac</button>
+      </div>
+      <section class="settings-panel" role="tabpanel" id="settings-panel-general" aria-labelledby="settings-tab-general">
+        <h3>General</h3>
+        <fieldset class="settings-row appearance-choice"><legend>Appearance</legend>
+          <div class="segmented">
+            <label><input type="radio" name="appearance" value="system" checked><span>System</span></label>
+            <label><input type="radio" name="appearance" value="light"><span>Light</span></label>
+            <label><input type="radio" name="appearance" value="dark"><span>Dark</span></label>
+          </div>
+          <p class="settings-note">System follows your Mac’s light or dark appearance.</p>
+        </fieldset>
+      </section>
+      <section class="settings-panel" role="tabpanel" id="settings-panel-personalisation" aria-labelledby="settings-tab-personalisation" hidden>
+        <h3>Personalisation</h3>
+        <div class="settings-row"><div><strong>Writing style and model memory</strong><p class="settings-note">Each chat keeps its own writing style, saved writing guides and model memory. Open a chat, then use Chat settings below it.</p></div><button type="button" class="secondary" id="settings-open-chat-settings">Open chat settings</button></div>
+        <div class="settings-row"><div><strong>Personal profiles</strong><p class="settings-note">Choose a profile when you start a new chat. Profiles appear under Models.</p></div></div>
+      </section>
+      <section class="settings-panel" role="tabpanel" id="settings-panel-account" aria-labelledby="settings-tab-account" hidden>
+        <h3>Account</h3>
+        <p id="settings-account-note" class="settings-note">Connect your Mac to manage your local account.</p>
+        <div id="settings-account"></div>
+      </section>
+      <section class="settings-panel" role="tabpanel" id="settings-panel-mac" aria-labelledby="settings-tab-mac" hidden>
+        <h3>This Mac</h3>
+        <dl class="settings-facts">
+          <dt>Connection</dt><dd id="settings-mac-connection">Not connected</dd>
+          <dt>Mac</dt><dd id="settings-mac-machine">Not reported</dd>
+          <dt>Device queue</dt><dd id="settings-mac-queue">Nothing running</dd>
+          <dt>Where work runs</dt><dd>Files, chats and model output stay on your Mac. Relay is optional and off unless you enable it.</dd>
+        </dl>
+        <p id="connection-detail" class="settings-note" role="status" hidden></p>
+        <div id="connection-actions" class="connection-actions" hidden><button type="button" class="secondary" id="retry-connection">Check connection</button><button type="button" class="secondary" id="disconnect">Disconnect</button></div>
+        <button type="button" class="primary" id="settings-connect" hidden>Connect your Mac</button>
+      </section>
+    </div>
+  </div>
+</dialog>
 <noscript><p>Enable JavaScript to use Local Lab.</p></noscript>
 </body></html>

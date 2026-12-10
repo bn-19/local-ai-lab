@@ -1,7 +1,7 @@
 /*
  * Liquid Glass layer. Loaded after styles.css and only restyles surfaces:
  * no layout, copy or state changes. Glass is reserved for chrome that floats
- * over the work (navigation rail, composer, notices, open settings). Content
+ * over the work (the sidebar, composer, notices, open settings). Content
  * panels, results and controls sit on solid surfaces with hairline edges.
  * No coloured glows, sheens or ambient gradients: the material reads through
  * one top rim, a soft neutral shadow and a light blur.
@@ -10,7 +10,7 @@
  * which WebKit does not expose as a media query) and
  * prefers-contrast: more all return to opaque surfaces.
  */
-:root {
+:where(:root) {
   --glass-tint: rgba(255, 255, 255, .74);
   --glass-tint-strong: rgba(255, 255, 255, .88);
   --glass-tint-quiet: rgba(255, 255, 255, .5);
@@ -23,10 +23,10 @@
   --selected-fill: color-mix(in srgb, var(--accent) 10%, var(--surface));
   --radius-panel: 22px;
   --radius-control: 999px;
-  --rail-inset: 12px;
+  --sidebar-inset: 10px;
 }
 @media (prefers-color-scheme: dark) {
-  :root {
+  :where(:root:not([data-appearance=light])) {
     --glass-tint: rgba(32, 38, 45, .74);
     --glass-tint-strong: rgba(36, 43, 50, .88);
     --glass-tint-quiet: rgba(48, 58, 68, .4);
@@ -37,16 +37,23 @@
     --selected-fill: color-mix(in srgb, var(--accent) 14%, var(--surface));
   }
 }
+:where(:root[data-appearance=dark]) {
+  --glass-tint: rgba(32, 38, 45, .74);
+  --glass-tint-strong: rgba(36, 43, 50, .88);
+  --glass-tint-quiet: rgba(48, 58, 68, .4);
+  --glass-rim: rgba(255, 255, 255, .07);
+  --glass-edge: rgba(255, 255, 255, .08);
+  --glass-shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 10px 28px -14px rgba(0, 0, 0, .5);
+  --control-shadow: none;
+  --selected-fill: color-mix(in srgb, var(--accent) 14%, var(--surface));
+}
 
 html, body { background: var(--bg); }
 body { min-height: 100vh; }
 
-/* Glass: chrome that floats over the work. */
-.rail,
-.chat-composer,
-#notice,
-.chat-settings[open],
-#dashboard .followup {
+/* Glass: only the sidebar and the composer float over the work. */
+.sidebar,
+.chat-composer {
   background: var(--glass-tint);
   -webkit-backdrop-filter: var(--glass-blur);
   backdrop-filter: var(--glass-blur);
@@ -54,8 +61,10 @@ body { min-height: 100vh; }
   box-shadow: var(--glass-specular), var(--glass-shadow);
 }
 
-/* Solid: panels that hold the work itself. */
-.chat-history,
+/* Solid: panels that hold the work itself, and other floating chrome. */
+#notice,
+.chat-settings[open],
+#dashboard .followup,
 .job-panel,
 .live-activity,
 .build-status-shell,
@@ -74,23 +83,7 @@ body { min-height: 100vh; }
   box-shadow: none;
 }
 
-/* Navigation floats as a glass sheet above the canvas. */
-.shell { grid-template-columns: calc(208px + var(--rail-inset)) minmax(0, 1fr); }
-.rail {
-  position: sticky;
-  top: var(--rail-inset);
-  height: calc(100vh - 2 * var(--rail-inset));
-  margin: var(--rail-inset) 0 var(--rail-inset) var(--rail-inset);
-  border-radius: var(--radius-panel);
-  overflow-y: auto;
-}
-.nav { border-radius: 12px; transition: background-color .18s ease, color .18s ease; }
-.nav:hover { background: var(--glass-tint-quiet); color: var(--ink); }
-.nav.active { background: var(--selected-fill); color: var(--accent); }
-.rail-bottom { border-top-color: var(--glass-edge); }
-.device-link { border-radius: 14px; }
-.device-link:hover { background: var(--glass-tint-quiet); }
-.device-link.connected::before { box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 18%, transparent); }
+/* The sidebar floats as a glass sheet above the canvas; its layout and 16px radius are in styles.css. */
 
 /* Controls: solid capsules. */
 button, .button {
@@ -110,8 +103,8 @@ button.primary, .button.primary {
 button.primary:hover, .button.primary:hover { border-color: var(--accent-hover); background: var(--accent-hover); }
 .text-button, .text-button:hover, .text-button:active,
 .recent-work-link, .recent-work-link:hover { background: transparent; box-shadow: none; transform: none; }
-.nav, .device-link { box-shadow: none; border: 0; }
-.nav:not(.active):not(:hover), .device-link:not(:hover) { background: transparent; }
+.sidebar-item, .sidebar-disclosure, .sidebar-heading, .mac-status, .sidebar-toggle { box-shadow: none; border: 0; }
+.sidebar-item:not(:hover):not([aria-current]), .sidebar-disclosure:not(:hover), .sidebar-heading:not(:hover):not([aria-current]), .mac-status:not(:hover):not([aria-expanded=true]) { background: transparent; }
 .chat-starters button { border-radius: var(--radius-control); background: var(--glass-tint-quiet); box-shadow: none; }
 .chat-starters button:hover { background: var(--surface); }
 
@@ -135,7 +128,6 @@ input::file-selector-button { border-radius: var(--radius-control); background: 
 .chat-composer > textarea:focus-visible { outline: 0; }
 .chat-composer > textarea { background: transparent; box-shadow: none; }
 .chat-file { border-radius: var(--radius-control); border-color: var(--glass-edge); background: var(--glass-tint-quiet); }
-.chat-history { border-radius: var(--radius-panel); }
 .conversation-workspace .chat-question {
   border-radius: 18px 18px 6px 18px;
   background: var(--selected-fill);
@@ -160,10 +152,6 @@ input::file-selector-button { border-radius: var(--radius-control); background: 
 /* Conversation results. */
 article[data-answer=draft] .chat-answer, .research-citation, .trip-day { background: var(--surface); border-color: var(--glass-edge); box-shadow: none; }
 .chat-source:not([hidden]) { background: var(--surface); box-shadow: none; }
-.chat-history-list button:hover { background: var(--glass-tint-quiet); }
-.chat-history-list button[aria-current=page] { background: var(--selected-fill); box-shadow: none; }
-.chat-history-list button:not([aria-current]) { box-shadow: none; }
-.chat-history-list button:not([aria-current]):not(:hover) { background: transparent; }
 
 /* Readable content: charts and tables keep solid ink. */
 .chart svg text { fill: var(--muted); }
@@ -179,9 +167,8 @@ a:not(.button):hover { color: var(--accent-hover); }
 .account-workspace .task-row h3 { margin: 0; }
 .account-workspace .task-row p { margin: 0; font-size: 13px; color: var(--muted); }
 .account-workspace .task-row button { justify-self: start; margin-top: 6px; }
-#protect-chats { grid-column: 2; width: 100%; max-width: 740px; margin-inline: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; padding: 14px 16px 14px 20px; border: 1px solid var(--glass-edge); border-radius: var(--radius-panel); background: var(--surface); box-shadow: none; }
+#protect-chats { width: 100%; max-width: 740px; margin-inline: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; padding: 14px 16px 14px 20px; border: 1px solid var(--glass-edge); border-radius: var(--radius-panel); background: var(--surface); box-shadow: none; }
 #protect-chats p { margin: 0; flex: 1 1 260px; }
-@media (max-width: 800px) { #protect-chats { grid-column: 1; } }
 .trend-workspace .file-choice { border-radius: var(--radius-control); padding: 6px 16px; border-color: var(--glass-edge); background: var(--surface); box-shadow: var(--control-shadow); }
 
 /* Accessibility and capability fallbacks. */
@@ -198,11 +185,5 @@ a:not(.button):hover { color: var(--accent-hover); }
   :root { --glass-tint: var(--surface); --glass-tint-strong: var(--surface); --glass-tint-quiet: var(--rail); --glass-edge: var(--control-line); }
 }
 @media (prefers-reduced-motion: reduce) {
-  button, .button, .nav, .chat-composer { transition: none; }
-}
-@media (max-width: 1050px) {
-  .shell { grid-template-columns: calc(190px + var(--rail-inset)) minmax(0, 1fr); }
-}
-@media (max-width: 720px) {
-  .rail { position: static; height: auto; margin: var(--rail-inset); }
+  button, .button, .sidebar-item, .chat-composer { transition: none; }
 }

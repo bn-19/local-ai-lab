@@ -6,7 +6,7 @@ A person brings a question, a draft, an idea or a file. Follow the Mac’s light
 
 ## Layout
 
-A compact navigation rail holds destinations and the local connection. The connected app opens to Conversation when supported. The composer accepts an ordinary text request. Show shortcuts for the workflows the connected companion supports, and make task-specific inputs available when needed. Recent work reopens conversations, documents and reports. A saved monthly report can be reused directly with another CSV.
+The app uses the chat-app shell described under App shell. Once paired, it opens to a new chat when the companion supports conversations. The composer accepts an ordinary text request. Show shortcuts for the workflows the connected companion supports, and make task-specific inputs available when needed. Recent work reopens conversations, documents and reports. A saved monthly report can be reused directly with another CSV.
 
 For a monthly report, show the source filename and question, then group the mapping into Dates and Measure. Put the actual download status and Stop near the top. A person can confirm the CSV columns during setup. Preserve their edits when model suggestions arrive. Above the exact monthly table, show the report period, total, included row count, chart and save action. A missing month stays a gap. Default a reusable tool to dates from the next CSV and offer a fixed range under Reuse settings.
 
@@ -16,9 +16,27 @@ Create immediately replaces setup in place with current on-device progress and a
 
 Ready leads to Open saved tool. Stopped, interrupted, failed and disconnected states explain the safe next step. An unknown creation acknowledgement must lead to checking saved tasks rather than an automatic duplicate request. A saved tool puts Ask your saved tool and its latest answer first. Diagnostic Activity is secondary. Use the actual native Mac viewport as the layout baseline.
 
+## App shell
+
+A sidebar on the left, the work on the right, like ChatGPT and Claude.
+
+- **Top:** the Local Lab mark, **New chat**, and **Search**, which filters chat titles and saved turns in both lists.
+- **Models:** each model the person has, expandable to show its chats, then **+ New model**. The heading opens the Models page. Until the companion stores model records, a model is a saved reusable tool, a saved monthly CSV report, a personal profile, or the chats that share one exact tuned adapter (`web/src/models-index.js`). Chats in a model are not repeated under Recent.
+- **Recent chats:** quick chats grouped by local calendar day as Today, Yesterday, Previous 7 days and Older. Empty groups are omitted.
+- **More:** Create a tool, CSV trends, Tools & tasks and Activity stay reachable here until later phases fold them into chats and models.
+- **Footer:** the account button, which opens Settings and shows the account initial when signed in, and the **Mac status chip**: a dot, "On this Mac" and the live device queue ("1 job running · 2 waiting", otherwise the Mac's chip name). Unpaired, the chip opens pairing. Paired, it opens a small popover with the running and waiting jobs, **Full activity log** and **Mac settings**.
+
+Rows are 34px with 14px text and 12px section labels. Hover is a subtle ink fill; the current chat, model or view gets a quiet accent tint, a heavier weight and `aria-current="page"`. A chat's status shows beside its title only while it is sending, queued, replying or needs attention.
+
+On desktop, a toggle button (`aria-expanded`, `aria-controls="sidebar"`) collapses the sidebar; the choice is saved in `localStorage`. At 800px and below the sidebar is a slide-over with a dimmed backdrop. It is closed by default and closes on Escape, a backdrop click or any navigation, returning focus to the toggle. A closed sidebar is `inert`.
+
+**Models page:** one solid card per model with its name, kind, plain description, last used and number of chats, plus one action (Open tool, Use report or Open latest chat). With no models, a short empty state explains what a model is and offers Create a tool and Monthly CSV report.
+
+**Settings** is a native modal `<dialog>` with vertical tabs (General, Personalisation, Account, This Mac) that follow the ARIA tabs pattern. Focus stays inside, Escape or a backdrop click closes it, and focus returns to the control that opened it. General holds Appearance (System, Light or Dark), applied as `data-appearance` on `<html>`. Personalisation points to the per-chat writing style and memory controls. Account hosts the local account workspace; when sign-in is required, the account page takes over the main view instead. This Mac shows the connection, the Mac, the device queue, Check connection and Disconnect. On phones, the dialog fills the screen and its tabs scroll in a row.
+
 ## Color tokens
 
-Use the paired system-appearance tokens in `web/src/styles.css`. Light mode uses a near-white canvas and steel blue actions. Dark mode uses charcoal surfaces and a pale blue accent. Amber is reserved for caution. Text and native controls adapt along with the window.
+Use the paired appearance tokens in `web/src/styles.css`. They follow the system unless Settings pins Light or Dark through `data-appearance`; token rules use `:where()` so the accessibility fallbacks below always win. Light mode uses a near-white canvas and steel blue actions. Dark mode uses charcoal surfaces and a pale blue accent. Amber is reserved for caution. Text and native controls adapt along with the window.
 
 ## Appllama design references
 
@@ -39,15 +57,15 @@ The monthly report uses the dashboard's chart language: rounded axis steps, a so
 
 ## Conversation
 
-A calm reading column: the person's message is a tinted bubble on the right; each reply starts with the small Local Lab mark and reads as 16 px text up to 66 characters wide. The header carries a pill naming where the chat runs. Results that are objects get their own surface: an email draft is a sheet, each research source is a card, each trip day is a card with a route down its stops, and pictures sit on a soft shadow. On phones the chat list becomes one swipeable row so the conversation starts near the top.
+A calm reading column: the person's message is a tinted bubble on the right; each reply starts with the small Local Lab mark and reads as 16 px text up to 66 characters wide. The header carries a pill naming where the chat runs. Results that are objects get their own surface: an email draft is a sheet, each research source is a card, each trip day is a card with a route down its stops, and pictures sit on a soft shadow. The chat list lives only in the sidebar.
 
 ## Liquid Glass material
 
-`web/src/liquid-glass.css` layers a translucent material over the base tokens, reserved for chrome that floats over the work: the navigation rail (an inset sheet), the composer, notices, open chat settings and the dashboard follow-up field. The material is a lightly blurred tint with one top rim and a soft neutral shadow. Panels that hold the work (activity, charts, reports, saved tools, results) are solid surfaces with hairline edges and no shadow; controls are solid capsules; selection is a quiet accent tint. No coloured glows, sheens or ambient gradients behind the canvas. Glass never animates on its own. Reduced transparency, increased contrast and browsers without `backdrop-filter` fall back to opaque surfaces. WebKit does not report the macOS Reduce transparency setting to the page, so the Mac app sets `data-reduce-transparency` on the root element at load and whenever the setting changes; the stylesheet treats it like the media query. Buttons respond to press with a colour change only, no scaling.
+`web/src/liquid-glass.css` layers a translucent material over the base tokens, reserved for the two pieces of chrome that float over the work: the sidebar (an inset sheet) and the composer. Notices, open chat settings, the follow-up field, popovers and the settings dialog are solid. The material is a lightly blurred tint with one top rim and a soft neutral shadow. Panels that hold the work (activity, charts, reports, saved tools, results) are solid surfaces with hairline edges and no shadow; controls are solid capsules; selection is a quiet accent tint. No coloured glows, sheens or ambient gradients behind the canvas. Glass never animates on its own. Reduced transparency, increased contrast and browsers without `backdrop-filter` fall back to opaque surfaces. WebKit does not report the macOS Reduce transparency setting to the page, so the Mac app sets `data-reduce-transparency` on the root element at load and whenever the setting changes; the stylesheet treats it like the media query. Buttons respond to press with a colour change only, no scaling.
 
 ## Typography and shape
 
-System sans-serif with 14–16 px body text, 12 px labels (11 px only for uppercase eyebrows and chart axis text) and a 32 px main heading. Medium-weight labels, tabular numerals for measured values, 22 px panel radii, capsule controls and thin translucent borders. No external fonts or remote assets.
+System sans-serif with 14–16 px body text, 12 px labels (11 px only for uppercase eyebrows and chart axis text) and a 32 px main heading. Medium-weight labels, tabular numerals for measured values, 16 px radii for cards, the sidebar and dialogs, 22 px for larger work panels, capsule controls and hairline borders. The sidebar uses 14 px items and 12 px section labels. No external fonts or remote assets.
 
 ## States and copy
 

@@ -110,13 +110,16 @@ test('a general-only companion opens to Conversation and resumes work across tas
     document.getElementById('pair-form').dispatchEvent(new window.Event('submit',{cancelable:true})); await flush();
     const page=document.getElementById('conversation-view');
     assert.equal(page.hidden,false);
-    assert.equal(document.getElementById('conversation-nav').hidden,false);
+    assert.equal(document.getElementById('new-chat').hidden,false);
+    assert.equal(page.querySelector('[data-chat-id]'),null,'the chat list lives in the sidebar only');
     assert.deepEqual([...page.querySelectorAll('.chat-starters button')].filter(b=>!b.hidden).map(b=>b.textContent),['Brainstorm ideas']);
     assert.equal(page.querySelector('.chat-file').hidden,true);
     const rows=[...page.querySelectorAll('.recent-work-link')];
     assert.deepEqual(rows.map(b=>b.querySelector('strong').textContent),['Monthly hours']);
-    assert.equal(page.querySelector('.chat-history-title').textContent,'Plan a workshop');
-    page.querySelector('[data-chat-id]').click(); await flush();
+    const sidebar=document.getElementById('sidebar');
+    assert.equal(sidebar.querySelector('.sidebar-chat-title').textContent,'Plan a workshop');
+    sidebar.querySelector('[data-chat-id]').click(); await flush();
+    assert.equal(sidebar.querySelector('[data-chat-id]').getAttribute('aria-current'),'page');
     assert.match(page.querySelector('.chat-answer').textContent,/introductions/);
   } finally { document.getElementById('disconnect').click(); }
 });

@@ -28,7 +28,7 @@ Native offline development mode allows loopback and blocks external connections.
 
 After a successful calculation, choose **Save as reusable tool**. The saved tool keeps the confirmed columns, date format, measure label, negative-value policy and exact exclusion rules. By default each new CSV supplies its own month range; choose **Keep this result’s date range** to reuse an exact window instead.
 
-From **Tools & tasks**, select **Use tool**, then choose a new CSV. Required headers must match exactly; additional columns and a different column order are fine. The app reports missing headers before running and does not guess a replacement. Run the saved tool to calculate a new saved result on this Mac. It does not reinterpret the question, load a model, or change earlier results. Unreadable or excluded rows follow the same saved rules. The shortcut is only the confirmed setup, not a copy of the original CSV or its totals.
+Select the saved report under **Models** in the sidebar (or **More › Tools & tasks**, then **Use tool**), then choose a new CSV. Required headers must match exactly; additional columns and a different column order are fine. The app reports missing headers before running and does not guess a replacement. Run the saved tool to calculate a new saved result on this Mac. It does not reinterpret the question, load a model, or change earlier results. Unreadable or excluded rows follow the same saved rules. The shortcut is only the confirmed setup, not a copy of the original CSV or its totals.
 
 ## Fresh Mac install and report timings
 

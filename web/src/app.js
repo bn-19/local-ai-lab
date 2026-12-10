@@ -8,8 +8,25 @@ import {accountWorkspace} from './accounts.js';
 import {modelInventoryView} from './model-inventory.js';
 import { LocalAPI, selectActivityTask, observeLocalActivity } from './api.js';
 import { element as el, chartView, number, measureColumns, tuningResultView, statisticalInsightsView } from './dashboard.js';
+import { chatSidebar, sidebarLayout } from './sidebar.js';
+import { macStatus } from './mac-status.js';
+import { settingsDialog, applyAppearance, readAppearance, saveAppearance } from './settings.js';
+import { modelsPage } from './models-page.js';
 const $ = id => document.getElementById(id);
 const api = new LocalAPI();
+applyAppearance(readAppearance());
+let latestState = null, currentView = null;
+// The sidebar owns the only chat list. Its callbacks resolve lazily because
+// the conversation workspace feeds it.
+const sidebar = chatSidebar({
+  onNewChat: () => startNewChat(),
+  onOpenChat: id => openChat(id),
+  onOpenModel: model => openModel(model),
+  onNewModel: () => { layout.closeOverlay(); newTool(); },
+});
+$('sidebar-slot').append(sidebar.element);
+const layout = sidebarLayout({shell:document.querySelector('.shell'), sidebar:$('sidebar'), toggle:$('sidebar-toggle'), backdrop:$('sidebar-backdrop'),
+  media: typeof window.matchMedia === 'function' ? window.matchMedia('(max-width: 800px)') : null});
 let selection=null,selectionKey='';
 const preferences=()=>({priority:$('model-priority').value,allowDownload:$('allow-download').checked,...($('download-budget').value!==''?{maxDownloadGB:Number($('download-budget').value)}:{})});
 const requestKey=()=>JSON.stringify([$ ('task').value.trim(),dataset?.id,preferences()]);
@@ -17,6 +34,54 @@ let health=null, dataset=null, currentTask=null, activeJob=null, timer=null, bus
 let displayedChat = null;
 const supports = feature => health?.features?.[feature] === true;
 const hasConversations = () => ['generalConversations','emailConversations','imageConversations','tripConversations','researchConversations','salesConversations'].some(supports);
+const mac = macStatus({chip:$('mac-status'), badge:$('connection-badge'), jobs:$('mac-jobs'), popover:$('mac-popover'),
+  onConnect:()=>view('connection'), onActivity:()=>{if(!holdActiveBuild())view('activity');}, onSettings:()=>openSettings('mac', $('mac-status'))});
+const settings = settingsDialog($('settings-dialog'), {onSelect: tab => { if (tab === 'account') renderAccountSettings(); }});
+const models = modelsPage({
+  onOpenModel: model => openModel(model),
+  onCreateTool: () => newTool(),
+  onMonthlyReport: () => { if(!holdActiveBuild()){ trends.beginReport(); view('trends'); } },
+});
+$('models-view').append(models.element);
+function renderModels() {
+  models.update(sidebar.models(), {canCreateTool: !api.connected || supports('reusableTools'), canMonthlyReport: !api.connected || supports('csvTrends')});
+  markCurrent();
+}
+function openSettings(tab, from = document.activeElement) {
+  if (api.connected && api.needsSignIn) { view('account'); return; }
+  layout.closeOverlay(); mac.close();
+  settings.open(tab, {from});
+}
+// The account workspace has one home: the sign-in page when sign-in is
+// required, otherwise the Account tab of Settings.
+function renderAccountSettings() {
+  const note = $('settings-account-note');
+  const available = api.connected && health?.accounts && !api.needsSignIn;
+  note.hidden = Boolean(available);
+  note.textContent = !api.connected ? 'Connect your Mac to manage your local account.'
+    : api.needsSignIn ? 'Sign in to manage your local account.'
+    : 'This companion does not use local accounts. Chats and models are saved on this Mac.';
+  if (available && settings.current() === 'account') mountAccounts($('settings-account'));
+}
+function startNewChat() {
+  if (holdActiveBuild()) return;
+  if (!api.connected) { view('connection'); return; }
+  view('conversation'); conversation.newChat();
+}
+function openChat(id) {
+  if (holdActiveBuild()) return;
+  view('conversation'); conversation.selectChat(id);
+}
+function openModel(model) {
+  if (holdActiveBuild()) return;
+  if (model.open?.type === 'task') { void run(() => openSavedTask(model.open.id)); return; }
+  if (model.open?.type === 'trend') {
+    const tool = latestState?.trendTools?.find(item => item.id === model.open.id);
+    if (tool) { useTrendTool(tool); return; }
+  }
+  if (model.chats?.length) { openChat(model.chats[0].id); return; }
+  view('models');
+}
 const conversation=conversationWorkspace(api,{
   onChatSelected: id => {
     displayedChat = id; currentTask = id; taskLoad++; selectActivityTask(id);
@@ -28,7 +93,7 @@ const conversation=conversationWorkspace(api,{
   canChat:()=>supports('generalConversations'), canPlanTasks:()=>supports('taskPlanning'), canUseSalesCsv:()=>supports('salesConversations'),
   canReviewCsv:()=>supports('csvTrends'), canPlanTrip:()=>supports('tripConversations'),
   canResearch:()=>supports('researchConversations'), canFactCheck:()=>supports('chatFactChecks'), canMakeImage:()=>supports('imageConversations'),
-  canDraftEmail:()=>supports('emailConversations'), onMonthlyReport:(source,request,files)=>{
+  canDraftEmail:()=>supports('emailConversations'), onHistory:history=>{sidebar.update(history);renderModels();}, onMonthlyReport:(source,request,files)=>{
   trends.startMonthly(source,request,files);
   view('trends');
 }});
@@ -67,25 +132,44 @@ const accounts = accountWorkspace(api, {
   },
   signedOut: () => { disconnect(true); window.location.reload(); },
 });
-$('account-view').append(accounts.element);
-$('account-link').addEventListener('click', () => view('account'));
-const views=['workspace','saved','activity','connection','trends','conversation','account'];
+function mountAccounts(target) { if (accounts.element.parentElement !== target) target.append(accounts.element); }
+mountAccounts($('account-view'));
+const views=['workspace','saved','activity','connection','trends','conversation','account','models'];
+const pageNames={workspace:'Create a tool',saved:'Your tools & tasks',activity:'Activity',trends:'CSV trends',conversation:'Conversation',account:'Account & storage',models:'Models'};
 function notify(message, error=false) { $('notice').textContent=message; $('notice').className=error?'error':''; $('notice').hidden=false; }
 function view(name) {
   if (api.needsSignIn && name !== 'connection') name = 'account';
+  if (name === 'account') { settings.close({returnFocus:false}); mountAccounts($('account-view')); }
+  currentView = name;
   views.forEach(v=>$(v+'-view').hidden=v!==name);
   const showingTool = name === 'workspace' && !$('dashboard').hidden && $('dashboard').querySelector('.saved-tool');
-  document.querySelectorAll('[data-view]').forEach(b=>{const active=b.dataset.view===(showingTool?'saved':name);b.classList.toggle('active',active);if(active)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');});
+  markCurrent();
+  layout.closeOverlay(); mac.close();
   $('main').focus({preventScroll:true});
-  $('page-name').textContent=showingTool?'Saved tool':{workspace:'Create a tool',saved:'Your tools & tasks',activity:'Activity',connection:$('connection-heading').textContent,trends:'CSV trends',conversation:'Conversation',account:'Account & storage'}[name];
+  $('page-name').textContent=showingTool?'Saved tool':name==='connection'?$('connection-heading').textContent:pageNames[name];
+  if (name === 'models') renderModels();
+}
+// aria-current marks the open view; the sidebar marks the open chat or model.
+function markCurrent() {
+  const showingTool = currentView === 'workspace' && !$('dashboard').hidden && $('dashboard').querySelector('.saved-tool');
+  const toolKey = showingTool && currentTask ? 'tool:' + currentTask : null;
+  const active = toolKey && sidebar.models().some(model => model.key === toolKey) ? null : showingTool ? 'saved' : currentView;
+  document.querySelectorAll('[data-view]').forEach(b=>{const on=b.dataset.view===active;b.classList.toggle('active',on);if(on)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');});
+  sidebar.setCurrentModel(toolKey);
 }
 function updateConnection() {
-  $('account-link').hidden = !api.connected || !health?.accounts;
-  $('account-link').textContent = health?.accounts?.account?.name || (api.needsSignIn ? 'Sign in' : 'Account & storage');
-  $('account-link').setAttribute('aria-label', 'Account and model storage');
-  $('connection-badge').textContent=api.connected?'On this Mac':'Connect your Mac';
-  $('connection-link').classList.toggle('connected',api.connected);
-  $('connection-link').setAttribute('aria-label',api.connected?'Connection settings for this Mac':'Connect your Mac');
+  const accountName = api.connected ? health?.accounts?.account?.name : null;
+  const accountLabel = accountName || (api.connected && api.needsSignIn ? 'Sign in' : 'Settings');
+  if ($('account-link').textContent !== accountLabel) $('account-link').textContent = accountLabel;
+  $('account-link').dataset.initial = accountName ? [...accountName.trim()][0]?.toLocaleUpperCase() || '' : '';
+  $('account-link').setAttribute('aria-label', accountName ? accountName + ' · Settings' : accountLabel === 'Sign in' ? 'Sign in to your local account' : 'Settings');
+  mac.update({connected:api.connected, machine:health?.machine?.chip || ''});
+  $('settings-mac-connection').textContent = api.connected ? (api.sameOrigin ? 'Connected on this Mac' : 'Paired with your Mac') : 'Not connected';
+  $('settings-mac-machine').textContent = api.connected ? [health?.machine?.chip, Number.isFinite(health?.machine?.memoryGB) ? number(health.machine.memoryGB) + ' GB memory' : null].filter(Boolean).join(' · ') || 'Not reported' : 'Not connected';
+  $('settings-connect').hidden = api.connected;
+  $('connection-detail').hidden = !api.connected || !$('connection-detail').textContent;
+  sidebar.newChatButton.hidden = api.connected && !hasConversations();
+  renderAccountSettings();
   $('csv').disabled=!api.connected || busy;
   $('create-button').textContent=api.connected?(selection&&selectionKey===requestKey()?'Run task →':'Review setup →'):'Connect your Mac ↗';
   $('create-button').disabled=busy;
@@ -98,13 +182,11 @@ function updateConnection() {
   if(!api.connected)$('pair-options').open=api.sameOrigin;
   $('connection-actions').hidden=!api.connected;
   $('pair-form').hidden=api.connected;
-  $('rail-device').hidden=!api.connected;
-  $('rail-device').textContent=health?.machine?.chip || '';
   $('readiness').hidden=true;
 }
 function renderCompanionCompatibility(){
   conversation.refreshCapabilities();
-  $('conversation-nav').hidden=!api.connected || !hasConversations();
+  sidebar.newChatButton.hidden = api.connected && !hasConversations();
   $('trends-nav').hidden=!api.connected||health?.features?.csvTrends!==true;trends.setConnected(api.connected&&health?.features?.csvTrends===true);
   const legacy=api.connected&&health?.features?.reusableTools!==true;
   $('tool-builder-slot').hidden=legacy;toolBuilder.refreshCapabilities();
@@ -128,13 +210,14 @@ async function pair(token) {
   $('pair-token').value='';
   accounts.render(health.accounts);
   renderCompanionCompatibility();updateConnection(); renderRuntime();
-  $('connection-detail').textContent='Connected directly to your Mac. Your files are processed by the local companion.';
+  $('connection-detail').textContent='Connected directly to your Mac. Your files are processed by the local companion.';$('connection-detail').hidden=false;
   $('notice').hidden=true;view(hasConversations()?'conversation':'workspace');
   if(health.accounts?.account){const saved=await api.get('/api/accounts/last-chat');if(saved.chatId)await openSavedTask(saved.chatId);}
   } finally {pairing=false;submit.disabled=false;}
 }
 function disconnect(force = false) {
   if(force !== true && holdActiveBuild())return;
+  settings.close({returnFocus:false});
   accounts.render(null);
   hideBuild();toolBuilder.resetReview();
   selection=null;selectionKey='';
@@ -142,7 +225,7 @@ function disconnect(force = false) {
   $('csv').value='';$('pair-token').value='';$('task').value='';$('saved-count').textContent='0';
   for(const id of ['profile','runtime-panel','job-panel','dashboard']) {$(id).hidden=true;$(id).replaceChildren();}
   $('setup-workbench').hidden=false;$('workspace-heading').hidden=false;$('edit-setup').hidden=true;
-  $('saved-list').replaceChildren();$('activity-list')?.replaceChildren();renderCompanionCompatibility();updateConnection();
+  $('saved-list').replaceChildren();$('activity-list')?.replaceChildren();latestState=null;mac.update({connected:false,state:{}});renderCompanionCompatibility();updateConnection();renderModels();
   $('connection-detail').textContent='Disconnected. Token and private results cleared from this page.';
   view('connection');
   notify('Disconnected. Running local jobs continue; reconnect to inspect or cancel them.');
@@ -338,6 +421,8 @@ function renderDashboard(data,filterValue='',fineTune=null,liveReport=null) {
 }
 function updateSaved(state) {
   $('saved-count').textContent=String((state.tasks?.length||0)+(state.trendTools?.length||0));
+  latestState = state; mac.update({connected:api.connected, machine:health?.machine?.chip || '', state});
+  $('settings-mac-queue').textContent = api.connected ? (mac.summary().label || 'Nothing running') : 'Not connected';
   recentWork.update({...state, tasks:(state.tasks || []).filter(task=>task.kind !== 'conversation')});
 }
 observeLocalActivity(event => {
@@ -347,7 +432,7 @@ observeLocalActivity(event => {
     const hasReply = event.state.tasks?.some(task => task.kind === 'conversation' && task.turns?.some(turn => turn.answer));
     if(health?.accounts && !health.accounts.hasAccounts && hasReply && !document.getElementById('protect-chats')) {
       const prompt=el('div',{id:'protect-chats'},el('p',{},'Protect your saved chats with a local account.'));
-      prompt.append(el('button',{type:'button',onClick:()=>view('account')},'Protect my chats'),el('button',{type:'button',onClick:()=>{prompt.hidden=true;}},'Later'));
+      prompt.append(el('button',{type:'button',onClick:()=>openSettings('account')},'Protect my chats'),el('button',{type:'button',onClick:()=>{prompt.hidden=true;}},'Later'));
       conversation.element.append(prompt);
     }
   }
@@ -362,6 +447,7 @@ function useTrendTool(tool) {
 async function openSavedTask(id) {
   const generation=epoch, load=taskLoad+1;
   await loadTask(id,true);
+  markCurrent();
   if (load!==taskLoad || currentTask!==id || generation!==epoch || $('workspace-view').hidden) return;
   if (toolBuild.active) { toolBuild.focus(); return; }
   const heading=$('dashboard-title');
@@ -403,8 +489,11 @@ async function renderSaved() {
   if (tasks.childElementCount > 1) panel.append(tasks);
   if (!panel.childElementCount) panel.append(el('p', {class:'empty'}, 'No saved tools or tasks'));
 }
-document.querySelectorAll('[data-view]').forEach(button=>button.addEventListener('click',()=>{if(button.dataset.view==='workspace'){newTool();return;}view(button.dataset.view);run(async()=>{if(button.dataset.view==='saved')await renderSaved();});}));
-$('connection-link').addEventListener('click',()=>view('connection'));
+document.querySelectorAll('[data-view]').forEach(button=>button.addEventListener('click',()=>{
+  $('more-menu').open=false;
+  if(button.dataset.view==='workspace'){newTool();return;}
+  view(button.dataset.view);run(async()=>{if(button.dataset.view==='saved')await renderSaved();});
+}));
 function holdActiveBuild(){
   if(!toolBuild.active||!busy)return false;
   view('workspace');toolBuild.focus();notify('Wait for creation to finish, or choose Stop and wait for confirmation before opening another task.');return true;
@@ -419,6 +508,20 @@ function newTool() {
   ($('tool-builder-slot').hidden?$('task'):$('tool-builder-slot').querySelector('input')).focus();
 }
 $('edit-setup').addEventListener('click',newTool);
+$('account-link').addEventListener('click',()=>openSettings(api.connected && health?.accounts ? 'account' : 'general'));
+$('settings-connect').addEventListener('click',()=>{settings.close({returnFocus:false});view('connection');});
+$('settings-open-chat-settings').addEventListener('click',()=>{
+  settings.close({returnFocus:false});
+  if(!api.connected){view('connection');return;}
+  view('conversation');
+  const panel=document.querySelector('#conversation-view .chat-settings');
+  if(panel&&!panel.hidden){panel.open=true;panel.querySelector('summary')?.focus();}
+  else notify('Open a saved chat to change its writing style and model memory.');
+});
+for(const input of document.querySelectorAll('input[name=appearance]')){
+  input.checked=input.value===readAppearance();
+  input.addEventListener('change',()=>{if(input.checked)applyAppearance(saveAppearance(input.value));});
+}
 for(const id of ['task','model-priority','allow-download','download-budget'])$(id).addEventListener('input',()=>{selection=null;selectionKey='';renderRuntime();updateConnection();});
 $('task-form').addEventListener('submit',event=>run(()=>createTask(event)));
 $('csv').addEventListener('change',()=>run(importCSV));

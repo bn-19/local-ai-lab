@@ -16,6 +16,7 @@ import { randomUUID } from 'node:crypto';
 const everydayVersion = 'multi-chat-v1';
 import {parseHTML} from '../web/node_modules/linkedom/esm/index.js';
 import {conversationWorkspace} from '../web/src/conversation.js';
+import {chatSidebar} from '../web/src/sidebar.js';
 
 const exec = promisify(execFile);
 const repo = await realpath(fileURLToPath(new URL('../', import.meta.url)));
@@ -67,7 +68,7 @@ try {
   // Hash the actual source files used even when the checkout has pending edits.
   const { stdout: tracked } = await exec('git', ['ls-files', '-z', '--', ...paths, 'package-lock.json'], { cwd: repo });
   const fixtureFile = 'scripts/multi-chat-acceptance.mjs';
-  const files = [...new Set([...tracked.split('\0').filter(Boolean), fixtureFile, 'web/src/chat-history.js'])].sort();
+  const files = [...new Set([...tracked.split('\0').filter(Boolean), fixtureFile, 'web/src/chat-history.js', 'web/src/sidebar.js', 'web/src/models-index.js'])].sort();
   const digest = createHash('sha256');
   for (const file of files) {
     const sha = createHash('sha256').update(await readFile(path.join(repo, file))).digest('hex');
@@ -142,7 +143,13 @@ try {
   const uiAPI={get:route=>api(route.replace('/api/','')),post:async(route,body)=>{
     calls.push({route,body});return api(route.replace('/api/',''),body);
   }};
-  const makeUI=()=>conversationWorkspace(uiAPI,{canChat:()=>true,canPlanTasks:()=>true,personalChats:()=>true});
+  // The chat list lives in the app sidebar; mount both, as the app does.
+  const makeUI=()=>{
+    let chat;const sidebar=chatSidebar({onOpenChat:id=>chat.selectChat(id),onNewChat:()=>chat.newChat()});
+    chat=conversationWorkspace(uiAPI,{canChat:()=>true,canPlanTasks:()=>true,personalChats:()=>true,onHistory:sidebar.update});
+    const element=document.createElement('div');element.append(sidebar.element,chat.element);
+    return {...chat,element};
+  };
   let ui=makeUI();document.body.append(ui.element);
   const select=id=>{const row=ui.element.querySelector(`[data-chat-id="${id}"]`);assert.ok(row);row.click();};
   const send=async text=>{
