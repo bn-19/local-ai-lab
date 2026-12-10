@@ -105,8 +105,8 @@ input::file-selector-button { border: 1px solid var(--line); border-radius: 5px;
 .chart-grid { stroke: var(--line); stroke-width: .75; }
 .chart-line { stroke: var(--pine); stroke-width: 2.5; fill: none; stroke-linejoin: round; }
 .chart-area { fill: var(--soft); opacity: .55; }
-.chart-bar { fill: color-mix(in srgb, var(--accent) 70%, var(--surface)); }
-.chart-bar:first-of-type { fill: var(--pine); }
+.chart-bar { fill: color-mix(in srgb, var(--accent) 80%, var(--surface)); }
+.chart-bar--lead { fill: var(--accent); }
 .chart-dot { fill: var(--surface); stroke: var(--pine); stroke-width: 2; }
 .chart details { font-size: 12px; color: var(--muted); margin-top: 12px; }
 summary { cursor: pointer; }
@@ -748,9 +748,6 @@ main:focus { outline:none; }
 .chart-fill-bottom { stop-color: var(--accent); stop-opacity: 0; }
 .chart-dot { fill: var(--accent); stroke: var(--surface); stroke-width: 2; }
 .chart-halo { fill: var(--accent); opacity: .16; }
-.chart-bar { fill: color-mix(in srgb, var(--accent) 26%, var(--surface)); }
-.chart-bar:first-of-type { fill: color-mix(in srgb, var(--accent) 26%, var(--surface)); }
-.chart-bar--lead, .chart-bar--lead:first-of-type { fill: var(--accent); }
 .chart details summary { color: var(--muted); }
 .table-scroll { overflow-x: auto; }
 .chart table td:last-child, .chart table th:last-child { text-align: right; font-variant-numeric: tabular-nums; }

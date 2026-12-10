@@ -20,20 +20,39 @@ function svg(tag,attrs={},text){const n=document.createElementNS('http://www.w3.
 const axisNumber=new Intl.NumberFormat('en-US',{notation:'compact',maximumFractionDigits:1});
 // Round axis steps (1, 2, 2.5, 5 × 10ⁿ) so ticks read as numbers a person would write.
 function niceStep(raw){const power=10**Math.floor(Math.log10(raw)),unit=raw/power;return power*(unit<=1?1:unit<=2?2:unit<=2.5?2.5:unit<=5?5:10);}
+const maxAxisTicks=8;
+function trendAxis(observed) {
+ let low=0,high=0;
+ for (const {value} of observed) {
+  if(!Number.isFinite(value))return null;
+  low=Math.min(low,value);high=Math.max(high,value);
+ }
+ const range=high-low;
+ if(!Number.isFinite(range))return null;
+ const step=niceStep((range||1)/3);
+ if(!Number.isFinite(step)||step<=0)return null;
+ const first=Math.floor(low/step),last=Math.max(first+1,Math.ceil(high/step)),intervals=last-first;
+ if(!Number.isInteger(intervals)||intervals<1||intervals>=maxAxisTicks)return null;
+ // Include the observed extrema even if a rounded bound drifts inward by an ulp.
+ const min=Math.min(low,first*step),max=Math.max(high,last*step),span=max-min;
+ if(!Number.isFinite(span)||span<=0)return null;
+ return {min,max,span,ticks:Array.from({length:intervals+1},(_,i)=>(first+i)*step)};
+}
 let trendSeq=0;
 export function trendChart(months){
- const finite=months.filter(p=>typeof p.value==='number'&&Number.isFinite(p.value));
- const caption=months.some(m=>m.value===null)?'Monthly totals · Gaps indicate missing values':'Monthly totals';
+ const observed=months.filter(p=>p.value!==null);
+ const caption=observed.length!==months.length?'Monthly totals · Gaps indicate missing values':'Monthly totals';
  const figure=el('figure',{class:'trend-chart'},el('figcaption',{},caption));
- if(!finite.length)return figure;
- const width=680,height=250,left=56,right=70,top=22,bottom=40,low=Math.min(0,...finite.map(p=>p.value)),high=Math.max(0,...finite.map(p=>p.value));
- if(!Number.isFinite(high-low)){figure.append(el('p',{},'Values exceed the chart range. Use the exact monthly table.'));return figure;}
- const step=niceStep((high-low||1)/3),min=Math.floor(low/step)*step,max=Math.max(min+step,Math.ceil(high/step)*step),span=max-min;
+ if(!observed.length)return figure;
+ const axis=trendAxis(observed);
+ if(!axis){figure.append(el('p',{},'Values exceed the chart range. Use the exact monthly table.'));return figure;}
+ const {min,max,span,ticks}=axis;
+ const width=680,height=250,left=56,right=70,top=22,bottom=40;
  const x=i=>left+(width-left-right)*(months.length===1?.5:i/(months.length-1)),y=v=>top+(max-v)/span*(height-top-bottom),base=y(Math.max(min,0));
  const image=svg('svg',{viewBox:`0 0 ${width} ${height}`,role:'img','aria-label':'Monthly total chart. Missing months break the line; exact values follow in the table.'});
  const id=`trend-fill-${++trendSeq}`,gradient=svg('linearGradient',{id,x1:0,y1:0,x2:0,y2:1}),defs=svg('defs');
  gradient.append(svg('stop',{offset:'0%',class:'chart-fill-top'}),svg('stop',{offset:'100%',class:'chart-fill-bottom'}));defs.append(gradient);image.append(defs);
- for(let value=min;value<=max+step/2;value+=step){const yy=y(value);image.append(svg('line',{x1:left,y1:yy,x2:width-right,y2:yy,class:value===0||value===min?'chart-grid chart-baseline':'chart-grid'}),svg('text',{x:left-12,y:yy+4,'text-anchor':'end',class:'chart-axis'},axisNumber.format(value)));}
+ ticks.forEach((value,i)=>{const yy=y(value);image.append(svg('line',{x1:left,y1:yy,x2:width-right,y2:yy,class:value===0||i===0?'chart-grid chart-baseline':'chart-grid'}),svg('text',{x:left-12,y:yy+4,'text-anchor':'end',class:'chart-axis'},axisNumber.format(value)));});
  const half=(width-left-right)/Math.max(1,months.length-1)/2;
  let segment=[];const flush=()=>{if(segment.length>1){const d=segment.map(([a,b],i)=>(i?'L':'M')+a+','+b).join(' ');image.append(svg('path',{d:`${d} L${segment.at(-1)[0]},${base} L${segment[0][0]},${base} Z`,class:'trend-area',style:`fill:url(#${id})`}),svg('path',{d,class:'trend-line','data-segment':'observed'}));}segment=[];};
  const tickEvery=Math.max(1,Math.ceil((months.length-1)/5));
