@@ -50,7 +50,7 @@ export function chartView(chart) {
     const defs=svgNode('defs');defs.append(grad);svg.append(defs);
     const path=shown.map((p,i)=>`${i?'L':'M'}${x(i)},${y(p.value)}`).join(' ');
     const base=y(Math.max(min,0));
-    svg.append(svgNode('path',{d:`${path} L${x(shown.length-1)},${base} L${x(0)},${base} Z`,class:'chart-area',fill:`url(#${id})`}));
+    svg.append(svgNode('path',{d:`${path} L${x(shown.length-1)},${base} L${x(0)},${base} Z`,class:'chart-area',style:`fill:url(#${id})`}));
     svg.append(svgNode('path',{d:path,class:'chart-line'}));
     const last=shown.at(-1),lx=x(shown.length-1),ly=y(last.value);
     svg.append(svgNode('circle',{cx:lx,cy:ly,r:8,class:'chart-halo'}));
@@ -65,7 +65,7 @@ export function chartView(chart) {
       if(shown.length<=12)svg.append(svgNode('text',{x:x(i),y:top0-7,'text-anchor':'middle',class:i===lead?'chart-value':'chart-value chart-value--quiet'},axisFormat.format(p.value)));
     });
   }
-  const stride=Math.max(1,Math.ceil(shown.length/6));
+  const stride=Math.max(1,Math.ceil(shown.length/(line?5:6)));
   shown.forEach((p,i)=>{if(i%stride===0)svg.append(svgNode('text',{x:x(i),y:height-10,'text-anchor':'middle',class:'chart-axis'},p.label.length>13?p.label.slice(0,12)+'…':p.label));});
   box.append(svg);
   const values = element('details', {}, element('summary', {}, `${points.length} calculated values${points.length>40?' (first 40 plotted)':''}`));

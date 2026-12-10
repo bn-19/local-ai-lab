@@ -711,12 +711,13 @@ main:focus { outline:none; }
 .dashboard-tools { gap: 8px; }
 .dashboard-tools label { color: var(--muted); font-size: 13px; }
 .dashboard-tools select { min-height: 34px; padding: 4px 12px; font-size: 13px; }
-#dashboard .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 0; margin: 0 0 20px; padding: 22px 0; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); }
-#dashboard .kpi { padding: 0 24px; border-right: 1px solid var(--line); min-width: 0; }
+#dashboard .kpis { display: flex; flex-wrap: wrap; row-gap: 18px; margin: 0 0 20px; padding: 22px 0; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); }
+#dashboard .kpi { flex: 1 1 120px; padding: 0 24px; border-right: 1px solid var(--line); min-width: 0; }
+#dashboard .kpi--lead { flex: 2 0 auto; }
 #dashboard .kpi:first-child { padding-left: 24px; }
 #dashboard .kpi:last-child { border-right: 0; }
 #dashboard .kpi small { margin-bottom: 6px; font-size: 13px; font-weight: 500; overflow-wrap: anywhere; }
-#dashboard .kpi strong { display: block; font-size: 26px; line-height: 1.1; font-weight: 550; letter-spacing: -.02em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#dashboard .kpi strong { display: block; font-size: 26px; line-height: 1.1; font-weight: 550; letter-spacing: -.02em; white-space: nowrap; }
 #dashboard .kpi--lead strong { font-size: clamp(34px, 3.4vw, 44px); font-weight: 600; letter-spacing: -.035em; color: var(--accent); }
 #dashboard .kpi:not(.kpi--lead) { align-self: end; }
 #dashboard .data-insights { margin: 0 0 20px; }
@@ -753,10 +754,11 @@ main:focus { outline:none; }
 #dashboard .followup button { min-height: 40px; padding: 8px 22px; font-size: 14px; }
 @media (max-width: 720px) {
   #dashboard .dashboard-heading { align-items: flex-start; }
-  #dashboard .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 18px; padding: 18px 0; }
-  #dashboard .kpi { padding: 0 16px; }
-  #dashboard .kpi:first-child { padding-left: 16px; grid-column: 1 / -1; border-right: 0; }
-  #dashboard .kpi:nth-child(odd):not(:first-child) { border-right: 0; }
+  #dashboard .kpis { padding: 18px 0; }
+  #dashboard .kpi { flex-basis: 70px; padding: 0 16px; }
+  #dashboard .kpi:first-child { padding-left: 16px; flex-basis: 100%; border-right: 0; }
+  #dashboard .kpi:not(.kpi--lead) strong { font-size: 22px; }
+  #dashboard .kpi--lead strong { font-size: 34px; }
   #dashboard .followup { flex-direction: row; }
   .chart--trend svg text { font-size: 20px; }
   .chart--comparison svg text { font-size: 13px; }
