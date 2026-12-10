@@ -29,9 +29,13 @@ Use the paired system-appearance tokens in `web/src/styles.css`. Light mode uses
 | Goodbudget, Income vs Spending | `471112395/oth_wa746` | Pair the chart with exact figures in the same report. |
 | Budget, Net Worth Trend | `1525179720/oth_nyywf` | Put the period and headline value where the reader first looks. |
 
+## Liquid Glass material
+
+`web/src/liquid-glass.css` layers a translucent material over the base tokens. Navigation floats as an inset glass sheet; controls are capsules with a specular top rim; the composer, panels and notices use the same tinted, blurred material over a static ambient gradient. Content (answers, tables, charts) keeps solid ink. Glass never animates on its own. Reduced transparency, increased contrast and browsers without `backdrop-filter` fall back to opaque surfaces.
+
 ## Typography and shape
 
-System sans-serif with 14–16 px body text, 12 px labels and a 32 px main heading. Medium-weight labels, tabular numerals for measured values, 8–12 px radii and thin full borders. No external fonts or remote assets.
+System sans-serif with 14–16 px body text, 12 px labels and a 32 px main heading. Medium-weight labels, tabular numerals for measured values, 22 px panel radii, capsule controls and thin translucent borders. No external fonts or remote assets.
 
 ## States and copy
 
