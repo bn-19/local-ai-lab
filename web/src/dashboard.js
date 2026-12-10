@@ -17,12 +17,21 @@ function svgNode(tag, attrs = {}, text = '') {
   if (text) node.textContent = text;
   return node;
 }
+let chartSeq = 0;
+// Rounded top corners only, so bars sit flat on the baseline.
+function barPath(x, y, w, h, r) {
+  r = Math.min(r, w / 2, h);
+  return `M${x},${y + h}V${y + r}Q${x},${y} ${x + r},${y}H${x + w - r}Q${x + w},${y} ${x + w},${y + r}V${y + h}Z`;
+}
 export function chartView(chart) {
   const points = (chart.points || []).filter(p => Number.isFinite(Number(p.value))).map(p => ({ label:String(p.label), value:Number(p.value) }));
-  const box = element('section', {class:`chart chart--${chart.kind==='line'?'trend':'comparison'}`}, element('h3',{},chart.title));
-  if (!points.length) return box.appendChild(element('p',{},'No values for this filter.')), box;
+  const line = chart.kind === 'line';
+  const head = element('div', {class:'chart-head'}, element('h3',{},chart.title));
+  const box = element('section', {class:`chart chart--${line?'trend':'comparison'}`}, head);
+  if (!points.length) return box.appendChild(element('p',{class:'chart-empty'},'No values for this filter.')), box;
   const shown = points.slice(0,40);
-  const width=chart.kind==='line'?640:360, height=280, left=56, right=16, top=16, bottom=40;
+  head.append(element('span',{class:'chart-meta'},`${points.length} ${line?(points.length===1?'period':'periods'):(points.length===1?'group':'groups')}`));
+  const width=line?640:360, height=280, left=52, right=line?64:12, top=24, bottom=36;
   let max=Math.max(0,...shown.map(p=>p.value)); const min=Math.min(0,...shown.map(p=>p.value));
   if(max===min)max=min+1;
   const range=max-min || 1, plotH=height-top-bottom, plotW=width-left-right;
@@ -30,28 +39,41 @@ export function chartView(chart) {
   const svg=svgNode('svg',{viewBox:`0 0 ${width} ${height}`,role:'img','aria-label':`${chart.title}. Exact values are in the data table below.`});
   for(let i=0;i<4;i++) {
     const value=min+range*i/3, yy=y(value);
-    svg.append(svgNode('line',{x1:left,y1:yy,x2:width-right,y2:yy,class:'chart-grid'}));
-    svg.append(svgNode('text',{x:left-10,y:yy+4,'text-anchor':'end'},axisFormat.format(value)));
+    svg.append(svgNode('line',{x1:left,y1:yy,x2:width-right,y2:yy,class:value===0||i===0?'chart-grid chart-baseline':'chart-grid'}));
+    svg.append(svgNode('text',{x:left-12,y:yy+4,'text-anchor':'end',class:'chart-axis'},axisFormat.format(value)));
   }
   const x=i=>left+(chart.kind==='bar' ? (i+.5)*plotW/shown.length : (shown.length===1 ? plotW/2 : i*plotW/(shown.length-1)));
-  if(chart.kind==='line') {
+  if(line) {
+    const id=`chart-fill-${++chartSeq}`;
+    const grad=svgNode('linearGradient',{id,x1:0,y1:0,x2:0,y2:1});
+    grad.append(svgNode('stop',{offset:'0%',class:'chart-fill-top'}),svgNode('stop',{offset:'100%',class:'chart-fill-bottom'}));
+    const defs=svgNode('defs');defs.append(grad);svg.append(defs);
     const path=shown.map((p,i)=>`${i?'L':'M'}${x(i)},${y(p.value)}`).join(' ');
-    svg.append(svgNode('path',{d:`${path} L${x(shown.length-1)},${y(0)} L${x(0)},${y(0)} Z`,class:'chart-area'}));
+    const base=y(Math.max(min,0));
+    svg.append(svgNode('path',{d:`${path} L${x(shown.length-1)},${base} L${x(0)},${base} Z`,class:'chart-area',fill:`url(#${id})`}));
     svg.append(svgNode('path',{d:path,class:'chart-line'}));
-    for(let i=0;i<shown.length;i++) svg.append(svgNode('circle',{cx:x(i),cy:y(shown[i].value),r:3,class:'chart-dot'}));
+    const last=shown.at(-1),lx=x(shown.length-1),ly=y(last.value);
+    svg.append(svgNode('circle',{cx:lx,cy:ly,r:8,class:'chart-halo'}));
+    svg.append(svgNode('circle',{cx:lx,cy:ly,r:3.5,class:'chart-dot'}));
+    svg.append(svgNode('text',{x:lx+12,y:ly+4,class:'chart-value'},axisFormat.format(last.value)));
   } else {
-    const barW=Math.min(68,plotW/shown.length*.6);
-    shown.forEach((p,i)=>svg.append(svgNode('rect',{x:x(i)-barW/2,y:Math.min(y(0),y(p.value)),width:barW,height:Math.max(1,Math.abs(y(p.value)-y(0))),rx:3,class:'chart-bar'})));
+    const barW=Math.min(56,plotW/shown.length*.62);
+    const lead=shown.reduce((best,p,i)=>p.value>shown[best].value?i:best,0);
+    shown.forEach((p,i)=>{
+      const top0=Math.min(y(0),y(p.value)),h=Math.max(1,Math.abs(y(p.value)-y(0)));
+      svg.append(svgNode('path',{d:barPath(x(i)-barW/2,top0,barW,h,p.value>=0?5:0),class:i===lead?'chart-bar chart-bar--lead':'chart-bar'}));
+      if(shown.length<=12)svg.append(svgNode('text',{x:x(i),y:top0-7,'text-anchor':'middle',class:i===lead?'chart-value':'chart-value chart-value--quiet'},axisFormat.format(p.value)));
+    });
   }
   const stride=Math.max(1,Math.ceil(shown.length/6));
-  shown.forEach((p,i)=>{if(i%stride===0)svg.append(svgNode('text',{x:x(i),y:height-14,'text-anchor':'middle'},p.label.length>13?p.label.slice(0,12)+'…':p.label));});
+  shown.forEach((p,i)=>{if(i%stride===0)svg.append(svgNode('text',{x:x(i),y:height-10,'text-anchor':'middle',class:'chart-axis'},p.label.length>13?p.label.slice(0,12)+'…':p.label));});
   box.append(svg);
   const values = element('details', {}, element('summary', {}, `${points.length} calculated values${points.length>40?' (first 40 plotted)':''}`));
   values.addEventListener('toggle', function buildTable() {
     if (!values.open) return;
-    values.append(element('table',{},
+    values.append(element('div',{class:'table-scroll'},element('table',{},
       element('thead',{},element('tr',{},element('th',{},'Group / period'),element('th',{},'Value'))),
-      element('tbody',{},points.map(p=>element('tr',{},element('td',{},p.label),element('td',{},number(p.value)))))));
+      element('tbody',{},points.map(p=>element('tr',{},element('td',{},p.label),element('td',{},number(p.value))))))));
     values.removeEventListener('toggle', buildTable);
   });
   box.append(values);

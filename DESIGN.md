@@ -29,6 +29,10 @@ Use the paired system-appearance tokens in `web/src/styles.css`. Light mode uses
 | Goodbudget, Income vs Spending | `471112395/oth_wa746` | Pair the chart with exact figures in the same report. |
 | Budget, Net Worth Trend | `1525179720/oth_nyywf` | Put the period and headline value where the reader first looks. |
 
+## CSV dashboard
+
+Title, then one summary line naming the measure, entries used and any filter. Key figures share one panel with fine dividers; the first figure leads in the accent at display size. Charts use one accent for the leading mark (the latest point on a trend, the highest group on a comparison) and quiet tints for the rest, dashed hairline grids, a solid baseline and direct value labels. Exact values stay one disclosure away under each chart.
+
 ## Liquid Glass material
 
 `web/src/liquid-glass.css` layers a translucent material over the base tokens. Navigation floats as an inset glass sheet; controls are capsules with a specular top rim; the composer, panels and notices use the same tinted, blurred material over a static ambient gradient. Content (answers, tables, charts) keeps solid ink. Glass never animates on its own. Reduced transparency, increased contrast and browsers without `backdrop-filter` fall back to opaque surfaces.

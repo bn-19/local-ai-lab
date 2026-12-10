@@ -64,6 +64,8 @@ body {
 .tool-approval,
 .data-insights,
 .charts > .chart,
+#dashboard .kpis,
+#dashboard .followup,
 .saved-tool,
 .chat-settings[open],
 .boundary,
@@ -157,6 +159,12 @@ input::file-selector-button { border-radius: var(--radius-control); background: 
 
 /* Saved tools inside the activity column already sit on glass. */
 .task-activity-layout:has(.saved-tool) .live-activity { -webkit-backdrop-filter: none; backdrop-filter: none; box-shadow: none; background: transparent; }
+
+/* Dashboard on glass. */
+#dashboard .kpis { border-radius: var(--radius-panel); }
+#dashboard .followup { border-radius: var(--radius-control); }
+#dashboard .followup:focus-within { border-color: color-mix(in srgb, var(--accent) 55%, transparent); box-shadow: var(--glass-specular), var(--glass-shadow-lift), 0 0 0 4px color-mix(in srgb, var(--accent) 16%, transparent); }
+#dashboard .followup input { background: transparent; box-shadow: none; }
 
 /* Readable content on top of glass: charts and tables keep solid ink. */
 .chart svg text { fill: var(--muted); }
