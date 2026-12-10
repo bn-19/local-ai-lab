@@ -268,6 +268,11 @@ const server = createServer(async (req, res) => {
         const bytes=await savedImage((await state())['task:'+picture[1]],picture[2]);
         return send(200,{preview:'data:image/png;base64,'+bytes.toString('base64')});
       }
+      const turnFeedback=pathname.match(/^\/api\/conversations\/([a-f0-9-]{36})\/turns\/([a-f0-9-]{36})\/feedback$/);
+      if(turnFeedback && req.method==='POST'){
+        const {setTurnFeedback}=await import('./lib/turn-feedback.mjs');
+        return send(200,await setTurnFeedback(turnFeedback[1],turnFeedback[2],await jsonBody(req)));
+      }
       const conversation=pathname.match(/^\/api\/conversations\/([a-f0-9-]{36})\/turns$/);
       if(conversation && req.method==='POST'){
         await checkChatId(conversation[1]);

@@ -46,21 +46,28 @@ export function chatSidebar({ onOpenChat = () => {}, onNewChat = () => {}, onOpe
   const element = el('div', {class:'sidebar-chats'}, newChat, el('label', {class:'sr-only', for:'sidebar-search'}, 'Search chats'), searchBox, nav);
   const chatNodes = new Map(), modelNodes = new Map(), groupNodes = new Map();
   const expanded = new Set();
-  let snapshot = {}, submissions = [], current = null, currentModel = null, autoExpanded = null, index = {models:[], recent:[]};
+  let snapshot = {}, submissions = [], current = null, currentModel = null, autoExpanded = null, index = {models:[], recent:[]}, modelListSeq = 0;
 
-  function chatNode(row) {
-    let node = chatNodes.get(row.id);
+  // A chat that belongs to a model is listed under its model and in Recent, so
+  // each list keeps its own node for it (scope 'model' or 'recent').
+  function chatNode(row, scope) {
+    const key = scope + ':' + row.id;
+    let node = chatNodes.get(key);
     if (!node) {
       const title = el('span', {class:'sidebar-chat-title'});
+      const model = el('small', {class:'sidebar-chat-model', hidden:true});
       const status = el('small', {class:'sidebar-chat-status'});
-      const button = el('button', {type:'button', class:'sidebar-item sidebar-chat', 'data-chat-id':row.id, onClick:() => onOpenChat(row.id)}, title, status);
-      node = el('li', {}, button); chatNodes.set(row.id, node);
+      const button = el('button', {type:'button', class:'sidebar-item sidebar-chat', 'data-chat-id':row.id, onClick:() => onOpenChat(row.id)}, title, model, status);
+      node = el('li', {}, button); chatNodes.set(key, node);
     }
-    const button = node.firstElementChild, [title, status] = button.children;
+    const button = node.firstElementChild, [title, model, status] = button.children;
+    const modelName = scope === 'recent' ? row.modelName || '' : '';
     if (title.textContent !== row.title) title.textContent = row.title;
+    if (model.textContent !== modelName) model.textContent = modelName;
+    model.hidden = !modelName;
     if (status.textContent !== row.status) status.textContent = row.status;
-    button.setAttribute('aria-label', row.title + ' · ' + row.status);
-    button.title = row.title;
+    button.setAttribute('aria-label', [row.title, modelName, row.status].filter(Boolean).join(' · '));
+    button.title = modelName ? row.title + ' · ' + modelName : row.title;
     if (current === row.id) button.setAttribute('aria-current', 'page'); else button.removeAttribute('aria-current');
     button.dataset.status = row.state;
     return node;
@@ -72,7 +79,9 @@ export function chatSidebar({ onOpenChat = () => {}, onNewChat = () => {}, onOpe
   function modelNode(model, searching) {
     let node = modelNodes.get(model.key);
     if (!node) {
-      const listId = 'sidebar-model-' + modelNodes.size;
+      // Ids only ever increase, so a removed model never frees an id that a
+      // later model would then share with a still-present one.
+      const listId = 'sidebar-model-' + (++modelListSeq);
       const toggle = el('button', {type:'button', class:'sidebar-disclosure', 'aria-controls':listId, 'aria-expanded':'false'}, icons.chevron());
       const name = el('span', {class:'sidebar-model-name'});
       const open = el('button', {type:'button', class:'sidebar-item sidebar-model-open', 'data-model-key':model.key}, el('span', {class:'sidebar-model-icon'}), name);
@@ -93,7 +102,7 @@ export function chatSidebar({ onOpenChat = () => {}, onNewChat = () => {}, onOpe
     node.toggle.setAttribute('aria-expanded', String(isOpen));
     node.toggle.setAttribute('aria-label', (isOpen ? 'Hide chats in ' : 'Show chats in ') + model.name);
     node.chats.hidden = !isOpen;
-    place(node.chats, model.chats.length ? model.chats.map(chatNode) : [node.none]);
+    place(node.chats, model.chats.length ? model.chats.map(row => chatNode(row, 'model')) : [node.none]);
     return node.item;
   }
   function groupNode(group) {
@@ -103,15 +112,15 @@ export function chatSidebar({ onOpenChat = () => {}, onNewChat = () => {}, onOpe
       node = {item: el('div', {class:'sidebar-group'}, el('h3', {id:'sidebar-group-' + group.id, class:'sidebar-group-title'}, group.label), list), list};
       groupNodes.set(group.id, node);
     }
-    place(node.list, group.rows.map(chatNode));
+    place(node.list, group.rows.map(row => chatNode(row, 'recent')));
     return node.item;
   }
   function render() {
     const query = search.value.trim();
     const searching = Boolean(query);
     const visible = filterModelsIndex(index, query);
-    const shown = new Set([...visible.recent, ...visible.models.flatMap(model => model.chats)].map(row => row.id));
-    for (const [id, node] of chatNodes) if (!shown.has(id)) { node.remove(); chatNodes.delete(id); }
+    const shown = new Set([...visible.recent.map(row => 'recent:' + row.id), ...visible.models.flatMap(model => model.chats.map(row => 'model:' + row.id))]);
+    for (const [key, node] of chatNodes) if (!shown.has(key)) { node.remove(); chatNodes.delete(key); }
     const liveModels = new Set(index.models.map(model => model.key));
     for (const [key, node] of modelNodes) if (!liveModels.has(key)) { node.item.remove(); modelNodes.delete(key); }
     place(modelsList, visible.models.map(model => modelNode(model, searching)));
@@ -119,7 +128,7 @@ export function chatSidebar({ onOpenChat = () => {}, onNewChat = () => {}, onOpe
     if (newModel) newModel.hidden = searching;
     place(recentGroups, groupByDate(visible.recent, now()).map(groupNode));
     recentSection.hidden = !visible.recent.length;
-    const nothing = !visible.recent.length && !visible.models.some(model => model.chats.length) && (searching ? !visible.models.length : true);
+    const nothing = !visible.recent.length && (searching ? !visible.models.length : true);
     empty.hidden = !nothing;
     const message = searching ? 'No chats match your search.' : 'Your chats will appear here.';
     if (empty.textContent !== message) empty.textContent = message;
@@ -142,10 +151,11 @@ export function chatSidebar({ onOpenChat = () => {}, onNewChat = () => {}, onOpe
 /**
  * Desktop: a column that collapses (saved in localStorage).
  * Narrow windows (≤800px): a slide-over with a backdrop, closed by default,
- * dismissed with Escape, the backdrop, or any navigation.
+ * dismissed with Escape, the backdrop, or any navigation. While it is open the
+ * main content is inert.
  */
 export const SIDEBAR_KEY = 'local-lab-sidebar';
-export function sidebarLayout({ shell, sidebar, toggle, backdrop, storage = globalThis.localStorage, media = null }) {
+export function sidebarLayout({ shell, sidebar, toggle, backdrop, content = null, storage = globalThis.localStorage, media = null }) {
   const read = () => { try { return storage?.getItem(SIDEBAR_KEY); } catch { return null; } };
   const write = value => { try { storage?.setItem(SIDEBAR_KEY, value); } catch { /* storage unavailable: keep in memory */ } };
   let desktopOpen = read() !== 'collapsed', overlayOpen = false;
@@ -160,6 +170,8 @@ export function sidebarLayout({ shell, sidebar, toggle, backdrop, storage = glob
     toggle.title = open ? 'Close sidebar' : 'Open sidebar';
     if (backdrop) backdrop.hidden = !(mode === 'overlay' && open);
     sidebar.toggleAttribute('inert', !open);
+    // While the phone slide-over is open, the page behind it is out of reach.
+    content?.toggleAttribute('inert', mode === 'overlay' && open);
   }
   function set(open, {focus = true} = {}) {
     if (overlay()) overlayOpen = open; else { desktopOpen = open; write(open ? 'expanded' : 'collapsed'); }

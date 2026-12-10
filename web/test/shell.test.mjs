@@ -204,7 +204,12 @@ test('the paired shell opens to a new chat with models, recent chats, the Models
     const modelNames = [...sidebar.querySelectorAll('.sidebar-model-name')].map(node => node.textContent);
     assert.deepEqual(modelNames, ['Reply in my tone', 'Hours by month']);
     assert.deepEqual([...sidebar.querySelectorAll('.sidebar-group-title')].map(node => node.textContent), ['Today', 'Older']);
-    assert.equal(sidebar.querySelector('.sidebar-groups [data-chat-id="tuned"]'), null, 'model chats are not repeated under Recent');
+    // Recent lists every chat, like a chat app; a model's chat names its model.
+    const recentTuned = sidebar.querySelector('.sidebar-groups [data-chat-id="tuned"]');
+    assert.ok(recentTuned, 'chats that belong to a model are listed in Recent too');
+    assert.equal(recentTuned.querySelector('.sidebar-chat-model').textContent, 'Reply in my tone');
+    assert.equal(recentTuned.querySelector('.sidebar-chat-model').hidden, false);
+    assert.equal(sidebar.querySelector('.sidebar-groups [data-chat-id="quick"] .sidebar-chat-model').hidden, true, 'quick chats have no model name');
     assert.equal(sidebar.querySelector('.sidebar-groups .sidebar-chat-title').textContent, 'Plan a <workshop>');
     const tuned = sidebar.querySelector('.sidebar-model[data-model-key="adapter:abc"]');
     const disclosure = tuned.querySelector('.sidebar-disclosure');
@@ -212,6 +217,9 @@ test('the paired shell opens to a new chat with models, recent chats, the Models
     disclosure.click();
     assert.equal(disclosure.getAttribute('aria-expanded'), 'true');
     assert.ok(tuned.querySelector('[data-chat-id="tuned"]'));
+    assert.equal(tuned.querySelector('[data-chat-id="tuned"] .sidebar-chat-model').hidden, true, 'no model name inside its own model');
+    const ids = [...sidebar.querySelectorAll('[id]')].map(node => node.id);
+    assert.equal(new Set(ids).size, ids.length, 'sidebar ids are unique');
     // Search filters chats in both sections.
     const search = $('sidebar-search');
     search.value = 'older'; search.dispatchEvent(new window.Event('input'));
@@ -259,4 +267,56 @@ test('the paired shell opens to a new chat with models, recent chats, the Models
   assert.equal(document.querySelectorAll('#sidebar [data-chat-id]').length, 0, 'disconnect clears the sidebar');
   assert.equal(document.querySelectorAll('#sidebar .sidebar-model').length, 0);
   assert.equal($('connection-badge').textContent, 'Connect your Mac');
+});
+
+test('in the phone slide-over, main is inert and Settings returns focus to the toggle when its opener is hidden', t => {
+  const {document} = dom(t);
+  const media = {matches: true, addEventListener: () => {}};
+  const shell = document.querySelector('.shell'), sidebar = document.getElementById('sidebar'), toggle = document.getElementById('sidebar-toggle'), backdrop = document.getElementById('sidebar-backdrop');
+  const main = document.getElementById('main');
+  const layout = sidebarLayout({shell, sidebar, toggle, backdrop, storage: memoryStorage(), media, content: main});
+  assert.equal(main.hasAttribute('inert'), false);
+  toggle.click();
+  assert.equal(main.hasAttribute('inert'), true, 'the page behind the slide-over is out of reach');
+  const opener = document.getElementById('account-link');
+  opener.focus();
+  const settings = settingsDialog(document.getElementById('settings-dialog'), {fallbackFocus: () => [toggle, main]});
+  layout.closeOverlay();
+  assert.equal(main.hasAttribute('inert'), false);
+  assert.ok(sidebar.hasAttribute('inert'), 'the closed slide-over and its opener are inert');
+  settings.open('general', {from: opener});
+  settings.close();
+  assert.equal(document.activeElement, toggle, 'focus falls back to the sidebar toggle');
+  toggle.hidden = true;
+  settings.open('general', {from: opener});
+  settings.close();
+  assert.equal(document.activeElement, main, 'then to main');
+});
+
+test('Escape in the Mac popover closes only the popover, and leaving it closes it', t => {
+  const {document, window} = dom(t);
+  const media = {matches: true, addEventListener: () => {}};
+  const shell = document.querySelector('.shell'), sidebar = document.getElementById('sidebar'), toggle = document.getElementById('sidebar-toggle'), backdrop = document.getElementById('sidebar-backdrop');
+  const layout = sidebarLayout({shell, sidebar, toggle, backdrop, storage: memoryStorage(), media, content: document.getElementById('main')});
+  const chip = document.getElementById('mac-status'), popover = document.getElementById('mac-popover');
+  assert.equal(sidebar.contains(popover), false, 'the popover is not clipped by the sidebar');
+  const mac = macStatus({chip, badge: document.getElementById('connection-badge'), jobs: document.getElementById('mac-jobs'), popover,
+    onConnect: () => {}, onActivity: () => {}, onSettings: () => {}});
+  mac.update({connected: true, machine: 'Apple M4', state: {jobs: []}});
+  toggle.click();
+  chip.click();
+  assert.equal(popover.hidden, false);
+  assert.equal(popover.style.position || 'fixed', 'fixed');
+  const event = key(popover.querySelector('button'), 'Escape');
+  assert.equal(popover.hidden, true);
+  assert.equal(layout.isOpen(), true, 'the slide-over stays open');
+  assert.equal(shell.dataset.sidebar, 'open');
+  assert.equal(event.defaultPrevented, true);
+  chip.click();
+  assert.equal(popover.hidden, false);
+  const out = new window.Event('focusout', {bubbles: true});
+  Object.defineProperty(out, 'relatedTarget', {value: document.getElementById('main')});
+  popover.querySelector('button').dispatchEvent(out);
+  assert.equal(popover.hidden, true, 'focus leaving the popover closes it');
+  assert.equal(chip.getAttribute('aria-expanded'), 'false');
 });

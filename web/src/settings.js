@@ -31,9 +31,19 @@ function focusables(root) {
 /**
  * Tabs follow the ARIA tabs pattern (roving tabindex, arrow keys, Home/End).
  * Focus stays inside while open, Escape and the backdrop close it, and focus
- * returns to the control that opened it.
+ * returns to the control that opened it, or to the first usable element from
+ * fallbackFocus() when that control is now inert or hidden.
  */
-export function settingsDialog(dialog, { onOpen = () => {}, onClose = () => {}, onSelect = () => {} } = {}) {
+// A control can return focus only while it is connected, enabled and not
+// inside an inert or hidden subtree (the phone slide-over is inert once closed).
+function canTakeFocus(node) {
+  if (!node?.isConnected || typeof node.focus !== 'function' || node.disabled) return false;
+  if (node.closest?.('[inert], [hidden]')) return false;
+  if (typeof node.checkVisibility === 'function' && !node.checkVisibility()) return false;
+  return true;
+}
+
+export function settingsDialog(dialog, { onOpen = () => {}, onClose = () => {}, onSelect = () => {}, fallbackFocus = () => [] } = {}) {
   const tabs = [...dialog.querySelectorAll('[role=tab]')];
   const panelFor = tab => dialog.querySelector('#' + tab.getAttribute('aria-controls'));
   let opener = null, current = tabs[0]?.dataset.tab;
@@ -63,7 +73,9 @@ export function settingsDialog(dialog, { onOpen = () => {}, onClose = () => {}, 
   function finish() {
     const target = opener; opener = null;
     onClose(current);
-    if (target?.isConnected && typeof target.focus === 'function') target.focus();
+    if (!target) return;
+    // The opener may now sit in a closed slide-over: fall back in order.
+    [target, ...fallbackFocus()].find(canTakeFocus)?.focus();
   }
   // returnFocus: false when the caller moves focus somewhere else (navigation).
   function close({ returnFocus = true } = {}) {

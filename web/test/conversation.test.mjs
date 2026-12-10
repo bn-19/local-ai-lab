@@ -51,13 +51,23 @@ test('the first answer waits for checks, retry keeps the question and follow-up 
     chat.observe(
       (state = { tasks: [record], jobs: [{ taskId: task.id, kind: 'conversation-turn', ...job }] }),
     );
+  const card = chat.element.querySelector('.setup-card');
+  const approve = async () => {
+    [...card.querySelectorAll('button')].find((b) => b.textContent === 'Download and continue').click();
+    await new Promise((resolve) => setImmediate(resolve));
+  };
   Object.defineProperty(file, 'files', { value: [{ name: 'sales.csv' }] });
   prompt.value = 'Which product sold the most last quarter?';
   await submit();
   assert.match(status.textContent, /2.50 GB/);
+  assert.equal(card.hidden, false);
+  assert.match(card.textContent, /2\.5 GB download · runs on this Mac/);
   assert.equal(uploads, 0);
   assert.equal(posts.length, 0);
   await submit();
+  assert.equal(posts.length, 0, 'a second Send is not an approval');
+  await approve();
+  assert.equal(card.dataset.state, 'downloading', 'the same card shows the download');
   assert.equal(uploads, 1);
   assert.equal(posts[0].allowSetup, true);
   const current = { id: 'job-1', createdAt: 1, payload: posts[0] };
@@ -69,8 +79,13 @@ test('the first answer waits for checks, retry keeps the question and follow-up 
   assert.equal(prompt.value, posts[0].request);
   assert.match(status.textContent, /checks did not pass/);
   assert.equal(chat.element.querySelector('.chat-answer'), null);
+  assert.equal(chat.element.querySelector('.chat-notice').dataset.kind, 'error');
+  assert.equal([...chat.element.querySelectorAll('.chat-notice button')].find((b) => b.textContent === 'Retry').hidden, false,
+    'a failed reply offers Retry');
   await submit();
   await submit();
+  assert.equal(posts.length, 1);
+  await approve();
   assert.equal(posts.length, 2);
   assert.notEqual(posts[1].turnId, posts[0].turnId);
   assert.equal(send.disabled, true, 'a stale failed snapshot must not release the retry');
@@ -253,12 +268,23 @@ test('Enter sends a chat, but Shift+Enter, IME composition and model approval ne
   assert.equal(setupChecks, 0);
   assert.equal(await key(), true);
   assert.equal(setupChecks, 1);
-  assert.equal(send.textContent, 'Download and prepare');
-  assert.match(chat.element.textContent, /First-time setup needs about 2\.50 GB\. Approve the download to continue\./);
+  const card = chat.element.querySelector('.setup-card');
+  assert.equal(card.hidden, false);
+  assert.match(card.textContent, /This chat needs a local model/);
+  assert.match(card.textContent, /2\.5 GB download · runs on this Mac/);
+  assert.equal(send.disabled, true, 'Send waits while the card asks for approval');
   assert.equal(await key(), true);
   assert.equal(posts.length, 0);
   assert.equal(prompt.value, 'Help me brainstorm some workshop ideas.');
   form.requestSubmit();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(posts.length, 0, 'a plain submit is not an approval');
+  [...card.querySelectorAll('button')].find(b => b.textContent === 'Not now').click();
+  assert.equal(card.hidden, true);
+  assert.equal(prompt.value, 'Help me brainstorm some workshop ideas.', 'Not now keeps the message');
+  assert.equal(await key(), true);
+  assert.equal(setupChecks, 2);
+  [...card.querySelectorAll('button')].find(b => b.textContent === 'Download and continue').click();
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(posts.length, 1);
   assert.equal(posts[0].allowSetup, true);

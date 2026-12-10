@@ -9,7 +9,7 @@ const NOW = at(2026, 12, 10, 15);
 const chat = (id, request, extra = {}) => ({id, kind:'conversation', recipeKind:'general', request, createdAt:extra.createdAt ?? 1, turns:[], ...extra});
 const adapter = sha => ({binding:{adapter:{path:'/private/run/' + sha, files:{'adapters.safetensors':{sha256:sha}}}}});
 
-test('models come from saved tools, monthly reports, profiles and shared tuned weights; other chats stay recent', () => {
+test('models come from saved tools, monthly reports, profiles and shared tuned weights; recent lists every chat', () => {
   const snapshot = {
     tasks: [
       {id:'email-tool', request:'Answer support email', completedAt:at(2026,12,1), toolResult:{recipeKind:'email', request:'Answer support email', createdAt:at(2026,12,1)}},
@@ -29,7 +29,10 @@ test('models come from saved tools, monthly reports, profiles and shared tuned w
   const rows = chatRows(snapshot);
   assert.equal(rows.find(row => row.id === 'tuned-1').modelKey, 'adapter:abc');
   const {models, recent} = buildModelsIndex(snapshot, rows);
-  assert.deepEqual(recent.map(row => row.id), ['quick']);
+  assert.deepEqual(recent.map(row => row.id), rows.map(row => row.id), 'every chat, in the chat list order');
+  assert.deepEqual(Object.fromEntries(recent.map(row => [row.id, row.modelName ?? null])), {
+    quick: null, 'tuned-1': 'Reply like me', 'tuned-2': 'Reply like me', 'writer-chat': 'Writer', 'ghost-chat': 'Retired voice',
+  }, 'rows that belong to a model carry its name');
   const byKey = Object.fromEntries(models.map(model => [model.key, model]));
   assert.deepEqual(Object.keys(byKey).sort(), ['adapter:abc','profile:gone','profile:unused','profile:writer','report:hours','tool:email-tool','tool:sales-tool']);
   assert.equal(byKey['tool:email-tool'].name, 'Email replies');
@@ -65,10 +68,10 @@ test('search keeps models whose name matches with all chats, otherwise only matc
   const index = buildModelsIndex({profiles:[{id:'p', name:'Writer'}, {id:'q', name:'Images'}]}, rows);
   const invoices = filterModelsIndex(index, 'INVOICE');
   assert.deepEqual(invoices.models.map(model => [model.key, model.chats.map(row => row.id)]), [['profile:p', ['a']]]);
-  assert.deepEqual(invoices.recent.map(row => row.id), ['c']);
+  assert.deepEqual(invoices.recent.map(row => [row.id, row.modelName ?? null]), [['a', 'Writer'], ['c', null]]);
   const named = filterModelsIndex(index, 'writer');
   assert.deepEqual(named.models.map(model => [model.key, model.chats.length]), [['profile:p', 2]]);
-  assert.equal(named.recent.length, 0);
+  assert.equal(named.recent.length, 0, 'a model name match does not pull its chats into Recent');
   assert.equal(filterModelsIndex(index, '  '), index);
 });
 

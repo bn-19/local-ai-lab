@@ -18,7 +18,19 @@ export function macStatus({ chip, badge, jobs, popover, onConnect, onActivity, o
   const settings = el('button', {type:'button', class:'text-button', onClick:() => { close(); onSettings(); }}, 'Mac settings');
   popover.replaceChildren(el('div', {class:'mac-popover-head'}, title, chipName), status, queue, el('div', {class:'mac-popover-actions'}, activity, settings));
   const isOpen = () => !popover.hidden;
-  function open() { popover.hidden = false; chip.setAttribute('aria-expanded', 'true'); activity.focus(); }
+  // The popover lives outside the sidebar (whose overflow and backdrop filter
+  // would clip it) and is placed in fixed coordinates above the chip.
+  function place() {
+    const view = globalThis.window;
+    const rect = typeof chip.getBoundingClientRect === 'function' ? chip.getBoundingClientRect() : null;
+    if (!rect || !Number.isFinite(view?.innerWidth) || !Number.isFinite(view?.innerHeight)) return;
+    const width = Math.min(280, view.innerWidth - 16);
+    popover.style.width = width + 'px';
+    popover.style.left = Math.max(8, Math.min(rect.left, view.innerWidth - width - 8)) + 'px';
+    popover.style.bottom = Math.max(8, view.innerHeight - rect.top + 8) + 'px';
+  }
+  function open() { popover.hidden = false; place(); chip.setAttribute('aria-expanded', 'true'); activity.focus(); }
+  globalThis.window?.addEventListener?.('resize', () => { if (isOpen()) place(); });
   function close({ focus = false } = {}) {
     if (!isOpen()) return;
     popover.hidden = true; chip.setAttribute('aria-expanded', 'false');
@@ -28,7 +40,13 @@ export function macStatus({ chip, badge, jobs, popover, onConnect, onActivity, o
     if (!connected) { close(); onConnect(); return; }
     if (isOpen()) close(); else open();
   });
-  popover.addEventListener('keydown', event => { if (event.key === 'Escape') { event.preventDefault(); close({ focus: true }); } });
+  // Escape closes only the popover, never the phone slide-over around it.
+  popover.addEventListener('keydown', event => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close({ focus: true }); } });
+  // Tabbing or clicking out of the popover closes it.
+  popover.addEventListener('focusout', event => {
+    const next = event.relatedTarget;
+    if (isOpen() && next && !popover.contains(next) && !chip.contains(next)) close();
+  });
   document.addEventListener('click', event => {
     if (isOpen() && !popover.contains(event.target) && !chip.contains(event.target)) close();
   });

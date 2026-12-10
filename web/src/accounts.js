@@ -5,7 +5,7 @@ import { googleAccountControl } from './google-account.js';
 
 function archiveControls(api, onRestored) {
   let downloadURL, disposed = false, awaitingSave = false;
-  const section = el('section');
+  const section = el('section', { class: 'account-group' });
   const status = el('p', { role: 'status' });
   function clearDownload() {
     if (downloadURL) URL.revokeObjectURL(downloadURL);
@@ -80,15 +80,39 @@ function archiveControls(api, onRestored) {
     };
     return el('details', {}, el('summary', {}, saving ? 'Save a workspace archive' : 'Open a workspace archive'), form);
   }
-  section.append(el('h2', {}, 'Encrypted workspace'),
-    el('p', {}, 'This encrypted file includes all your chats, including private chats, plus settings, attachments and tuned adapters. The file limit is 1 GiB. Shared base models travel as download references. Keep your passphrase to open the file again.'),
+  section.append(el('h2', { class: 'account-group-title' }, 'Encrypted workspace'),
+    el('p', { class: 'settings-note' }, 'This encrypted file includes all your chats, including private chats, plus settings, attachments and tuned adapters. The file limit is 1 GiB. Shared base models travel as download references. Keep your passphrase to open the file again.'),
     action(true), action(false), status);
   return { element: section, dispose() { disposed = true; host?.removeEventListener('local-lab-workspace-file', nativeSave); clearDownload(); } };
 }
 
 export function accountWorkspace(api, { authenticated, signedOut }) {
   const content = el('div', { class: 'account-workspace' });
-  let status, google, archive;
+  let status, google, archive, placement = 'page';
+  const offset = () => placement === 'settings' ? 2 : 0;
+  // A titled group: Profile, Memory, Security, Model storage, Danger zone.
+  const group = (title, ...children) => el('section', { class: 'account-group' }, el('h2', { class: 'account-group-title' }, title), ...children);
+  let demoting = false;
+  function demoteHeadings() {
+    const by = offset();
+    if (!by || demoting) return;
+    demoting = true;
+    try { demoteNow(by); } finally { demoting = false; }
+  }
+  function demoteNow(by) {
+    for (const heading of content.querySelectorAll('h1, h2, h3, h4')) {
+      if (heading.dataset.level) continue;
+      const level = Math.min(6, Number(heading.tagName[1]) + by);
+      const next = content.ownerDocument.createElement('h' + level);
+      for (const name of heading.getAttributeNames()) next.setAttribute(name, heading.getAttribute(name));
+      next.dataset.level = String(level);
+      next.append(...heading.childNodes);
+      heading.replaceWith(next);
+    }
+  }
+  // Google sign-in and the storage list render after a fetch; keep them in order too.
+  const Observer = globalThis.MutationObserver;
+  if (typeof Observer === 'function') new Observer(() => demoteHeadings()).observe(content, { childList: true, subtree: true });
   function render(next) {
     google?.dispose();
     archive?.dispose();
@@ -99,19 +123,18 @@ export function accountWorkspace(api, { authenticated, signedOut }) {
     google = api.googleConfigured || (status.account && api.googleLinkAvailable === false)
       ? googleAccountControl(api, status.account, authenticated) : null;
     if (status.account) {
-      const allow = el('input', {
-        type: 'checkbox',
-        checked: status.account.memoryAllowed,
-        id: 'account-memory',
-      });
+      const allow = el('input', { type: 'checkbox', id: 'account-memory' });
       allow.checked = status.account.memoryAllowed === true;
+      const memoryGroup = group('Memory', el('label', { class: 'checkbox-field' }, allow,
+        'Allow models to use relevant earlier messages and saved notes from my chats.'),
+      el('p', { class: 'settings-note' }, 'Each model has its own setting in Chat settings. Private chats and messages sent with memory off stay out of cross-chat recall.'));
       allow.addEventListener('change', async () => {
         allow.disabled = true;
         try {
           status.account = await api.post('/api/accounts/memory', { allowed: allow.checked });
         } catch (error) {
           allow.checked = status.account.memoryAllowed;
-          content.append(el('p', { role: 'alert' }, error.message));
+          memoryGroup.append(el('p', { role: 'alert' }, error.message));
         } finally {
           allow.disabled = false;
         }
@@ -122,100 +145,69 @@ export function accountWorkspace(api, { authenticated, signedOut }) {
         inventory.replaceChildren(storageInventoryView(api));
         void api.get('/api/state').catch(() => {});
       });
-      content.append(
-        el('h1', {}, status.account.name),
-        el('p', {}, 'Local account on this Mac'),
-        el(
-          'button',
-          {
-            type: 'button',
-            class: 'secondary',
-            onClick: async (event) => {
-              const button = event.currentTarget;
-              button.disabled = true;
-              try {
-                await api.post('/api/accounts/sign-out');
-                try {
-                  await credential('clear');
-                } finally {
-                  signedOut();
-                }
-              } catch (error) {
-                button.disabled = false;
-                content.append(el('p', { role: 'alert' }, error.message));
-              }
-            },
-          },
-          'Sign out',
-        ),
-        ...(google ? [google.element] : []),
-        el('h2', {}, 'Cross-chat memory'),
-        el(
-          'label',
-          { class: 'checkbox-field' },
-          allow,
-          'Allow models to use relevant earlier messages and saved notes from my chats.',
-        ),
-        el('p', {}, 'Each model has its own setting in Chat settings. Private chats and messages sent with memory off stay out of cross-chat recall.'),
-        ...(archive ? [archive.element] : []),
-        el('h2', {}, 'Model storage'),
-        inventory,
-      );
-      const recovery = el('button', { type: 'button' }, 'Create a recovery code');
-      const recoveryPassword=el('input',{type:'password',autocomplete:'current-password','aria-label':'Current password for recovery code'});
-      recovery.addEventListener('click', async () => {
-        if(recovery.disabled)return;
-        recovery.disabled=true;
+      const signOut = el('button', { type: 'button', class: 'secondary', onClick: async (event) => {
+        const button = event.currentTarget;
+        button.disabled = true;
         try {
-          const result = await api.post('/api/accounts/recovery',{password:recoveryPassword.value});
-          recoveryPassword.value='';
-          content.append(
-            el(
-              'p',
-              {},
-              'Keep this code somewhere safe. It works once and replaces any earlier recovery code.',
-            ),
-            el('code', {}, result.recoveryCode),
+          await api.post('/api/accounts/sign-out');
+          try { await credential('clear'); } finally { signedOut(); }
+        } catch (error) {
+          button.disabled = false;
+          profile.append(el('p', { role: 'alert' }, error.message));
+        }
+      } }, 'Sign out');
+      const profile = group('Profile',
+        el('div', { class: 'account-row' },
+          el('div', {}, el('strong', { class: 'account-name' }, status.account.name), el('p', { class: 'settings-note' }, 'Local account on this Mac')),
+          signOut));
+      if (protectedReturnAvailable()) {
+        const keep = el('button', { type: 'button', class: 'secondary', onClick: async (event) => {
+          const button = event.currentTarget;
+          button.disabled = true;
+          try {
+            await remember(api);
+            button.textContent = 'Signed in on this Mac';
+          } catch (error) {
+            profile.append(el('p', { role: 'alert' }, error.message));
+            button.disabled = false;
+          }
+        } }, 'Keep me signed in on this Mac');
+        profile.append(el('div', { class: 'account-row' }, el('p', { class: 'settings-note' }, 'Reopen this account on this Mac without typing your password.'), keep));
+      }
+      if (google) profile.append(google.element);
+      const recovery = el('button', { type: 'button', class: 'secondary' }, 'Create a recovery code');
+      const recoveryPassword = el('input', { type: 'password', id: 'recovery-password', autocomplete: 'current-password', 'aria-label': 'Current password for recovery code' });
+      const security = group('Security',
+        el('p', { class: 'settings-note' }, 'A recovery code lets you set a new password if you forget this one. Creating a code replaces any earlier code.'),
+        el('label', { class: 'account-label', for: recoveryPassword.id }, 'Current password'),
+        el('div', { class: 'account-inline' }, recoveryPassword, recovery));
+      recovery.addEventListener('click', async () => {
+        if (recovery.disabled) return;
+        recovery.disabled = true;
+        try {
+          const result = await api.post('/api/accounts/recovery', { password: recoveryPassword.value });
+          recoveryPassword.value = '';
+          security.append(
+            el('p', {}, 'Keep this code somewhere safe. It works once and replaces any earlier recovery code.'),
+            el('code', { class: 'recovery-code' }, result.recoveryCode),
           );
         } catch (error) {
-          content.append(el('p', { role: 'alert' }, error.message));
-        }
-        finally { recovery.disabled=false; }
+          security.append(el('p', { role: 'alert' }, error.message));
+        } finally { recovery.disabled = false; }
       });
-      if (protectedReturnAvailable())
-        content.append(
-          el(
-            'button',
-            {
-              type: 'button',
-              onClick: async (event) => {
-                const button = event.currentTarget;
-                button.disabled = true;
-                try {
-                  await remember(api);
-                  button.textContent = 'Signed in on this Mac';
-                } catch (error) {
-                  content.append(el('p', { role: 'alert' }, error.message));
-                  button.disabled = false;
-                }
-              },
-            },
-            'Keep me signed in on this Mac',
-          ),
-        );
-      content.append(el('label',{},'Current password to create or replace a recovery code',recoveryPassword),recovery);
-      const remove = el('button', { type: 'button' }, 'Delete account');
-      const confirmName = el('input', { 'aria-label': 'Account name to delete', autocomplete: 'off' });
+      const remove = el('button', { type: 'button', class: 'secondary danger' }, 'Delete account');
+      const confirmName = el('input', { 'aria-label': 'Account name to delete', autocomplete: 'off', placeholder: 'Account name' });
       const password = el('input', {
         type: 'password',
         'aria-label': 'Password to delete account',
         autocomplete: 'current-password',
+        placeholder: 'Password',
       });
-      const confirm = el('button', { type: 'submit' }, 'Permanently delete account');
+      const confirm = el('button', { type: 'submit', class: 'danger' }, 'Permanently delete account');
       const warning = el('p', { role: 'status' });
       const deletion = el(
         'form',
-        { hidden: true },
+        { hidden: true, class: 'account-form account-deletion' },
         el(
           'p',
           {},
@@ -228,6 +220,7 @@ export function accountWorkspace(api, { authenticated, signedOut }) {
       );
       remove.addEventListener('click', () => {
         deletion.hidden = false;
+        confirmName.focus();
       });
       deletion.addEventListener('submit', async (event) => {
         event.preventDefault();
@@ -244,10 +237,21 @@ export function accountWorkspace(api, { authenticated, signedOut }) {
           confirm.disabled = false;
         }
       });
-      content.append(remove, deletion);
+      if (placement !== 'settings') content.append(el('h1', {}, status.account.name), el('p', {}, 'Local account on this Mac'));
+      content.append(profile, memoryGroup, security,
+        ...(archive ? [archive.element] : []),
+        group('Model storage', inventory),
+        group('Danger zone',
+          el('div', { class: 'account-row' },
+            el('p', { class: 'settings-note' }, 'Deleting your account removes its chats, files and model references from this Mac.'),
+            remove),
+          deletion));
+      content.dataset.signedIn = 'true';
+      demoteHeadings();
       return;
     }
-    content.append(el('h1', {}, status.hasAccounts ? 'Your local account' : 'Account & storage'));
+    delete content.dataset.signedIn;
+    if (placement !== 'settings') content.append(el('h1', {}, status.hasAccounts ? 'Your local account' : 'Account & storage'));
     const form = el('form', { class: 'account-form' });
     content.append(form);
     function credentials(create) {
@@ -381,7 +385,15 @@ export function accountWorkspace(api, { authenticated, signedOut }) {
     }
     credentials(!status.hasAccounts);
     if (google) content.append(google.element);
-    if (!status.hasAccounts) content.append(el('h2', {}, 'Model storage'), storageInventoryView(api));
+    if (!status.hasAccounts) content.append(group('Model storage', storageInventoryView(api)));
+    demoteHeadings();
   }
-  return { element: content, render };
+  // Page placement uses h1 and h2. Inside Settings (dialog h2, panel h3) every
+  // heading moves down two levels, so the outline stays in order.
+  function setPlacement(next) {
+    if (next === placement) return;
+    placement = next;
+    if (status !== undefined) render(status);
+  }
+  return { element: content, render, setPlacement, placement: () => placement };
 }

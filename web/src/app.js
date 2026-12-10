@@ -1,6 +1,5 @@
 import {restoreAccount} from './account-return.js';
 import {conversationTitle,conversationWorkspace} from './conversation.js';
-import {recentWorkView} from './recent-work.js';
 import {trendWorkspace} from './trends.js';
 import {toolBuilderView,savedToolView,savedBuildSetup} from './tools.js';
 import {toolBuildView} from './tool-build.js';
@@ -25,7 +24,7 @@ const sidebar = chatSidebar({
   onNewModel: () => { layout.closeOverlay(); newTool(); },
 });
 $('sidebar-slot').append(sidebar.element);
-const layout = sidebarLayout({shell:document.querySelector('.shell'), sidebar:$('sidebar'), toggle:$('sidebar-toggle'), backdrop:$('sidebar-backdrop'),
+const layout = sidebarLayout({shell:document.querySelector('.shell'), sidebar:$('sidebar'), toggle:$('sidebar-toggle'), backdrop:$('sidebar-backdrop'), content:$('main'),
   media: typeof window.matchMedia === 'function' ? window.matchMedia('(max-width: 800px)') : null});
 let selection=null,selectionKey='';
 const preferences=()=>({priority:$('model-priority').value,allowDownload:$('allow-download').checked,...($('download-budget').value!==''?{maxDownloadGB:Number($('download-budget').value)}:{})});
@@ -36,7 +35,10 @@ const supports = feature => health?.features?.[feature] === true;
 const hasConversations = () => ['generalConversations','emailConversations','imageConversations','tripConversations','researchConversations','salesConversations'].some(supports);
 const mac = macStatus({chip:$('mac-status'), badge:$('connection-badge'), jobs:$('mac-jobs'), popover:$('mac-popover'),
   onConnect:()=>view('connection'), onActivity:()=>{if(!holdActiveBuild())view('activity');}, onSettings:()=>openSettings('mac', $('mac-status'))});
-const settings = settingsDialog($('settings-dialog'), {onSelect: tab => { if (tab === 'account') renderAccountSettings(); }});
+// Focus returns to the opener, or to the sidebar toggle or the page when the
+// opener now sits in the closed phone slide-over.
+const settings = settingsDialog($('settings-dialog'), {onSelect: tab => { if (tab === 'account') renderAccountSettings(); },
+  fallbackFocus: () => [$('sidebar-toggle'), $('main')]});
 const models = modelsPage({
   onOpenModel: model => openModel(model),
   onCreateTool: () => newTool(),
@@ -44,7 +46,10 @@ const models = modelsPage({
 });
 $('models-view').append(models.element);
 function renderModels() {
-  models.update(sidebar.models(), {canCreateTool: !api.connected || supports('reusableTools'), canMonthlyReport: !api.connected || supports('csvTrends')});
+  // Create a tool is offered wherever More › Create a tool is (older companions
+  // open it as one-time tasks).
+  const createTool = document.querySelector('#more-menu [data-view="workspace"]');
+  models.update(sidebar.models(), {canCreateTool: Boolean(createTool && !createTool.hidden), canMonthlyReport: !api.connected || supports('csvTrends')});
   markCurrent();
 }
 function openSettings(tab, from = document.activeElement) {
@@ -93,14 +98,12 @@ const conversation=conversationWorkspace(api,{
   canChat:()=>supports('generalConversations'), canPlanTasks:()=>supports('taskPlanning'), canUseSalesCsv:()=>supports('salesConversations'),
   canReviewCsv:()=>supports('csvTrends'), canPlanTrip:()=>supports('tripConversations'),
   canResearch:()=>supports('researchConversations'), canFactCheck:()=>supports('chatFactChecks'), canMakeImage:()=>supports('imageConversations'),
-  canDraftEmail:()=>supports('emailConversations'), onHistory:history=>{sidebar.update(history);renderModels();}, onMonthlyReport:(source,request,files)=>{
+  canDraftEmail:()=>supports('emailConversations'), canGiveFeedback:()=>supports('turnFeedback'), onHistory:history=>{sidebar.update(history);renderModels();}, onMonthlyReport:(source,request,files)=>{
   trends.startMonthly(source,request,files);
   view('trends');
 }});
 $('conversation-view').append(conversation.element);
 const trends=trendWorkspace(api,{onTask:id=>{currentTask=id;selectActivityTask(id);},onSaved:refreshSavedCount});$('trends-view').append(trends.element);
-const recentWork=recentWorkView({onOpen:id=>run(()=>openSavedTask(id)),onReuse:tool=>run(()=>useTrendTool(tool))});
-conversation.content.append(recentWork.element);
 const toolJob=async created=>{currentTask=created.taskId;taskLoad++;selectActivityTask(currentTask);await watchJob(created.jobId,currentTask);};
 const toolBuilder=toolBuilderView(api,{getDataset:()=>dataset,getCapabilities:()=>health?.features??{},onKindChange:kind=>{document.querySelector('.file-zone').hidden=kind==='email';document.querySelector('.quick-task').hidden=kind==='email';},onJob:toolJob,onError:message=>notify(message,true),onReview:reviewed=>{$('workspace-heading').hidden=reviewed;$('setup-workbench').dataset.reviewed=String(reviewed);},onBuild:async(body,context)=>{showBuild();await toolBuild.start(body,context);}});
 $('tool-builder-slot').append(toolBuilder);
@@ -122,6 +125,8 @@ const accounts = accountWorkspace(api, {
     const adoptedChat = health?.accounts && !health.accounts.hasAccounts ? displayedChat : null;
     health.accounts = status;
     document.getElementById('protect-chats')?.remove();
+    // Creating an account or signing in from Settings finishes there.
+    settings.close({returnFocus:false});
     accounts.render(status); renderCompanionCompatibility(); updateConnection();
     view(hasConversations() ? 'conversation' : 'workspace');
     try {
@@ -132,7 +137,10 @@ const accounts = accountWorkspace(api, {
   },
   signedOut: () => { disconnect(true); window.location.reload(); },
 });
-function mountAccounts(target) { if (accounts.element.parentElement !== target) target.append(accounts.element); }
+function mountAccounts(target) {
+  accounts.setPlacement(target === $('settings-account') ? 'settings' : 'page');
+  if (accounts.element.parentElement !== target) target.append(accounts.element);
+}
 mountAccounts($('account-view'));
 const views=['workspace','saved','activity','connection','trends','conversation','account','models'];
 const pageNames={workspace:'Create a tool',saved:'Your tools & tasks',activity:'Activity',trends:'CSV trends',conversation:'Conversation',account:'Account & storage',models:'Models'};
@@ -423,7 +431,6 @@ function updateSaved(state) {
   $('saved-count').textContent=String((state.tasks?.length||0)+(state.trendTools?.length||0));
   latestState = state; mac.update({connected:api.connected, machine:health?.machine?.chip || '', state});
   $('settings-mac-queue').textContent = api.connected ? (mac.summary().label || 'Nothing running') : 'Not connected';
-  recentWork.update({...state, tasks:(state.tasks || []).filter(task=>task.kind !== 'conversation')});
 }
 observeLocalActivity(event => {
   if (event.type === 'account-locked') { disconnect(true); window.location.reload(); return; }
@@ -431,9 +438,12 @@ observeLocalActivity(event => {
     conversation.observe(event.state);updateSaved(event.state);
     const hasReply = event.state.tasks?.some(task => task.kind === 'conversation' && task.turns?.some(turn => turn.answer));
     if(health?.accounts && !health.accounts.hasAccounts && hasReply && !document.getElementById('protect-chats')) {
-      const prompt=el('div',{id:'protect-chats'},el('p',{},'Protect your saved chats with a local account.'));
-      prompt.append(el('button',{type:'button',onClick:()=>openSettings('account')},'Protect my chats'),el('button',{type:'button',onClick:()=>{prompt.hidden=true;}},'Later'));
-      conversation.element.append(prompt);
+      // A slim, dismissible banner above the composer.
+      const prompt=el('div',{id:'protect-chats',class:'chat-banner',role:'region','aria-label':'Protect your chats'},el('p',{},'Protect your saved chats with a local account.'));
+      prompt.append(el('button',{type:'button',class:'text-button',onClick:()=>openSettings('account')},'Protect my chats'),
+        el('button',{type:'button',class:'icon-button','aria-label':'Dismiss',title:'Not now',onClick:()=>{prompt.hidden=true;conversation.element.querySelector('[aria-label="Your question"]')?.focus();}},
+          el('span',{'aria-hidden':'true'},'×')));
+      conversation.banners.append(prompt);
     }
   }
   if (event.type === 'disconnected') { displayedChat = null; updateSaved({}); }
@@ -514,9 +524,7 @@ $('settings-open-chat-settings').addEventListener('click',()=>{
   settings.close({returnFocus:false});
   if(!api.connected){view('connection');return;}
   view('conversation');
-  const panel=document.querySelector('#conversation-view .chat-settings');
-  if(panel&&!panel.hidden){panel.open=true;panel.querySelector('summary')?.focus();}
-  else notify('Open a saved chat to change its writing style and model memory.');
+  if(!conversation.openChatSettings())notify('Open a saved chat to change its writing style and model memory.');
 });
 for(const input of document.querySelectorAll('input[name=appearance]')){
   input.checked=input.value===readAppearance();
@@ -526,7 +534,16 @@ for(const id of ['task','model-priority','allow-download','download-budget'])$(i
 $('task-form').addEventListener('submit',event=>run(()=>createTask(event)));
 $('csv').addEventListener('change',()=>run(importCSV));
 $('pair-form').addEventListener('submit',event=>{event.preventDefault();run(()=>pair($('pair-token').value));});
-$('retry-connection').addEventListener('click',()=>run(async()=>{health=await api.get('/api/health');updateConnection();renderRuntime();notify('Your local companion is reachable.');}));
+// Inside Settings the page notice sits behind the modal: answer in This Mac.
+function connectionMessage(message, error = false) {
+  if (!settings.isOpen()) { notify(message, error); return; }
+  const detail = $('connection-detail');
+  detail.textContent = message; detail.classList.toggle('error', error); detail.hidden = false;
+}
+$('retry-connection').addEventListener('click',async()=>{
+  try { health=await api.get('/api/health');updateConnection();renderRuntime();connectionMessage('Your local companion is reachable.'); }
+  catch(error){ connectionMessage(error.message,true); }
+});
 $('disconnect').addEventListener('click',disconnect);
 window.addEventListener('pagehide',()=>{trends.dispose();disconnect();});
 updateConnection();

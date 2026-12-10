@@ -7,7 +7,8 @@
 // - a saved monthly CSV report (state.trendTools);
 // - a personal profile (state.profiles, and chats bound to one);
 // - chats that share one exact tuned adapter binding.
-// Chats with none of these are quick chats and appear under Recent.
+// Chats with none of these are quick chats. Recent lists every chat, like the
+// recents of a chat app; a chat that belongs to a model carries its modelName.
 
 const KIND_LABELS = {
   tool: 'Reusable tool',
@@ -39,7 +40,8 @@ function toolName(tool) {
 /**
  * @param snapshot companion state ({tasks, jobs, trendTools, profiles, profileKinds})
  * @param rows chat rows from chatRows(): {id,title,status,state,search,at,modelKey}
- * @returns {{models: Array, recent: Array}} models newest first; recent rows keep their order.
+ * @returns {{models: Array, recent: Array}} models newest first; recent holds every row in
+ *   its original order, with modelKey and modelName set on rows that belong to a model.
  */
 export function buildModelsIndex(snapshot = {}, rows = []) {
   const state = snapshot || {};
@@ -83,7 +85,7 @@ export function buildModelsIndex(snapshot = {}, rows = []) {
     }
     model.chats.push(row);
   }
-  for (const row of rows) if (!row.modelKey) recent.push(row);
+  for (const row of rows) recent.push(row.modelKey && models.has(row.modelKey) ? {...row, modelName: models.get(row.modelKey).name} : row);
   const result = [...models.values()].map(model => {
     const chats = [...model.chats].sort((a, b) => b.at - a.at || a.id.localeCompare(b.id));
     return {...model, kindLabel: KIND_LABELS[model.kind], chats, chatCount: chats.length,

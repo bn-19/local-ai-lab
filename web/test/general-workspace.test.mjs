@@ -65,7 +65,9 @@ test('file-free requests stay local by default and explicit starters keep the ch
     assert.equal(posts.at(-1).body.datasetId,undefined);
   }
   chat.reset();
-  const emailStarter=[...root.querySelectorAll('.chat-starters button')].find(b=>b.textContent==='Draft an email');
+  assert.deepEqual([...root.querySelectorAll('.chat-starters button')].filter(b=>!b.hidden).map(b=>b.textContent),
+    ['Write an email','Fix my code','Explain something','Create a picture']);
+  const emailStarter=[...root.querySelectorAll('.chat-starters button')].find(b=>b.textContent==='Write an email');
   let focused=false;
   field.focus=()=>{focused=true;};
   emailStarter.click();
@@ -76,16 +78,18 @@ test('file-free requests stay local by default and explicit starters keep the ch
   await submit('Confirm Thursday at Birch Studio with Maya.');
   assert.equal(posts.at(-1).body.kind,'email');
   chat.reset();
-  const starter=[...root.querySelectorAll('.chat-starters button')].find(b=>b.textContent==='Research a question');
+  const starter=[...root.querySelectorAll('.chat-starters button')].find(b=>b.textContent==='Create a picture');
   starter.click();
-  await submit('Why does the sky look blue?');
-  assert.equal(posts.at(-1).body.kind,'research');
+  assert.match(field.placeholder,/describe the picture/i);
+  await submit('A quiet harbour at dawn');
+  assert.equal(posts.at(-1).body.kind,'image');
   const first=posts.at(-1);
   const saved={ id:first.url.split('/')[3], kind:'conversation', recipeKind:'general', request:'Brainstorm a workshop',
     turns:[{id:first.body.turnId,request:'Brainstorm a workshop',answer:{kind:'text',text:'Try a zine workshop.'}}],
     model:{id:'local'},prepared:{ evidence:{ total:2,checks:[{label:'Writing'},{label:'Revision'}] } } };
   chat.open(saved);
-  assert.equal(root.querySelector('h1').textContent,'Local conversation');
+  assert.equal(root.querySelectorAll('h1').length,1);
+  assert.equal(root.querySelector('.chat-header h1').textContent,'Brainstorm a workshop','the header names the chat');
   assert.match(root.querySelector('.chat-answer').textContent,/zine/);
   await submit('Write an email invitation for that workshop.');
   assert.equal(posts.at(-1).body.kind,'general');
@@ -112,10 +116,11 @@ test('a general-only companion opens to Conversation and resumes work across tas
     assert.equal(page.hidden,false);
     assert.equal(document.getElementById('new-chat').hidden,false);
     assert.equal(page.querySelector('[data-chat-id]'),null,'the chat list lives in the sidebar only');
-    assert.deepEqual([...page.querySelectorAll('.chat-starters button')].filter(b=>!b.hidden).map(b=>b.textContent),['Brainstorm ideas']);
+    assert.equal(page.querySelector('h1').textContent,'What can I help with?');
+    assert.deepEqual([...page.querySelectorAll('.chat-starters button')].filter(b=>!b.hidden).map(b=>b.textContent),['Fix my code','Explain something']);
     assert.equal(page.querySelector('.chat-file').hidden,true);
-    const rows=[...page.querySelectorAll('.recent-work-link')];
-    assert.deepEqual(rows.map(b=>b.querySelector('strong').textContent),['Monthly hours']);
+    assert.equal(page.querySelector('.recent-work'),null,'the sidebar lists recent work, not the landing');
+    assert.equal(page.querySelector('.chat-privacy').hidden,true,'private chat lives in the composer menu, for local accounts');
     const sidebar=document.getElementById('sidebar');
     assert.equal(sidebar.querySelector('.sidebar-chat-title').textContent,'Plan a workshop');
     sidebar.querySelector('[data-chat-id]').click(); await flush();

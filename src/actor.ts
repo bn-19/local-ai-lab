@@ -20,9 +20,42 @@ export class Project extends Actor {
     const next = JSON.parse(value);
     const taskId = key.startsWith('task:') ? key.slice(5) : key.startsWith('job:') ? next?.taskId : null;
     if (taskId && state['forgottenChat:' + taskId]) throw Error('This conversation was deleted.');
+    // Feedback belongs to turnFeedback alone. A reply saved from an earlier read
+    // keeps the ratings given while it ran instead of erasing them.
+    const previous = key.startsWith('task:') ? state[key] : null;
+    if (previous?.kind === 'conversation' && next?.kind === 'conversation' && Array.isArray(next.turns)) {
+      const ratings = new Map((previous.turns ?? []).filter((turn: any) => turn?.feedback).map((turn: any) => [turn.id, turn.feedback]));
+      next.turns = next.turns.map((turn: any) => {
+        const { feedback: _ignored, ...rest } = turn ?? {};
+        return ratings.has(rest.id) ? { ...rest, feedback: ratings.get(rest.id) } : rest;
+      });
+    }
     state[key] = next;
     this.state = JSON.stringify(state);
     return this.state;
+  }
+  // Good / Needs work on one saved reply, in one persisted assignment. The same
+  // rating again is a no-op (it keeps its first time); null clears it.
+  async turnFeedback(id: string, turnId: string, input: string): Promise<string> {
+    const records = JSON.parse(this.state), key = 'task:' + id, task = records[key];
+    const { rating, at } = JSON.parse(input);
+    if (!['good', 'needs-work', null].includes(rating) || (rating !== null && !Number.isFinite(at)))
+      throw Error('Invalid feedback.');
+    if (records['forgottenChat:' + id] || task?.kind !== 'conversation') throw Error('Conversation not found.');
+    const index = (task.turns ?? []).findIndex((turn: any) => turn?.id === turnId);
+    if (index < 0) throw Error('Message not found.');
+    const turn = task.turns[index];
+    if (rating === null) {
+      if (!turn.feedback) return 'null';
+      const { feedback: _cleared, ...rest } = turn;
+      task.turns[index] = rest;
+    } else if (turn.feedback?.rating === rating) {
+      return JSON.stringify(turn.feedback);
+    } else {
+      task.turns[index] = { ...turn, feedback: { rating, at } };
+    }
+    this.state = JSON.stringify(records);
+    return JSON.stringify(task.turns[index].feedback ?? null);
   }
   // A restore publishes every record and its receipt in one persisted assignment.
   // Clearing the ticket also fences a delayed commit after rollback or restart.

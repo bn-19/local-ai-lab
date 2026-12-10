@@ -10,44 +10,7 @@
  * which WebKit does not expose as a media query) and
  * prefers-contrast: more all return to opaque surfaces.
  */
-:where(:root) {
-  --glass-tint: rgba(255, 255, 255, .74);
-  --glass-tint-strong: rgba(255, 255, 255, .88);
-  --glass-tint-quiet: rgba(255, 255, 255, .5);
-  --glass-rim: rgba(255, 255, 255, .7);
-  --glass-edge: rgba(28, 41, 51, .10);
-  --glass-shadow: 0 1px 2px rgba(28, 41, 51, .05), 0 8px 24px -14px rgba(28, 41, 51, .16);
-  --glass-specular: inset 0 1px 0 var(--glass-rim);
-  --glass-blur: blur(18px) saturate(120%);
-  --control-shadow: 0 1px 2px rgba(28, 41, 51, .06);
-  --selected-fill: color-mix(in srgb, var(--accent) 10%, var(--surface));
-  --radius-panel: 22px;
-  --radius-control: 999px;
-  --sidebar-inset: 10px;
-}
-@media (prefers-color-scheme: dark) {
-  :where(:root:not([data-appearance=light])) {
-    --glass-tint: rgba(32, 38, 45, .74);
-    --glass-tint-strong: rgba(36, 43, 50, .88);
-    --glass-tint-quiet: rgba(48, 58, 68, .4);
-    --glass-rim: rgba(255, 255, 255, .07);
-    --glass-edge: rgba(255, 255, 255, .08);
-    --glass-shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 10px 28px -14px rgba(0, 0, 0, .5);
-    --control-shadow: none;
-    --selected-fill: color-mix(in srgb, var(--accent) 14%, var(--surface));
-  }
-}
-:where(:root[data-appearance=dark]) {
-  --glass-tint: rgba(32, 38, 45, .74);
-  --glass-tint-strong: rgba(36, 43, 50, .88);
-  --glass-tint-quiet: rgba(48, 58, 68, .4);
-  --glass-rim: rgba(255, 255, 255, .07);
-  --glass-edge: rgba(255, 255, 255, .08);
-  --glass-shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 10px 28px -14px rgba(0, 0, 0, .5);
-  --control-shadow: none;
-  --selected-fill: color-mix(in srgb, var(--accent) 14%, var(--surface));
-}
-
+/* Glass tokens (light and dark) are defined with the colour tokens in styles.css. */
 html, body { background: var(--bg); }
 body { min-height: 100vh; }
 
@@ -101,12 +64,9 @@ button.primary, .button.primary {
   box-shadow: var(--control-shadow);
 }
 button.primary:hover, .button.primary:hover { border-color: var(--accent-hover); background: var(--accent-hover); }
-.text-button, .text-button:hover, .text-button:active,
-.recent-work-link, .recent-work-link:hover { background: transparent; box-shadow: none; transform: none; }
+.text-button, .text-button:hover, .text-button:active { background: transparent; box-shadow: none; transform: none; }
 .sidebar-item, .sidebar-disclosure, .sidebar-heading, .mac-status, .sidebar-toggle { box-shadow: none; border: 0; }
 .sidebar-item:not(:hover):not([aria-current]), .sidebar-disclosure:not(:hover), .sidebar-heading:not(:hover):not([aria-current]), .mac-status:not(:hover):not([aria-expanded=true]) { background: transparent; }
-.chat-starters button { border-radius: var(--radius-control); background: var(--glass-tint-quiet); box-shadow: none; }
-.chat-starters button:hover { background: var(--surface); }
 
 input, textarea, select {
   border-radius: 12px;
@@ -118,8 +78,9 @@ input[type=file] { background: transparent; border-color: transparent; box-shado
 input::file-selector-button { border-radius: var(--radius-control); background: var(--surface); border-color: var(--glass-edge); }
 
 /* Panels. */
-.chat-composer, .job-panel, .live-activity, .build-status-shell, .tool-run-form, .data-insights, .charts > .chart { border-radius: var(--radius-panel); }
-.chat-composer { padding: 14px; transition: border-color .2s ease, box-shadow .2s ease; }
+.job-panel, .live-activity, .build-status-shell, .tool-run-form, .data-insights, .charts > .chart { border-radius: var(--radius-panel); }
+/* The composer's shape and spacing are in styles.css (Conversation, phase 2). */
+.chat-composer { transition: border-color .2s ease, box-shadow .2s ease; }
 .chat-composer:focus-within,
 #dashboard .followup:focus-within {
   border-color: color-mix(in srgb, var(--accent) 55%, transparent);
@@ -127,18 +88,10 @@ input::file-selector-button { border-radius: var(--radius-control); background: 
 }
 .chat-composer > textarea:focus-visible { outline: 0; }
 .chat-composer > textarea { background: transparent; box-shadow: none; }
-.chat-file { border-radius: var(--radius-control); border-color: var(--glass-edge); background: var(--glass-tint-quiet); }
-.conversation-workspace .chat-question {
-  border-radius: 18px 18px 6px 18px;
-  background: var(--selected-fill);
-  box-shadow: none;
-}
-.chat-picture img { border-radius: 18px; }
 #notice { border-radius: 16px; }
 #notice.error { background: color-mix(in srgb, var(--amber-bg) 92%, transparent); }
 .boundary, .instructions { border-radius: var(--radius-panel); padding: 22px; }
 .instructions code { border-radius: 10px; background: var(--rail); border-color: var(--glass-edge); }
-.recent-work li { border-top-color: var(--glass-edge); }
 #saved-list .task-row { border-top-color: var(--glass-edge); }
 
 /* Saved tools inside the activity column already sit on a panel. */
@@ -149,14 +102,10 @@ input::file-selector-button { border-radius: var(--radius-control); background: 
 #dashboard .followup { border-radius: var(--radius-control); }
 #dashboard .followup input { background: transparent; box-shadow: none; }
 
-/* Conversation results. */
-article[data-answer=draft] .chat-answer, .research-citation, .trip-day { background: var(--surface); border-color: var(--glass-edge); box-shadow: none; }
-.chat-source:not([hidden]) { background: var(--surface); box-shadow: none; }
-
 /* Readable content: charts and tables keep solid ink. */
 .chart svg text { fill: var(--muted); }
 
-/* Links, account page, the protect-chats prompt and file choices. */
+/* Links, account page and file choices. */
 a:not(.button) { color: var(--accent); text-underline-offset: 2px; }
 a:not(.button):hover { color: var(--accent-hover); }
 .account-workspace { max-width: 720px; margin: 0 0 2rem; }
@@ -167,8 +116,6 @@ a:not(.button):hover { color: var(--accent-hover); }
 .account-workspace .task-row h3 { margin: 0; }
 .account-workspace .task-row p { margin: 0; font-size: 13px; color: var(--muted); }
 .account-workspace .task-row button { justify-self: start; margin-top: 6px; }
-#protect-chats { width: 100%; max-width: 740px; margin-inline: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; padding: 14px 16px 14px 20px; border: 1px solid var(--glass-edge); border-radius: var(--radius-panel); background: var(--surface); box-shadow: none; }
-#protect-chats p { margin: 0; flex: 1 1 260px; }
 .trend-workspace .file-choice { border-radius: var(--radius-control); padding: 6px 16px; border-color: var(--glass-edge); background: var(--surface); box-shadow: var(--control-shadow); }
 
 /* Accessibility and capability fallbacks. */
