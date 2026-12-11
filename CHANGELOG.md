@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Draft tuning examples from a chat's task description with its local model. Drafts can be edited, approved or removed, and only approved examples are used to tune.
+- Label every reviewed model as running well, close, or too big for this Mac, suggest one starter model on first launch by memory tier, and prefer larger reviewed models on Macs with more memory.
 - Stream plain-text chat replies from Ollama models so words appear while the local model writes; the validated reply still replaces the preview when it is saved. MLX replies still arrive whole.
 - Keep requested names and exact sentence counts in short drafts, and run installed-model comparisons only when requested.
 - Show download approval and progress during first model setup.

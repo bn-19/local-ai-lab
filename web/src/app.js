@@ -16,7 +16,7 @@ import { modelsPage } from './models-page.js';
 import { modelPage, formatBytes } from './model-page.js';
 import { personalisationPanel, modelSuggestion, suggestionCard, personalStarters, landingBanner } from './memory.js';
 import { improvementNotice, improvementSettingsPanel } from './improvement.js';
-import { welcomePanel, shouldShowWelcome, welcomeDismissed, dismissWelcome, WELCOME_GREETING } from './welcome.js';
+import { welcomePanel, shouldShowWelcome, welcomeDismissed, dismissWelcome, WELCOME_GREETING, fitBadge } from './welcome.js';
 import { offlineBanner, reachabilityTracker } from './states.js';
 import { dataPanel } from './data-panel.js';
 const $ = id => document.getElementById(id);
@@ -105,7 +105,7 @@ async function loadModelList() {
 function renderModels() {
   models.update(sidebar.models(), {lifecycle: lifecycle(), storage: lifecycle() ? modelList?.storage : null,
     storageError: lifecycle() && !modelList ? modelListError : '', loading: api.connected && !latestState,
-    canChat: !api.connected || hasConversations(), work: otherWork()});
+    canChat: !api.connected || hasConversations(), work: otherWork(), catalogFit: api.connected ? health?.catalogFit : null});
   markCurrent();
 }
 function reviewUnsaved() {
@@ -206,7 +206,7 @@ const conversation=conversationWorkspace(api,{
     if (id && health?.accounts?.account) void api.post('/api/accounts/last-chat', { chatId: id }).catch(error => notify(error.message, true));
   },
   // While the welcome shows, it explains and offers the first download itself.
-  chatSetupOffer:()=>api.connected && !api.needsSignIn && !welcomeShown ? health?.chatSetup : null,
+  chatSetupOffer:()=>api.connected && !api.needsSignIn && !welcomeShown ? (health?.chatSetup?.revision ? health.chatSetup : null) : null,
   personalChats:()=>Boolean(health?.accounts),
   canChat:()=>supports('generalConversations'), canPlanTasks:()=>supports('taskPlanning'), canUseSalesCsv:()=>supports('salesConversations'),
   canReviewCsv:()=>supports('csvTrends'), canPlanTrip:()=>supports('tripConversations'),
@@ -233,19 +233,48 @@ $('conversation-view').append(conversation.element);
 // A welcome on the new-chat landing until it is skipped or there is any chat
 // or model. The first download starts only from its Download button.
 const welcome = welcomePanel({
-  onDownload: async offer => {
-    if (!offer?.revision) throw Error('The text model is already on this Mac.');
-    await api.post('/api/chat-model/prepare', {revision: offer.revision});
+  onDownload: async (offer, job) => {
+    const approval = offer?.runtime === 'ollama'
+      ? { runtime: offer.runtime, modelId: offer.modelId, digest: offer.digest, byteLimit: offer.byteLimit,
+        ...(['failed','cancelled','interrupted','ready'].includes(job?.status) ? { retryJobId:job.id } : {}) }
+      : offer?.revision ? { revision: offer.revision } : null;
+    if (!approval) throw Error('The text model is already on this Mac.');
+    const receipt = await api.post('/api/chat-model/prepare', approval);
+    await refreshSavedCount();
+    if (['failed','cancelled','interrupted'].includes(receipt?.status))
+      throw Error('The previous download stopped. Choose Try download again to approve another attempt.');
+  },
+  // A larger reviewed starter uses the same approval as Setup details: the
+  // server's saved approval for this recommendation, never more than the size on the button.
+  onSetupStarter: async starter => {
+    const report = await api.post('/api/models/recommend', {request: 'General conversation', preferences: {priority: 'balanced', allowDownload: true}});
+    if (!report.runtime?.ready) throw Error(report.runtimeSetup || 'Start the local engine first.');
+    if (report.selected?.id !== starter?.modelId || !report.approval) throw Error('This Mac changed since the suggestion. Check again before downloading.');
+    if (report.approval.byteLimit > Math.ceil((starter.downloadGB || 0) * 100) * 1e7) throw Error('The download is larger than shown. Check again before downloading.');
+    await api.post('/api/models/install', report.approval);
     await refreshSavedCount();
   },
   onStop: async job => { if (job?.id) await api.post('/api/jobs/' + encodeURIComponent(job.id) + '/cancel'); await refreshSavedCount(); },
   onSkip: () => { dismissWelcome(); syncWelcome(); conversation.element.querySelector('[aria-label="Your question"]')?.focus(); },
 });
+// The job that sets up the suggested starter: the chat download, or the approved catalog install.
+function starterJob(job) {
+  const starter = health?.starter, offer = health?.chatSetup;
+  if (offer?.runtime === 'ollama') return job?.kind === 'install' &&
+    job.payload?.approval?.model === offer.modelId && job.payload.approval.digest === offer.digest &&
+    ['queued', 'running', 'failed', 'cancelled', 'interrupted', 'ready'].includes(job.status);
+  if (starter?.setup === 'catalog') return job?.kind === 'install' && job.payload?.approval?.model === starter.modelId;
+  return job?.kind === 'chat-setup';
+}
 function syncWelcome() {
   const show = shouldShowWelcome({connected: api.connected && !api.needsSignIn && hasConversations(), state: latestState, dismissed: welcomeDismissed()});
   if (show) {
-    const setupJob = (latestState?.jobs || []).filter(job => job?.kind === 'chat-setup').sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))[0] || null;
-    welcome.update({health, offer: health?.chatSetup || null, setupJob});
+    const matches = (latestState?.jobs || []).filter(starterJob);
+    // The actor uses the same ledger order across Welcome and Models installs.
+    const setupJob = health?.chatSetup?.runtime === 'ollama'
+      ? matches.findLast(job => ['queued', 'running'].includes(job.status)) ?? matches.at(-1)
+      : matches.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))[0];
+    welcome.update({health, offer: health?.chatSetup || null, setupJob: setupJob ?? null});
   }
   if (show === welcomeShown) return;
   welcomeShown = show;
@@ -254,12 +283,18 @@ function syncWelcome() {
 // The chat model finished downloading: read the setup offer again once.
 let healthReload = null;
 function reloadHealthAfterSetup(state) {
-  const offer = health?.chatSetup;
-  if (!offer || healthReload || !(state?.jobs || []).some(job => job?.kind === 'chat-setup' && job.status === 'ready' && job.payload?.revision === offer.revision)) return;
+  const offer = health?.chatSetup, starter = health?.starter;
+  const chatDone = offer && (state?.jobs || []).some(job => job.status === 'ready' && (offer.runtime === 'ollama'
+    ? starterJob(job)
+    : job.kind === 'chat-setup' && job.payload?.revision === offer.revision));
+  const starterDone = starter?.setup === 'catalog' && !starter.installed && (state?.jobs || []).some(job => starterJob(job) && job.status === 'ready');
+  if (healthReload || !(chatDone || starterDone)) return;
   const generation = epoch;
   healthReload = api.get('/api/health').then(next => {
     if (generation !== epoch || !health) return;
     health.chatSetup = next.chatSetup ?? null; health.machine = next.machine ?? health.machine; health.runtimes = next.runtimes ?? health.runtimes;
+    health.chatReady = next.chatReady; health.chatReadyModel = next.chatReadyModel; health.chatSetupError = next.chatSetupError; health.starter = next.starter ?? null;
+    health.catalogFit = next.catalogFit ?? health.catalogFit; health.models = next.models ?? health.models;
     conversation.refreshCapabilities(); syncWelcome();
   }).catch(() => {}).finally(() => { healthReload = null; });
 }
@@ -524,13 +559,14 @@ function renderRuntime() {
   if(!selection){panel.replaceChildren();return;}
   const rec=selection.selected;
   const installed=rec&&health?.models?.some(m=>m.id===rec.id&&m.digest?.replace(/^sha256:/,'')===rec.digest);
-  panel.replaceChildren(el('div',{class:'runtime-row'},el('h2',{},rec?.id||'No compatible model'),rec?el('button',{type:'button',class:'secondary',disabled:busy||installed||!selection.runtime.ready||!selection.approval,onClick:()=>run(install)},installed?'Ready':selection.runtime.ready?`Download · ${number(rec.downloadRequiredGB)} GB`:'Local engine setup required'):null));
+  const fitOf=candidate=>fitBadge({fit:candidate?.fit,label:candidate?.fitLabel,reason:candidate?.fitReason});
+  panel.replaceChildren(el('div',{class:'runtime-row'},el('div',{},el('h2',{},rec?.id||'No compatible model'),rec?fitOf(rec):null),rec?el('button',{type:'button',class:'secondary',disabled:busy||installed||!selection.runtime.ready||!selection.approval,onClick:()=>run(install)},installed?'Ready':selection.runtime.ready?`Download · ${number(rec.downloadRequiredGB)} GB`:'Local engine setup required'):null));
   if(rec && !installed)panel.append(el('p',{},selection.approval
     ? 'Approve up to '+selection.approval.byteLimit.toLocaleString()+' model bytes across attempts. SHA-256 '+selection.approval.digest
     : 'Update your local companion to approve this download.'));
   if(selection.runtimeSetup)panel.append(el('p',{},selection.runtimeSetup));
   const details=el('details',{},el('summary',{},'Setup details'),el('dl',{},el('dt',{},'Task'),el('dd',{},selection.requirements.kind),el('dt',{},'Memory'),el('dd',{},`${number(selection.machine.memoryGB)} GB`),el('dt',{},'Free disk'),el('dd',{},`${number(selection.machine.freeDiskGB)} GB`)));
-  for(const candidate of selection.candidates)details.append(el('h3',{},candidate.id),el('p',{},candidate.reasons.join('. ')),el('p',{},`${candidate.runtime} · ${candidate.memoryBudgetGB} GB memory budget · ${candidate.diskBudgetGB} GB disk budget`),el('p',{},candidate.tuning));
+  for(const candidate of selection.candidates)details.append(el('h3',{},candidate.id,' ',fitOf(candidate)),...(candidate.fitReason?[el('p',{},candidate.fitReason)]:[]),el('p',{},candidate.reasons.join('. ')),el('p',{},`${candidate.runtime} · ${candidate.memoryBudgetGB} GB memory budget · ${candidate.diskBudgetGB} GB disk budget`),el('p',{},candidate.tuning));
   const source=selection.catalogSource;
   details.append(el('p',{},source?.kind==='supabase'&&source.status==='synced'&&Number.isFinite(source.checkedAt)?'Shared catalog · successful read':'Built-in catalog'),el('p',{},selection.selectionBasis));panel.append(details,modelInventoryView(api));
 }
