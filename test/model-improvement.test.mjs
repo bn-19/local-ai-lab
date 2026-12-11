@@ -723,47 +723,21 @@ async function offerWorld(options = {}) {
   return { ...made, db, settings, deps };
 }
 
-test('offer: Turn on saves the same opt-in as Settings, once; invalid answers change nothing', async () => {
+test('a model offer cannot enable the account schedule or resume a model', async () => {
   const { model, db, settings, deps } = await offerWorld();
-  assert.equal(improvementOffer(await db.read(), model), 'ask', 'a new model with the account opt-in off is asked once');
-  assert.equal(improvementStatus({ records: await db.read(), model, machine: idleMachine, now: NOW }).offer, 'ask');
-  for (const bad of [null, [], {}, { answer: 'yes' }, { answer: true }, { answer: 'turn-on', scheduleEnabled: true }])
-    await assert.rejects(answerOffer(model.id, bad, deps), /Choose Turn on or Not now/);
-  await assert.rejects(db.change(model.id, { action: 'offer', answer: 'on', at: NOW }), /Choose Turn on or Not now/, 'the actor checks the answer again');
-  await assert.rejects(settings({ scheduleEnabled: 'yes' }), /Choose on or off/, 'Settings validation is the same function');
-  let records = await db.read();
-  assert.equal(settingsOf(records).paused, true, 'nothing was turned on by a refused answer');
-  assert.equal(records[recordKey(model.id)], undefined, 'and nothing was recorded');
-
-  await answerOffer(model.id, { answer: 'turn-on' }, deps);
-  records = await db.read();
-  const consent = settingsOf(records).scheduleConsent;
-  assert.match(consent, uuidShape); assert.equal(settingsOf(records).paused, false);
-  assert.equal(scheduledImprovementAllowed(records, { payload: { trigger: 'scheduled', scheduleConsent: consent } }), true, 'the scheduler accepts it like a Settings opt-in');
-  assert.deepEqual(records[recordKey(model.id)].offer, { answer: 'turned-on', at: NOW });
-  assert.equal(improvementOffer(records, model), 'on');
-  // Idempotent: the same consent token, the other preferences untouched.
-  await answerOffer(model.id, { answer: 'turn-on' }, deps);
-  records = await db.read();
-  assert.equal(settingsOf(records).scheduleConsent, consent);
-  assert.deepEqual({ ...records.improvementSettings, scheduleConsent: undefined }, { ...defaultImprovementSettings(), paused: false, scheduleConsent: undefined });
-  // Turned off later in Settings: this model is not asked again.
-  await settings({ scheduleEnabled: false });
-  records = await db.read();
-  assert.equal(settingsOf(records).scheduleConsent, undefined);
-  assert.equal(improvementOffer(records, model), 'off');
-});
-
-test('offer: Turn on resumes a paused model; an earlier Settings opt-in is kept as it was', async () => {
-  const { model, db, settings, deps } = await offerWorld();
-  await settings({ scheduleEnabled: true });
-  const consent = settingsOf(await db.read()).scheduleConsent;
-  assert.equal(improvementOffer(await db.read(), model), 'on', 'with consent already given there is nothing to ask');
+  assert.equal(improvementOffer(await db.read(), model), 'ask');
+  for (const bad of [null, [], {}, { answer: 'yes' }, { answer: 'turn-on' }, { answer: 'not-now', scheduleEnabled: true }])
+    await assert.rejects(answerOffer(model.id, bad, deps), /Choose Not now here/);
+  await assert.rejects(db.change(model.id, { action: 'offer', answer: 'turned-on', at: NOW }), /Choose Not now here/);
+  assert.equal(settingsOf(await db.read()).scheduleConsent, undefined);
   await db.change(model.id, { action: 'pause', paused: true });
-  await answerOffer(model.id, { answer: 'turn-on' }, deps);
+  await settings({ scheduleEnabled: true });
   const records = await db.read();
-  assert.equal(settingsOf(records).scheduleConsent, consent);
-  assert.equal(records[recordKey(model.id)].paused, false);
+  const consent = settingsOf(records).scheduleConsent;
+  assert.match(consent, uuidShape);
+  assert.equal(scheduledImprovementAllowed(records, { payload: { trigger: 'scheduled', scheduleConsent: consent } }), true);
+  assert.equal(records[recordKey(model.id)].paused, true, 'account Settings never resumes a paused model');
+  assert.equal(improvementOffer(records, model), 'on');
 });
 
 test('offer: Not now is recorded for that model only and never turns improvement on', async () => {
@@ -781,7 +755,7 @@ test('offer: Not now is recorded for that model only and never turns improvement
   assert.deepEqual(saved[recordKey(model.id)].offer, { answer: 'not-now', at: NOW });
   assert.equal(improvementOffer(saved, model), 'not-now');
   assert.equal(improvementOffer(saved, second), 'ask', 'another model is still asked');
-  assert.equal(improvementStatus({ records: saved, model, machine: idleMachine, now: NOW }).progress.text, 'Improvement is off');
+  assert.equal(improvementStatus({ records: saved, model, machine: idleMachine, now: NOW }).progress.text, 'Background improvement is off');
   // A model that can't improve on this Mac is never offered.
   saved['task:' + main.id] = { ...main, recipeKind: 'email' };
   assert.equal(improvementOffer(saved, model), null);
@@ -790,28 +764,32 @@ test('offer: Not now is recorded for that model only and never turns improvement
 test('progress: plain text for every state, from the record and the gate', () => {
   const progress = (made, extra = {}) => improvementStatus({ records: made.records, model: made.model, device: emptyDevice, machine: idleMachine, now: NOW, ...extra }).progress;
   // No versions yet, still collecting.
-  assert.deepEqual(progress(world({ good: 4 })), { text: 'Waiting for 6 more rated replies', lastRun: '' });
-  assert.equal(progress(world({ good: MIN_TOTAL_EXAMPLES - 1 })).text, 'Waiting for 1 more rated reply');
+  assert.deepEqual(progress(world({ good: 4 })), { text: 'Waiting for 6 more feedback examples', lastRun: '' });
+  assert.equal(progress(world({ good: MIN_TOTAL_EXAMPLES - 1 })).text, 'Waiting for 1 more feedback examples');
   const ready = world();
   assert.equal(progress(ready).text, 'Ready to learn from 12 replies');
   // Waiting for idle, power or resources, or for the interval.
-  assert.equal(progress(ready, { machine: { ...idleMachine, power: { source: 'battery' } } }).text, 'Paused: needs power');
+  assert.equal(progress(ready, { machine: { ...idleMachine, power: { source: 'battery' } } }).text, 'Waiting for power');
   assert.equal(progress(ready, { device: { ...emptyDevice, history: [{ id: id(), kind: 'conversation-turn', status: 'ready', finishedAt: NOW - 1 }] } }).text,
-    'Paused: waiting for the Mac to be idle');
-  assert.equal(progress(ready, { machine: { ...idleMachine, memoryGB: 16 } }).text, 'Paused: needs more free memory or disk');
-  assert.equal(progress(world({ improvement: { lastCompletedAt: NOW - 1 } })).text, 'Next try in a few hours');
+    'Waiting for the Mac to be idle');
+  assert.equal(progress(world({ settings: { onlyOnPower: false, onlyWhenIdle: false } }), {
+    machine: { ...idleMachine, power: { source: 'battery' } },
+    device: { ...emptyDevice, history: [{ id: id(), kind: 'conversation-turn', status: 'ready', finishedAt: NOW - 1 }] }
+  }).text, 'Ready to learn from 12 replies');
+  assert.equal(progress(ready, { machine: { ...idleMachine, memoryGB: 16 } }).text, 'Needs 24 GB of memory, 8 GB free memory and 8 GB free disk');
+  assert.equal(progress(world({ improvement: { lastCompletedAt: NOW - 1 } })).text, 'Waiting a few hours since the last run');
   assert.equal(progress(world({ improvement: { paused: true } })).text, 'Paused');
-  assert.equal(progress(world({ settings: { paused: true, scheduleConsent: undefined } })).text, 'Improvement is off');
+  assert.equal(progress(world({ settings: { paused: true, scheduleConsent: undefined } })).text, 'Background improvement is off');
   const running = world();
   running.records['job:' + id()] = { kind: 'model-improve', status: 'running', payload: { modelRecordId: running.model.id } };
-  assert.equal(progress(running).text, 'Improving now');
+  assert.equal(progress(running).text, 'Improving in the background');
   // A new version kept, then a candidate that was not kept.
   const kept = world();
   const used = collectExamples(kept.records, kept.model.chatIds).map(item => item.id);
   const promoted = { at: NOW - 1, outcome: 'promoted', version: 3, candidate: 7, current: 5, total: 9, exampleIds: used };
   kept.records[recordKey(kept.model.id)] = { modelId: kept.model.id, current: 3, lastCompletedAt: NOW - MIN_INTERVAL_MS - 1,
     versions: [{ number: 2, status: 'kept', exampleCount: 10 }, { number: 3, status: 'kept', exampleCount: 12 }], attempts: [promoted] };
-  assert.deepEqual(progress(kept), { text: 'v3 · learned from 12 replies · Waiting for 8 more rated replies', lastRun: 'New version v3 kept: 7 of 9 checks right, up from 5' });
+  assert.deepEqual(progress(kept), { text: 'v3 · learned from 12 replies · Waiting for 8 more new feedback examples', lastRun: 'New version v3 kept: 7 of 9 checks right, up from 5' });
   kept.records[recordKey(kept.model.id)].attempts = [promoted, { at: NOW, outcome: 'kept-current', reason: 'No held-out user task improved.', exampleIds: used }];
   assert.equal(progress(kept).lastRun, 'Last try not kept. No held-out user task improved.');
   kept.records[recordKey(kept.model.id)].attempts = [promoted, { at: NOW, outcome: 'discarded', reason: 'Some chats or replies it learned from were deleted or made private while it ran, so it was not kept.' }];

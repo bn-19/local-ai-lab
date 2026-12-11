@@ -20,46 +20,34 @@ export function improvementLine(status) {
   return status.label;
 }
 
-// ── The offer when a model is made ──────────────────────────────────────────
-// One plain step, shown until answered (status.offer === 'ask'): Turn on
-// saves the same account opt-in as Settings › Improvement; Not now is kept
-// for this model and it is not asked again.
-export const OFFER_TEXT = 'It learns from replies you mark Good or correct, only on this Mac and only from chats that aren’t private. It runs when the Mac is idle and plugged in, and you can go back to an earlier version at any time.';
-export function offerCard({ name, onTurnOn, onNotNow }) {
-  const turnOn = el('button', { type: 'button', class: 'primary' }, 'Turn on improvement');
+// A model can suggest the account setting. Reviewing it changes no settings.
+function offerCard({ onReviewSettings, onNotNow }) {
+  const review = el('button', { type: 'button', class: 'primary', onClick: event => onReviewSettings(event.currentTarget) }, 'Review account settings');
   const notNow = el('button', { type: 'button', class: 'text-button' }, 'Not now');
   const status = el('p', { class: 'improvement-offer-status', role: 'status' });
-  const element = el('div', { class: 'improvement-offer', role: 'region', 'aria-label': 'Improve this model' },
-    el('p', { class: 'improvement-offer-title' }, el('strong', {}, `Let ${name || 'this model'} keep improving?`)),
-    el('p', { class: 'improvement-offer-text' }, OFFER_TEXT),
-    el('div', { class: 'improvement-offer-actions' }, turnOn, notNow), status);
-  const answer = async (work, button) => {
-    turnOn.disabled = notNow.disabled = true; status.textContent = 'Saving…';
-    try { await work(); }
-    catch (error) { status.textContent = error.message; turnOn.disabled = notNow.disabled = false; button.focus(); }
-  };
-  turnOn.addEventListener('click', () => answer(onTurnOn, turnOn));
-  notNow.addEventListener('click', () => answer(onNotNow, notNow));
+  const element = el('div', { class: 'improvement-offer', role: 'region', 'aria-label': 'Background improvement' },
+    el('p', { class: 'improvement-offer-title' }, el('strong', {}, 'Review background improvement?')),
+    el('p', { class: 'improvement-offer-text' }, 'This setting applies to eligible models in your account on this Mac. Review what they can learn from and when they run before turning it on.'),
+    el('div', { class: 'improvement-offer-actions' }, review, notNow), status);
+  notNow.addEventListener('click', async () => {
+    review.disabled = notNow.disabled = true;
+    status.textContent = 'Saving…';
+    try { await onNotNow(); }
+    catch (error) { status.textContent = error.message; review.disabled = notNow.disabled = false; notNow.focus(); }
+  });
   return element;
 }
-export const offerAnswerText = (answer, status) => answer === 'turn-on'
-  ? 'Improvement is on' + (status?.progress?.text ? ' · ' + status.progress.text : '') + '. Mark replies Good or Needs work to teach it.'
-  : 'Okay. You can turn it on later on the model’s page or in Settings › Improvement.';
 
-/**
- * The offer in a model's chat, right after the model is made (and in its
- * other chats until answered). onAnswered(status) after a saved answer.
- */
-export function improvementOfferCard(api, model, { onAnswered = () => {} } = {}) {
+const offerDismissed = 'You can review background improvement in Settings.';
+
+export function improvementOfferCard(api, model, { onAnswered = () => {}, onReviewSettings = () => {} } = {}) {
   if (model?.improvement?.offer !== 'ask') return null;
-  let element = null;
-  const send = answer => async () => {
-    const status = await api.post('/api/models/' + model.id + '/improvement/offer', { answer });
-    element.replaceChildren(el('p', { class: 'improvement-offer-status', role: 'status' }, offerAnswerText(answer, status)));
-    element.dataset.answered = answer;
+  const element = offerCard({ onReviewSettings, onNotNow: async () => {
+    const status = await api.post('/api/models/' + model.id + '/improvement/offer', { answer: 'not-now' });
+    element.replaceChildren(el('p', { class: 'improvement-offer-status', role: 'status' }, offerDismissed));
+    element.dataset.answered = 'not-now';
     onAnswered(status);
-  };
-  element = offerCard({ name: model.name, onTurnOn: send('turn-on'), onNotNow: send('not-now') });
+  } });
   element.classList.add('chat-improvement-offer');
   element.dataset.modelId = model.id;
   return element;
@@ -78,7 +66,7 @@ export function examplesText(status) {
  * version), runs that were not kept and why, Pause/Resume and Improve now.
  * show(model) loads GET /api/models/:id/improvement.
  */
-export function improvementSection(api, { onChanged = () => {} } = {}) {
+export function improvementSection(api, { onChanged = () => {}, onReviewSettings = () => {} } = {}) {
   const heading = el('h2', { id: 'model-page-improvement-title' }, 'Improvement');
   const line = el('p', { class: 'improvement-line' });
   const reason = el('p', { class: 'improvement-reason muted', hidden: true });
@@ -87,10 +75,10 @@ export function improvementSection(api, { onChanged = () => {} } = {}) {
   const learned = el('p', { class: 'improvement-examples muted' });
   const improveNow = el('button', { type: 'button', class: 'secondary' }, 'Improve now');
   const pause = el('button', { type: 'button', class: 'text-button' }, 'Pause');
-  // After Not now (or turned off in Settings), still one press away here.
-  const turnOn = el('button', { type: 'button', class: 'text-button', hidden: true }, 'Turn on improvement');
+  const reviewSettings = el('button', { type: 'button', class: 'text-button', hidden: true,
+    onClick: event => onReviewSettings(event.currentTarget) }, 'Review account settings');
   const stop = el('button', { type: 'button', class: 'text-button', hidden: true }, 'Stop');
-  const actions = el('div', { class: 'model-page-actions improvement-actions' }, turnOn, improveNow, pause, stop);
+  const actions = el('div', { class: 'model-page-actions improvement-actions' }, reviewSettings, improveNow, pause, stop);
   const versionsTitle = el('h3', {}, 'Versions');
   const versions = el('ul', { class: 'improvement-versions', role: 'list' });
   const triedList = el('ul', { class: 'improvement-tried', role: 'list' });
@@ -100,7 +88,7 @@ export function improvementSection(api, { onChanged = () => {} } = {}) {
   const details = el('div', { class: 'improvement-details' }, learned, actions, versionsTitle, versions, tried, privacy);
   const element = el('section', { class: 'model-page-section model-page-improvement', 'aria-labelledby': heading.id, hidden: true },
     heading, line, reason, lastRun, offerSlot, details, status);
-  let modelId = null, modelName = '', current = null, busy = false, stamp = 0, offerShown = null;
+  let modelId = null, current = null, busy = false, stamp = 0, offerShown = null;
   function render() {
     if (!current) return;
     line.textContent = improvementLine(current);
@@ -115,12 +103,11 @@ export function improvementSection(api, { onChanged = () => {} } = {}) {
     const asking = supported && current.offer === 'ask';
     if (asking && offerShown !== modelId) {
       offerShown = modelId;
-      offerSlot.replaceChildren(offerCard({ name: modelName, onTurnOn: () => answerOffer('turn-on'), onNotNow: () => answerOffer('not-now') }));
+      offerSlot.replaceChildren(offerCard({ onReviewSettings, onNotNow: dismissOffer }));
     }
     if (!asking) { offerShown = null; offerSlot.replaceChildren(); }
     offerSlot.hidden = !asking;
-    turnOn.hidden = !supported || asking || current.offer === undefined || current.settings?.scheduleEnabled !== false;
-    turnOn.disabled = busy;
+    reviewSettings.hidden = !supported || asking || current.offer === undefined || current.settings?.scheduleEnabled !== false;
     learned.textContent = examplesText(current);
     const running = Boolean(current.job);
     improveNow.hidden = running;
@@ -160,16 +147,18 @@ export function improvementSection(api, { onChanged = () => {} } = {}) {
     finally { busy = false; render(); }
   }
   // Errors reach the offer card (it shows them and lets the person try again).
-  async function answerOffer(answer) {
+  async function dismissOffer() {
     if (busy || !modelId) return;
+    const id = modelId, mine = stamp;
     busy = true; render();
     try {
-      current = await api.post('/api/models/' + modelId + '/improvement/offer', { answer });
-      status.textContent = offerAnswerText(answer, current);
+      const next = await api.post('/api/models/' + id + '/improvement/offer', { answer: 'not-now' });
+      if (mine !== stamp) return;
+      current = next;
+      status.textContent = offerDismissed;
       onChanged(current);
     } finally { busy = false; render(); }
   }
-  turnOn.addEventListener('click', () => answerOffer('turn-on').catch(error => { status.textContent = error.message; }));
   function useVersion(number) {
     return act(() => api.post('/api/models/' + modelId + '/versions/' + number + '/use'), next => 'Now using ' + next.current?.label + '.');
   }
@@ -181,7 +170,7 @@ export function improvementSection(api, { onChanged = () => {} } = {}) {
     'Stopped. The current version is unchanged.'));
   async function show(model) {
     const mine = ++stamp;
-    modelId = model?.id || null; modelName = model?.name || ''; current = null; status.textContent = ''; offerShown = null;
+    modelId = model?.id || null; current = null; status.textContent = ''; offerShown = null;
     element.hidden = !modelId || model.kind !== 'chat';
     if (element.hidden) return null;
     line.textContent = 'Checking…'; details.hidden = true; reason.hidden = true; lastRun.hidden = true; offerSlot.hidden = true;

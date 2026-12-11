@@ -5,7 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parseHTML } from 'linkedom';
 import { modelPage } from '../src/model-page.js';
-import { improvementSection, improvementNotice, improvementSettingsPanel, noticeSeen, examplesText } from '../src/improvement.js';
+import { improvementSection, improvementNotice, improvementOfferCard, improvementSettingsPanel, noticeSeen, examplesText } from '../src/improvement.js';
 import { macStatus } from '../src/mac-status.js';
 import { queueSummary } from '../src/activity-state.js';
 
@@ -230,4 +230,21 @@ test('Mac status: a background improvement is named, marked low priority and can
   const mixed = queueSummary({ jobs: [improving, { id: 'r', kind: 'conversation-turn', status: 'queued', createdAt: 2 }] });
   assert.equal(mixed.label, '1 job running · 1 waiting');
   assert.equal(mixed.jobs.find(job => job.id === 'r').background, undefined);
+});
+
+test('model suggestion opens Settings explicitly and only dismissal calls the model API', async t => {
+  dom(t);
+  const requests = [], triggers = [];
+  const model = { id: MODEL, name: 'Synthetic model', improvement: { offer: 'ask' } };
+  const api = { post: async (...args) => { requests.push(args); return { offer: 'not-now' }; } };
+  const card = improvementOfferCard(api, model, { onReviewSettings: from => triggers.push(from) });
+  document.body.append(card);
+  const review = button(card, 'Review account settings');
+  assert.match(card.textContent, /eligible models in your account on this Mac/);
+  review.click();
+  assert.deepEqual(triggers, [review]);
+  assert.deepEqual(requests, []);
+  button(card, 'Not now').click();
+  await flush();
+  assert.deepEqual(requests, [['/api/models/' + MODEL + '/improvement/offer', { answer: 'not-now' }]]);
 });

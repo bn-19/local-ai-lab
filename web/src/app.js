@@ -144,6 +144,7 @@ const modelView = modelPage(api, {
   onWritingStyle: model => { openChat(model.chats[0].id); if (!conversation.openChatSettings()) notify('Open one of this model’s chats to change its writing style.'); },
   improvementAvailable: () => lifecycle() && supports('modelImprovement'),
   onImprovementChanged: () => { void refreshSavedCount(); },
+  onReviewImprovement: from => openSettings('improvement', from),
 });
 $('model-view').append(modelView.element);
 let shownModelId = null;
@@ -778,7 +779,7 @@ function syncImprovementNotice() {
   if (!key && offerAnsweredIn && offerAnsweredIn === chatId) return;
   noticeKey = key; offerAnsweredIn = '';
   conversation.setImprovementNotice(model ? improvementNotice(api, model, {onOpenModel: item => showModelPage(item.id), onDone: () => { void refreshSavedCount(); }})
-    : asking ? improvementOfferCard(api, asking, {onAnswered: () => { offerAnsweredIn = chatId; void refreshSavedCount(); }}) : null);
+    : asking ? improvementOfferCard(api, asking, {onReviewSettings: from => openSettings('improvement', from), onAnswered: () => { offerAnsweredIn = chatId; void refreshSavedCount(); }}) : null);
 }
 // "You've asked for email replies 4 times. Make a model for this?" on the landing.
 const answeredSuggestions = new Set();
