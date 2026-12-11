@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Edit a chat reply to rewrite it: the chat shows your version (marked "Edited by you", with the original a click away and Restore original), uses it as history, and background improvement, when you turn it on, learns from it as an "edited" example that takes precedence over a Good rating for the same reply.
+- Add learned preferences: models on any Mac and runtime, including Ollama chats and Macs too small for weight tuning, learn a short, viewable guide from replies explicitly marked Good, with Turn off and Go back on the model page.
 - Attach a text or code file, a PDF or a Word document to a message in an ordinary chat. The file stays on this Mac, is quoted to the model as data (whole when it fits, otherwise matching passages, and the message says so), and turns with a file never feed background improvement. CSV attachments keep their existing analytics path.
 - Label every reviewed model as running well, close, or too big for this Mac, suggest one starter model on first launch by memory tier, and prefer larger reviewed models on Macs with more memory.
 - Stream plain-text chat replies from Ollama models so words appear while the local model writes; the validated reply still replaces the preview when it is saved. MLX replies still arrive whole.

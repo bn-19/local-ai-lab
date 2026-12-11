@@ -232,3 +232,22 @@ test('Mac status: a background improvement is named, marked low priority and can
   assert.equal(mixed.label, '1 job running · 1 waiting');
   assert.equal(mixed.jobs.find(job => job.id === 'r').background, undefined);
 });
+
+test('settings consent distinguishes local guides from weights before opt-in', async t => {
+  dom(t);
+  const api = fakeApi(status({weightsSupported:false, preferences:{
+    supported:true,on:true,label:'Learned from 3 replies marked Good',
+  }}));
+  const panel = improvementSettingsPanel(api);
+  await panel.load();
+  assert.equal(panel.element.querySelector('#improvement-on').checked, false);
+  assert.match(panel.element.textContent, /Learned preferences make a style guide from replies you mark Good/);
+  assert.match(panel.element.textContent, /Weight tuning uses replies you edit, Good replies, approved corrections and pins/);
+  assert.equal(api.calls.some(([method]) => method === 'PATCH'), false);
+  const section = improvementSection(api);
+  await section.show(model);
+  const privacy = section.element.querySelector('.improvement-privacy').textContent;
+  assert.match(privacy, /Examples stay on this Mac/);
+  assert.doesNotMatch(privacy, /checks it never trained on/);
+  assert.match(section.element.querySelector('.improvement-preferences').textContent, /when memory is enabled/);
+});

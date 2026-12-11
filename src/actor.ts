@@ -86,6 +86,8 @@ function withChatContext(previous: any, record: any): any {
 const MAX_PINS = 20, PIN_CHARS = 500, PIN_TOTAL = 4000;
 const MAX_SUMMARIES = 24, SUMMARY_CHARS = 1500;
 const MAX_MEMORY = 200, MEMORY_CHARS = 300, MAX_FORGOTTEN = 20, MAX_IMPROVEMENT_ATTEMPTS = 20;
+// Learned preferences (lib/learned-preferences.mjs PREFERENCE_CHARS, MAX_PREFERENCE_VERSIONS, MAX_EXAMPLES).
+const PREFERENCE_CHARS = 1400, MAX_PREFERENCE_VERSIONS = 5, MAX_PREFERENCE_EXAMPLES = 200;
 // "Forget that I…" can be undone for a day; after that the note is gone.
 const FORGOTTEN_UNDO_MS = 24 * 60 * 60 * 1000;
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -408,6 +410,51 @@ export class Project extends Actor {
     } else if (change.action === 'pause') {
       if (typeof change.paused !== 'boolean') throw Error('Choose on or off.');
       record.paused = change.paused;
+      record.release = { items, done };
+    } else if (typeof change.action === 'string' && change.action.startsWith('preferences-')) {
+      // Learned preferences (lib/learned-preferences.mjs): a short guide per
+      // model, versioned. The text was checked there and is bounded again here.
+      const savedPreferences = saved.preferences && typeof saved.preferences === 'object' ? saved.preferences : {};
+      const preferences: any = { current: 0, off: false, ...savedPreferences,
+        versions: list(savedPreferences.versions), attempts: list(savedPreferences.attempts) };
+      const unchanged = () => JSON.stringify({ duplicate: true, record: { ...record, release: { items, done } } });
+      if (change.action === 'preferences-attempt') {
+        const attempt = attemptOf(change.attempt);
+        if (!attempt) throw Error('Invalid improvement attempt.');
+        if (preferences.attempts.some((item: any) => item?.jobId && item.jobId === attempt.jobId)) return unchanged();
+        preferences.attempts = [...preferences.attempts, attempt].slice(-MAX_IMPROVEMENT_ATTEMPTS);
+        if (change.counted === true) preferences.lastCompletedAt = attempt.at;
+      } else if (change.action === 'preferences-add') {
+        if (preferences.off || (change.expectedCurrent !== undefined && change.expectedCurrent !== preferences.current))
+          return JSON.stringify({ conflict: 'preferences' });
+        const attempt = attemptOf(change.attempt), version = change.version;
+        if (!attempt || !version || typeof version.text !== 'string' || !version.text.trim() || version.text.length > PREFERENCE_CHARS ||
+            !Number.isInteger(version.exampleCount) || version.exampleCount < 1 || !Number.isFinite(version.createdAt))
+          throw Error('Invalid learned preferences.');
+        if (!Array.isArray(change.sourceChatIds) || !change.sourceChatIds.length || change.sourceChatIds.length > 1000) throw Error('Invalid improvement sources.');
+        if (change.sourceChatIds.some((chatId: any) => typeof chatId !== 'string' || !chatId || records['forgottenChat:' + chatId] || records['task:' + chatId]?.kind !== 'conversation'))
+          return JSON.stringify({ conflict: 'sources', record: { ...record, release: { items, done } } });
+        if (preferences.versions.some((item: any) => item?.jobId && item.jobId === version.jobId)) return unchanged();
+        const number = Math.max(0, ...preferences.versions.map((item: any) => Number(item?.number) || 0)) + 1;
+        const sources = version.sources && typeof version.sources === 'object' ? Object.fromEntries(['good', 'corrected', 'pinned']
+          .map(source => [source, Number.isInteger(version.sources[source]) ? version.sources[source] : 0])) : {};
+        preferences.versions = [...preferences.versions, { number, text: version.text, exampleCount: version.exampleCount, sources,
+          exampleIds: list(version.exampleIds).filter((item: any) => typeof item === 'string').slice(-MAX_PREFERENCE_EXAMPLES),
+          createdAt: version.createdAt, jobId: String(version.jobId || ''), previousNumber: preferences.current || null }].slice(-MAX_PREFERENCE_VERSIONS);
+        preferences.current = number;
+        preferences.lastCompletedAt = attempt.at;
+        preferences.attempts = [...preferences.attempts, attempt].slice(-MAX_IMPROVEMENT_ATTEMPTS);
+        result = { number };
+      } else if (change.action === 'preferences-use') {
+        if (!Number.isInteger(change.number) || !preferences.versions.some((item: any) => item?.number === change.number))
+          throw Error('That version of your learned preferences is no longer kept.');
+        preferences.current = change.number;
+        preferences.off = false;
+      } else if (change.action === 'preferences-off') {
+        if (typeof change.off !== 'boolean') throw Error('Choose on or off.');
+        preferences.off = change.off;
+      } else throw Error('Invalid improvement change.');
+      record.preferences = preferences;
       record.release = { items, done };
     } else throw Error('Invalid improvement change.');
     records[key] = record;
