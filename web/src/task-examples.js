@@ -8,8 +8,8 @@ const finished = status => !['queued', 'running'].includes(status);
 // Tune with examples. Pairs the person types are approved as they are added.
 // Pairs the chat's local model drafts from the task description arrive as
 // drafts: each one can be edited, approved or removed, and only approved
-// pairs are sent to "Test and tune on this Mac" (6 to 12, the last two held
-// out for the test).
+// pairs are sent to "Test and tune on this Mac". The last two user-written
+// pairs are sent separately as the final cases; edits never change a draft's origin.
 export function taskExamples(api, onTune, onRestore) {
   const request = el('textarea', { rows: 2, maxlength: 600, 'aria-label': 'Example request', placeholder: 'Example request' });
   const response = el('textarea', { rows: 2, maxlength: 500, 'aria-label': 'Preferred answer', placeholder: 'Preferred answer' });
@@ -24,10 +24,11 @@ export function taskExamples(api, onTune, onRestore) {
     el('p', {}, 'Teach this chat’s model with 6 to 12 examples: a request and the answer you want back. Short, repeatable answers work best.'),
     el('p', {}, 'Not sure what to write? Local Lab can draft examples from your task with the model on this Mac. Read each draft, fix anything that’s off and approve it. Drafts are never used until you approve them.'),
     draft, draftNote, list, request, response, add, count, tune, restore,
-    el('p', { class: 'muted' }, 'When you tune, Local Lab holds out the last two approved examples as a test and switches to the trained model only when it matches both answers and beats the original. Training uses this Mac and needs 24 GB of memory, 8 GB available and 8 GB of free disk.'));
+    el('p', { class: 'muted' }, 'Write two test examples yourself. Local Lab uses approved drafts only for training or validation and keeps your test examples separate. Training uses this Mac and needs 24 GB of memory, 8 GB available and 8 GB of free disk.'));
   // Each pair: { request, response, approved }.
   let pairs = [], id = null, busy = false, drafting = false, draftJob = null, generation = 0;
   const approved = () => pairs.filter(pair => pair.approved);
+  const testPairs = () => approved().filter(pair => !pair.draft).slice(-2);
   function note(text) {
     draftNote.textContent = text || '';
     draftNote.hidden = !text;
@@ -36,10 +37,10 @@ export function taskExamples(api, onTune, onRestore) {
     const ready = approved().length, typed = Boolean(request.value.trim() || response.value.trim());
     request.disabled = response.disabled = busy;
     add.disabled = busy || pairs.length >= MAX || !request.value.trim() || !response.value.trim();
-    tune.disabled = busy || drafting || ready < MIN || ready > MAX || typed;
+    tune.disabled = busy || drafting || ready < MIN || ready > MAX || testPairs().length < 2 || typed;
     restore.disabled = busy;
     draft.textContent = drafting ? 'Stop drafting' : 'Draft examples from my task';
-    draft.disabled = drafting ? !draftJob : busy || pairs.length >= MAX;
+    draft.disabled = drafting ? !draftJob : busy || pairs.length >= MAX - 2 + testPairs().length;
     for (const control of list.querySelectorAll('button, textarea')) control.disabled = busy;
   }
   function summary() {
@@ -47,6 +48,7 @@ export function taskExamples(api, onTune, onRestore) {
     const parts = [ready + ' of ' + MAX + ' examples approved.'];
     if (review) parts.push(review + (review === 1 ? ' draft' : ' drafts') + ' to check.');
     if (ready < MIN) parts.push('Approve ' + (MIN - ready) + ' more to tune.');
+    if (testPairs().length < 2) parts.push('Write ' + (2 - testPairs().length) + ' more of your own for testing.');
     count.textContent = parts.join(' ');
   }
   function render() {
@@ -57,7 +59,7 @@ export function taskExamples(api, onTune, onRestore) {
       if (pair.approved) {
         const edit = el('button', { type: 'button', class: 'text-button', 'aria-label': 'Edit example ' + (i + 1) }, 'Edit');
         edit.addEventListener('click', () => { pair.approved = false; render(); });
-        list.append(el('li', {}, pair.request + ' → ' + pair.response + ' ', edit, ' ', remove));
+        list.append(el('li', {}, (testPairs().includes(pair) ? 'Test · ' : pair.draft ? 'Approved draft · ' : '') + pair.request + ' → ' + pair.response + ' ', edit, ' ', remove));
         return;
       }
       const asked = el('textarea', { rows: 2, maxlength: 600, 'aria-label': 'Draft request ' + (i + 1) });
@@ -92,16 +94,21 @@ export function taskExamples(api, onTune, onRestore) {
     render(); request.focus();
   });
   for (const field of [request, response]) field.addEventListener('input', controls);
-  tune.addEventListener('click', () => onTune(approved().map(({ request, response }) => ({ request, response }))));
+  tune.addEventListener('click', () => {
+    const tests = testPairs();
+    if (tune.disabled || tests.length !== 2) return;
+    const examples = [...approved().filter(pair => !tests.includes(pair)), ...tests];
+    onTune(examples.map(({ request, response, draft }) => ({ request, response, ...(draft ? { draft } : {}) })));
+  });
   restore.addEventListener('click', onRestore);
 
-  function received(result) {
-    const room = MAX - pairs.length, fresh = [];
-    for (const item of Array.isArray(result?.examples) ? result.examples : []) {
+  function received(result, jobId) {
+    const room = MAX - (2 - testPairs().length) - pairs.length, fresh = [];
+    for (const [index, item] of (Array.isArray(result?.examples) ? result.examples : []).entries()) {
       if (fresh.length >= room) break;
       if (typeof item?.request !== 'string' || typeof item.response !== 'string') continue;
       if ([...pairs, ...fresh].some(pair => key(pair.request) === key(item.request))) continue;
-      fresh.push({ request: item.request, response: item.response, approved: false });
+      fresh.push({ request: item.request, response: item.response, approved: false, draft: { jobId, index } });
     }
     pairs.push(...fresh);
     const skipped = Number.isInteger(result?.skipped) && result.skipped > 0
@@ -115,14 +122,14 @@ export function taskExamples(api, onTune, onRestore) {
     drafting = true; draftJob = null;
     note('Asking the model on this Mac to draft examples…'); controls();
     try {
-      const avoid = pairs.map(pair => pair.request.trim()).filter(Boolean);
+      const avoid = pairs.filter(pair => pair.draft).map(pair => pair.request.trim()).filter(Boolean);
       const { jobId } = await api.post('/api/conversations/' + taskId + '/draft-examples', { avoid });
       if (stamp !== generation) return;
       draftJob = jobId; controls();
       for (;;) {
         const job = await api.get('/api/jobs/' + encodeURIComponent(jobId));
         if (stamp !== generation) return;
-        if (job.status === 'ready') { received(job.result); break; }
+        if (job.status === 'ready') { received(job.result, jobId); break; }
         if (job.status === 'failed') { note((job.error || 'Drafting did not finish.') + ' You can try again or add your own examples.'); break; }
         if (finished(job.status)) { note('Drafting stopped. Nothing was added.'); break; }
         note(job.status === 'queued' ? 'Waiting for this Mac to finish other work before drafting…' : (job.stage || 'Drafting examples from your task on this Mac') + '…');

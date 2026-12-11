@@ -165,3 +165,28 @@ test('drafted and tuned examples never become background-improvement examples', 
   assert.deepEqual(examples.map(item => item.request), ['Turn these notes into actions']);
   assert.ok(!JSON.stringify(examples).includes('DRAFT'));
 });
+
+test('final evaluation excludes signed-off drafts, stripped provenance and requests shown to drafting', () => {
+  const taskId = id(), jobId = id(), generated = pairs(5);
+  const record = { id: jobId, taskId, kind: 'draft-examples', status: 'ready',
+    result: { examples: generated }, payload: { avoid: ['Drafted context question'] } };
+  const records = { ['job:' + jobId]: record };
+  const training = generated.slice(0, 4).map((pair, index) => ({ ...pair, draft: { jobId, index } }));
+  const holdout = [
+    { request: 'Rewrite the reception opening schedule', response: 'Open at eight.' },
+    { request: 'Rewrite the kiln closing checklist', response: 'Turn off the kiln.' },
+  ];
+  const edited = { ...training[0], request: 'Edit the training question' };
+  const verified = checkedExamples([edited, ...training.slice(1), ...holdout], records, taskId);
+  assert.deepEqual(verified[0].draft, training[0].draft);
+  assert.equal(verified.at(-1).draft, undefined);
+  const bad = (final, message = /Write the last two test examples yourself/) =>
+    assert.throws(() => checkedExamples([...training, holdout[0], final], records, taskId), message);
+  bad({ ...generated[4], draft: { jobId, index: 4 } });
+  bad({ ...generated[4], request: '  REWRITE NOTE 4 in   plain words ' });
+  bad({ ...holdout[1], request: 'Drafted context question' });
+  assert.throws(() => checkedExamples([...training, ...holdout], records, id()), /distinct drafts from this chat/);
+  assert.throws(() => checkedExamples([training[0], { ...edited, draft: training[0].draft }, ...training.slice(2), ...holdout], records, taskId),
+    /distinct drafts from this chat/);
+  assert.throws(() => checkedExamples([generated[0], ...training.slice(1), ...holdout], records, taskId), /Keep the origin/);
+});
