@@ -17,7 +17,7 @@ import {recommendTool,createToolTask,queueToolRun,queueToolCalculation} from './
 import {requireApproval} from './lib/model-download.mjs';
 import {recommendation,checkInstall} from './lib/model-selection.mjs';
 import {hasReleasedWeights} from './lib/personal-storage.mjs';
-import {chatSetupOffer, queueChatSetup, startInstallChatSetup} from './lib/chat-setup.mjs';
+import {chatSetupOffer, chatSetupStatus, queueChatSetup, startInstallChatSetup} from './lib/chat-setup.mjs';
 import {modelInventory} from './lib/model-inventory.mjs';
 import {models as modelRecords, modelSummaries} from './lib/model-records.mjs';
 import {modelRoute, PREFLIGHT_HEADERS} from './lib/model-routes.mjs';
@@ -120,7 +120,8 @@ const server = createServer(async (req, res) => {
       if (pathname === '/api/health' && req.method === 'GET') {
         const environment = await health();
         const localGoogle = (!origin || origin === localOrigin) && (google.available || Boolean(sessionToken && google.status(sessionToken).linked));
-        return send(200, { ...environment, chatSetup:await chatSetupOffer(environment), accounts:accountStatus(sessionToken), googleSignIn:localGoogle, googleLinkAvailable:google.available });
+        const chat = await chatSetupStatus(environment);
+        return send(200, { ...environment, chatSetup:chat.offer, chatReady:chat.ready, chatSetupError:chat.error, accounts:accountStatus(sessionToken), googleSignIn:localGoogle, googleLinkAvailable:google.available });
       }
       if (pathname.startsWith('/api/accounts/google/')) {
         if (origin && origin !== localOrigin) return send(403, { error: 'Use Google sign-in in the local workspace on this Mac.' });
