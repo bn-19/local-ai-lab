@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Offer improvement once when a model is made from a chat (Turn on saves the same opt-in as Settings › Improvement; Not now is remembered for that model), and show plain improvement progress on model cards and pages.
+- Make the one-time improvement offer for models that can improve only through learned preferences, such as Ollama general chats; their card describes the local style guide instead of weight training.
 - Add learned preferences: models on any Mac and runtime, including Ollama chats and Macs too small for weight tuning, learn a short, viewable guide from replies explicitly marked Good, with Turn off and Go back on the model page.
 - Attach a text or code file, a PDF or a Word document to a message in an ordinary chat. The file stays on this Mac, is quoted to the model as data (whole when it fits, otherwise matching passages, and the message says so), and turns with a file never feed background improvement. CSV attachments keep their existing analytics path.
 - Label every reviewed model as running well, close, or too big for this Mac, suggest one starter model on first launch by memory tier, and prefer larger reviewed models on Macs with more memory.

@@ -249,6 +249,16 @@ test('model suggestion opens Settings explicitly and only dismissal calls the mo
   assert.deepEqual(requests, [['/api/models/' + MODEL + '/improvement/offer', { answer: 'not-now' }]]);
 });
 
+test('a preferences-only model suggestion describes the style guide, not weights or versions', async t => {
+  dom(t);
+  const model = { id: MODEL, name: 'Synthetic model', improvement: { offer: 'ask', offerPath: 'preferences' } };
+  const card = improvementOfferCard({ post: async () => ({ offer: 'not-now' }) }, model);
+  assert.match(card.textContent, /short style guide that it writes on this Mac from replies you mark Good/);
+  assert.match(card.textContent, /when memory is on, and you can turn it off/);
+  assert.doesNotMatch(card.textContent, /weight|version/i);
+  assert.ok(button(card, 'Not now') && button(card, 'Review account settings'));
+});
+
 test('settings consent distinguishes local guides from weights before opt-in', async t => {
   dom(t);
   const api = fakeApi(status({weightsSupported:false, preferences:{
