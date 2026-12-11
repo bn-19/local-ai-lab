@@ -66,7 +66,7 @@ function archiveControls(api, onRestored, { level = 2 } = {}) {
           if (disposed) return;
           onRestored(result);
           status.textContent = result.alreadyImported ? 'This archive is already in your account.'
-            : `Restored ${count(result.chats, 'chat')}, ${count(result.files, 'file')} and ${count(result.adapters, 'tuned adapter')}.` +
+            : `Restored ${count(result.chats, 'chat')}, ${count(result.files, 'file')} and ${count(result.adapters, 'tuned model version')}.` +
               (result.releasedAdapters ? ' Previously released adapters: ' + result.releasedAdapters + '.' : '') +
               (result.models.length ? ' Referenced models include ' + result.models.map(model => model.id).join(', ') + '.' : '');
           file.value = '';
@@ -109,7 +109,7 @@ export function accountWorkspace(api, { authenticated, signedOut }) {
       allow.checked = status.account.memoryAllowed === true;
       const memoryGroup = group('Memory', el('label', { class: 'checkbox-field' }, allow,
         'Allow models to use relevant earlier messages and saved notes from my chats.'),
-      el('p', { class: 'settings-note' }, 'Each model has its own setting in Chat settings. Private chats and messages sent with memory off stay out of cross-chat recall.'));
+      el('p', { class: 'settings-note' }, 'Each model has its own setting in a chat’s Context and settings. Private chats and messages sent with memory off stay out of cross-chat recall.'));
       allow.addEventListener('change', async () => {
         allow.disabled = true;
         try {

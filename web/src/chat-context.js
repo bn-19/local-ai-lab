@@ -1,4 +1,4 @@
-// The chat's context panel (redesign phase 5), in the Chat settings drawer:
+// The chat's context panel (redesign phase 5), in the This chat drawer:
 // pinned facts with Remove and a field to pin a typed fact, the rolling
 // summaries of earlier turns, and the passages recalled for the latest reply.
 // Every text here is chat data: textContent only, through element().
@@ -8,10 +8,37 @@ export const PIN_CHARS = 500;
 export const MAX_PINS = 20;
 const list = value => Array.isArray(value) ? value : [];
 
+const wordChar = ch => /[\p{L}\p{N}_'’-]/u.test(ch || '');
+/**
+ * A recalled passage as readable text: widened to whole words (never "Where
+ * sh"), with an ellipsis where it starts or ends inside a sentence.
+ * range: [start, length] into text.
+ */
+export function excerptText(text, range) {
+  const source = String(text ?? '');
+  let start = Math.max(0, Math.min(source.length, Number(range?.[0]) || 0));
+  let end = Math.max(start, Math.min(source.length, start + (Number(range?.[1]) || 0)));
+  for (let steps = 0; start > 0 && wordChar(source[start - 1]) && wordChar(source[start]) && steps < 40; steps++) start--;
+  for (let steps = 0; end < source.length && wordChar(source[end - 1]) && wordChar(source[end]) && steps < 40; steps++) end++;
+  const body = source.slice(start, end).trim();
+  if (!body) return '';
+  const before = source.slice(0, start).trimEnd(), after = source.slice(end).trim();
+  const lead = before && !/[.!?:;\n]$/.test(before) ? '…' : '';
+  const tail = after && !/^[.!?]+$/.test(after) && !/[.!?]$/.test(body) ? '…' : '';
+  return lead + body + tail;
+}
+/** "Messages 1–5" for a summary's range (older records counted from 0). */
+export function summaryRangeLabel(item) {
+  const shift = Number(item?.from) < 1 ? 1 : 0;
+  const from = Number(item?.from) + shift, to = Number(item?.to) + shift;
+  if (!Number.isFinite(from) || !Number.isFinite(to)) return 'Earlier messages';
+  return from === to ? 'Message ' + from : `Messages ${from}–${to}`;
+}
+
 let panelSeq = 0;
 export function chatContextPanel(api, { onPinsChanged = () => {} } = {}) {
   const uid = 'chat-context-' + (++panelSeq);
-  const heading = el('h3', { id: uid + '-title', tabindex: '-1' }, 'Context for this chat');
+  const heading = el('h3', { id: uid + '-title', tabindex: '-1' }, 'Context');
   const pinsTitle = el('h4', { id: uid + '-pins' }, 'Pinned');
   const pinsNote = el('p', { class: 'muted' }, 'Kept in every reply in this chat, as quoted facts. Up to 20 pins of 500 characters.');
   const pins = el('ul', { class: 'context-pins', role: 'list', 'aria-labelledby': pinsTitle.id });
@@ -47,7 +74,7 @@ export function chatContextPanel(api, { onPinsChanged = () => {} } = {}) {
     field.disabled = add.disabled = busy || saved.length >= MAX_PINS;
     const ranges = list(task?.summaries);
     summaries.replaceChildren(...ranges.map(item => el('li', {},
-      el('strong', {}, item.from === item.to ? 'Turn ' + item.from : `Turns ${item.from}–${item.to}`), el('p', {}, item.text))));
+      el('strong', {}, summaryRangeLabel(item)), el('p', {}, item.text))));
     summarySection.hidden = !ranges.length;
     const window = list(task?.turns).at(-1)?.answer?.contextWindow;
     const parts = [];
@@ -55,7 +82,7 @@ export function chatContextPanel(api, { onPinsChanged = () => {} } = {}) {
       const turn = list(task?.turns).find(item => item.id === ref.turnId);
       if (!turn) continue;
       for (const [label, text, range] of [['You', turn.request, ref.request], ['Local Lab', turn.answer?.text, ref.response]])
-        if (typeof text === 'string' && range?.[1]) parts.push(el('strong', {}, label), el('p', { class: 'context-excerpt' }, text.slice(range[0], range[0] + range[1])));
+        if (typeof text === 'string' && range?.[1]) parts.push(el('strong', {}, label), el('p', { class: 'context-excerpt' }, excerptText(text, range)));
     }
     recalled.replaceChildren(...parts);
     recalledSection.hidden = !parts.length;

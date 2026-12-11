@@ -260,6 +260,7 @@ const server = createServer(async (req, res) => {
         if (pathname === '/api/memory/settings' && req.method === 'PATCH') return send(200, await memory.memorySettings(await jsonBody(req)));
         if (pathname === '/api/memory/suggestions/dismiss' && req.method === 'POST') return send(200, await memory.dismissSuggestion(await jsonBody(req)));
         if (pathname === '/api/memory/restore' && req.method === 'POST') return send(200, await memory.restoreMemory(await jsonBody(req)));
+        if (pathname === '/api/memory/forgotten/dismiss' && req.method === 'POST') return send(200, await memory.dismissForgotten(await jsonBody(req)));
         if (item && req.method === 'PATCH') return send(200, await memory.editMemoryItem(item[1], await jsonBody(req)));
         if (item && req.method === 'DELETE') return send(200, await memory.deleteMemoryItem(item[1]));
         return send(404, { error: 'Endpoint not found' });

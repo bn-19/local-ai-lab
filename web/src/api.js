@@ -98,7 +98,7 @@ export class LocalAPI {
       }
       return state;
     } catch (error) {
-      if (generation === this.activityGeneration) publishActivity({ type: 'error' });
+      if (generation === this.activityGeneration) publishActivity({ type: 'error', error: error?.message || String(error) });
       throw error;
     } finally {
       if (generation === this.activityGeneration && this.connected && activityListeners.size) {

@@ -241,7 +241,7 @@ export function trendWorkspace(api,{onTask=()=>{},onSaved=()=>{},card=false,rend
        el(
          'p',
          {},
-         `${setup.modelCached ? 'Model already present.' : `Model: about ${number(setup.model.downloadGB)} GB.`} ${setup.runtimeReady ? 'Runtime already ready.' : `Runtime components: about ${Math.ceil(setup.setupDownloadBytes / 1e6)} MB.`} No training is performed.`,
+         `${setup.modelCached ? 'Model already present.' : `Model: about ${number(setup.model.downloadGB)} GB.`} ${setup.runtimeReady ? 'Local engine already ready.' : `Local engine components: about ${Math.ceil(setup.setupDownloadBytes / 1e6)} MB.`} No training is performed.`,
        ),
        el('p', {}, 'You can calculate a monthly sum from your confirmed columns while the model downloads.'),
        approve,

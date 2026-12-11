@@ -4,16 +4,22 @@
 // downloads or runs a model.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { readFile, mkdtemp, mkdir, writeFile, rm, stat } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 import ts from 'typescript';
 import {
   collectExamples, newExamples, splitExamples, promotionDecision, improvementGate, improvementStatus, runModelImprovement,
   processReleases, useVersion, checkedSettings, improvedBinding, defaultImprovementSettings, recordKey, FIXED_CHECKS,
-  MIN_TOTAL_EXAMPLES, MIN_INTERVAL_MS, IDLE_MS,
+  MIN_TOTAL_EXAMPLES, MIN_INTERVAL_MS, IDLE_MS, sourceOf,
 } from '../lib/model-improvement.mjs';
-import { powerSource } from '../lib/health.mjs';
+import { powerSource, reclaimableMemoryGB } from '../lib/health.mjs';
 import { deriveModels } from '../lib/model-records.mjs';
-import { recordArtifacts } from '../lib/personal-storage.mjs';
+import { recordArtifacts, releaseStorage, storageReferenceUpdates } from '../lib/personal-storage.mjs';
+import { memoryKey } from '../lib/chat-settings.mjs';
+import { modelIdsForChat, improvementLock } from '../lib/improvement-runtime.mjs';
+import { reportSlotJob } from '../lib/jobs.mjs';
 
 async function actors() {
   const source = await readFile(new URL('../src/actor.ts', import.meta.url), 'utf8');
@@ -22,6 +28,19 @@ async function actors() {
   return import('data:text/javascript;base64,' + Buffer.from(outputText).toString('base64') + '#' + Math.random());
 }
 const id = () => crypto.randomUUID();
+// The real Project actor holds the records: improvement changes go through
+// improvementChange exactly as in the app.
+async function store(records) {
+  const { Project } = await actors();
+  const project = new Project();
+  project.state = JSON.stringify(records);
+  return {
+    project,
+    read: async () => JSON.parse(await project.read()),
+    change: async (modelId, value) => JSON.parse(await project.improvementChange(modelId, JSON.stringify(value))),
+    put: async (key, value) => { const all = JSON.parse(await project.read()); all[key] = value; project.state = JSON.stringify(all); },
+  };
+}
 const mlx = { id: 'mlx-community/Qwen3-4B-4bit', repository: 'mlx-community/Qwen3-4B-4bit', revision: 'r1', runtime: 'mlx' };
 const base = { repository: mlx.repository, path: '/x/.local-lab/models/qwen', fingerprint: 'base-1' };
 const DAY = 86400000;
@@ -159,94 +178,321 @@ test('Device: model-improve runs last, an interactive request drops a waiting ru
 
 test('a run with a stubbed trainer: promotion, notice, retention journal, then a regression is discarded', async () => {
   const { records, model } = world({ good: 12, settings: { keepVersions: 1 } });
+  const db = await store(records);
   let clock = NOW;
-  const deps = (train) => ({
-    read: async () => records, save: async (key, value) => { records[key] = value; }, model: () => model, train, now: () => clock,
-    bind: async result => ({ base, adapter: { path: '/x/.local-lab/finetune/' + result.run + '/adapter' } }),
-    runArtifact: jobId => 'adapter:' + jobId, writeExamples: async (jobId, examples) => { written.push(examples.length); },
-  });
   const written = [];
+  const deps = (train) => ({
+    read: db.read, change: db.change, model: () => model, train, now: () => clock,
+    bind: async result => ({ base, adapter: { path: '/x/.local-lab/finetune/' + result.run + '/adapter' } }),
+    runArtifact: async jobId => 'adapter:' + jobId, writeExamples: async (jobId, examples) => { written.push(examples.length); },
+  });
   const better = async (job, signal, progress, { data }) => ({ run: job.id, adapterBytes: 1000,
     baseline: cases(data.final, data.final.map(item => item.critical)), adapted: { ...cases(data.final, data.final.map(() => true)), nonzeroLoRABParameters: 4 } });
   const signal = new AbortController().signal, progress = async () => {};
   const first = await runModelImprovement({ id: 'run1', payload: { modelRecordId: model.id } }, signal, progress, deps(better));
   assert.equal(first.promoted, true); assert.equal(first.version, 2);
   assert.equal(written[0], 12, 'examples are written only to the run folder');
-  let record = records[recordKey(model.id)];
+  let saved = await db.read(), record = saved[recordKey(model.id)];
   assert.equal(record.current, 2); assert.equal(record.notice.number, 2);
-  assert.equal(improvedBinding(records, model.id, records['task:' + model.chatIds[0]]).number, 2, 'chats now use v2 on their own base');
-  // Two more promotions with keepVersions 1: v2 is freed and journalled.
+  assert.equal(improvedBinding(saved, model.id, saved['task:' + model.chatIds[0]]).number, 2, 'chats now use v2 on their own base');
+  // Two more promotions with keepVersions 1: v2 is retired and journalled.
   clock += MIN_INTERVAL_MS;
   for (const name of ['run2', 'run3']) { clock += 1; await runModelImprovement({ id: name, payload: { modelRecordId: model.id } }, signal, progress, deps(better)); }
-  record = records[recordKey(model.id)];
+  record = (await db.read())[recordKey(model.id)];
   assert.equal(record.current, 4);
-  assert.deepEqual(record.versions.map(item => [item.number, item.status]), [[2, 'removed'], [3, 'kept'], [4, 'kept']]);
+  assert.deepEqual(record.versions.map(item => [item.number, item.status]), [[2, 'removing'], [3, 'kept'], [4, 'kept']], 'retired, not yet freed');
+  assert.equal(record.versions[0].freedBytes, undefined, 'no freed bytes are claimed before the files go');
   assert.deepEqual(record.release.items.map(item => item.artifactId), ['adapter:run1']);
   // Release frees bytes once; a refusal is retried later.
   let refuse = true;
-  const release = async artifactId => refuse ? { released: false } : { released: true, deleted: true, reclaimedBytes: 1000, retainedBy: [] };
-  assert.equal((await processReleases(model.id, { read: async () => records, save: deps().save, release })).freedBytes, 0);
+  const release = async () => refuse ? { released: false } : { released: true, deleted: true, reclaimedBytes: 1000, retainedBy: [] };
+  assert.equal((await processReleases(model.id, { read: db.read, change: db.change, release })).freedBytes, 0);
+  assert.equal((await db.read())[recordKey(model.id)].versions[0].status, 'removing');
   refuse = false;
-  assert.equal((await processReleases(model.id, { read: async () => records, save: deps().save, release })).freedBytes, 1000);
-  assert.equal((await processReleases(model.id, { read: async () => records, save: deps().save, release })).freedBytes, 0, 'never released twice');
-  assert.equal(records[recordKey(model.id)].versions.find(item => item.number === 2).freedBytes, 1000);
+  assert.equal((await processReleases(model.id, { read: db.read, change: db.change, release })).freedBytes, 1000);
+  assert.equal((await processReleases(model.id, { read: db.read, change: db.change, release })).freedBytes, 0, 'never released twice');
+  const freed = (await db.read())[recordKey(model.id)].versions.find(item => item.number === 2);
+  assert.equal(freed.status, 'removed'); assert.equal(freed.freedBytes, 1000);
   // A worse candidate is discarded with its reason; the current version stays.
   const worse = async (job, signal, progress, { data }) => ({ run: job.id, baseline: cases(data.final, data.final.map(() => true)),
     adapted: { ...cases(data.final, data.final.map((item, index) => index !== 0)), nonzeroLoRABParameters: 4 } });
   const discarded = await runModelImprovement({ id: 'run4', payload: { modelRecordId: model.id } }, signal, progress, deps(worse));
   assert.equal(discarded.promoted, false);
-  record = records[recordKey(model.id)];
+  saved = await db.read(); record = saved[recordKey(model.id)];
   assert.equal(record.current, 4);
   assert.equal(record.attempts.at(-1).outcome, 'kept-current');
   assert.match(record.attempts.at(-1).reason, /wrong that the current version got right/);
   assert.ok(record.release.items.some(item => item.artifactId === 'adapter:run4' && item.reason === 'discarded'));
-  const status = improvementStatus({ records, model, machine: idleMachine, now: clock });
+  const status = improvementStatus({ records: saved, model, machine: idleMachine, now: clock });
   assert.equal(status.versions[0].label, 'v4'); assert.equal(status.versions[0].status, 'current');
   assert.equal(status.versions.find(item => item.number === 2).canUse, false, 'a freed version can’t be used');
   assert.equal(status.tried[0].outcome, 'kept-current');
 });
 
+test('keeping one version frees the older versions’ files on disk through the storage release', async t => {
+  const parent = await mkdtemp(path.join(os.tmpdir(), 'improvement-release-')), root = path.join(parent, '.local-lab');
+  t.after(() => rm(parent, { recursive: true, force: true }));
+  const { records, model } = world({ good: 12, settings: { keepVersions: 1 } });
+  const db = await store(records);
+  const ownerId = 'owner-a';
+  const runId = () => id();
+  const runs = [runId(), runId(), runId()];
+  const adapterFile = jobId => path.join(root, 'finetune', jobId, 'adapter', 'adapters.safetensors');
+  let clock = NOW;
+  const signal = new AbortController().signal, progress = async () => {};
+  const runArtifact = jobId => recordArtifacts('trainingRun:' + jobId, { id: jobId, kind: 'adapter-run' }, {}, root)[0]?.artifactId ?? null;
+  for (const jobId of runs) {
+    clock += MIN_INTERVAL_MS;
+    // The job record is the run's storage reference, as the Device queue keeps it.
+    await db.put('job:' + jobId, { id: jobId, accountId: ownerId, kind: 'model-improve', status: 'running', taskId: null, payload: { modelRecordId: model.id } });
+    const answer = await runModelImprovement({ id: jobId, payload: { modelRecordId: model.id } }, signal, progress, {
+      read: db.read, change: db.change, model: () => model, now: () => clock, runArtifact,
+      train: async (job, abort, report, { data }) => {
+        await mkdir(path.dirname(adapterFile(job.id)), { recursive: true });
+        await writeFile(adapterFile(job.id), 'weights-' + job.id);
+        return { adapterBytes: 44, baseline: cases(data.final, data.final.map(item => item.critical)), adapted: { ...cases(data.final, data.final.map(() => true)), nonzeroLoRABParameters: 4 } };
+      },
+      bind: async () => ({ base, adapter: { path: path.dirname(adapterFile(jobId)) } }),
+    });
+    assert.equal(answer.promoted, true);
+    await db.put('job:' + jobId, { id: jobId, accountId: ownerId, kind: 'model-improve', status: 'ready', taskId: null, payload: { modelRecordId: model.id } });
+  }
+  let record = (await db.read())[recordKey(model.id)];
+  assert.deepEqual(record.versions.map(item => item.status), ['removing', 'kept', 'kept'], 'two promotions after the first: v2 retired');
+  assert.equal(record.release.items.length, 1);
+  assert.equal(record.release.items[0].artifactId, runArtifact(runs[0]), 'the retired version’s own run folder, resolved for an earlier job');
+  // Durable references for the runs, as enqueue keeps them.
+  for (const [key, value] of Object.entries(storageReferenceUpdates({ ownerId, records: await db.read(), sourceKeys: runs.map(jobId => 'job:' + jobId), root })))
+    await db.put(key, value);
+  const release = async artifactId => releaseStorage({ ownerId, projects: [{ ownerId, records: await db.read() }], device: emptyDevice, root, artifactId, persistReference: db.put });
+  const result = await processReleases(model.id, { read: db.read, change: db.change, release, now: () => clock });
+  assert.ok(result.freedBytes > 0, 'bytes were actually reclaimed');
+  await assert.rejects(stat(adapterFile(runs[0])), { code: 'ENOENT' }, 'the old version’s files are gone');
+  await stat(adapterFile(runs[1])); await stat(adapterFile(runs[2]));
+  record = (await db.read())[recordKey(model.id)];
+  const old = record.versions.find(item => item.number === 2);
+  assert.equal(old.status, 'removed'); assert.equal(old.freedBytes, result.freedBytes);
+});
+
+test('a chat deleted while a run trains: the candidate is discarded and its examples are not marked used', async () => {
+  const other = chat(6);
+  const { records, model } = world({ good: 8, extraChats: [other] });
+  const db = await store(records);
+  const deps = { read: db.read, change: db.change, model: () => model, now: () => NOW, runArtifact: jobId => 'adapter:' + jobId,
+    bind: async () => { throw Error('never bound'); },
+    train: async (job, signal, progress, { data }) => {
+      await db.put('forgottenChat:' + other.id, true);
+      return { baseline: cases(data.final, data.final.map(() => false)), adapted: { ...cases(data.final, data.final.map(() => true)), nonzeroLoRABParameters: 4 } };
+    } };
+  const answer = await runModelImprovement({ id: 'deleted-chat', payload: { modelRecordId: model.id } }, new AbortController().signal, async () => {}, deps);
+  assert.equal(answer.promoted, false);
+  const record = (await db.read())[recordKey(model.id)];
+  assert.equal(record.current, 1); assert.equal(record.versions.length, 0);
+  assert.equal(record.attempts.at(-1).outcome, 'discarded');
+  assert.equal(record.attempts.at(-1).exampleIds, undefined);
+  assert.ok(record.release.items.some(item => item.artifactId === 'adapter:deleted-chat'));
+  assert.equal(record.lastCompletedAt, undefined, 'it may try again soon with what is left');
+  // A turn no longer Good (rating cleared) also counts as gone.
+  const again = world({ good: 12 }), db2 = await store(again.records);
+  const changed = await runModelImprovement({ id: 'cleared', payload: { modelRecordId: again.model.id } }, new AbortController().signal, async () => {}, {
+    ...deps, read: db2.read, change: db2.change, model: () => again.model,
+    train: async (job, signal, progress, { data }) => {
+      const all = await db2.read(), main = all['task:' + again.main.id];
+      await db2.put('task:' + again.main.id, { ...main, turns: main.turns.map((turn, index) => index ? turn : { ...turn, feedback: undefined }) });
+      return { baseline: cases(data.final, data.final.map(() => false)), adapted: { ...cases(data.final, data.final.map(() => true)), nonzeroLoRABParameters: 4 } };
+    } });
+  assert.equal(changed.promoted, false);
+  assert.equal((await db2.read())[recordKey(again.model.id)].attempts.at(-1).outcome, 'discarded');
+});
+
+test('stopping runs for a chat matches only the models that chat belongs to', () => {
+  const { records, model, main } = world();
+  const ids = modelIdsForChat({ ...records, ['model:' + model.id]: undefined }, main.id);
+  for (const found of ids) assert.ok(deriveModels(records, { artifactsOf: () => [] }).byId.get(found).chatIds.includes(main.id));
+  assert.deepEqual(modelIdsForChat(records, id()), []);
+});
+
+test('failures back off: a failing bind, a bad result or a failed pre-check waits the interval; the run folder is released', async () => {
+  const signal = new AbortController().signal;
+  const better = async (job, abort, progress, { data }) => ({ baseline: cases(data.final, data.final.map(item => item.critical)), adapted: { ...cases(data.final, data.final.map(() => true)), nonzeroLoRABParameters: 4 } });
+  for (const [name, overrides] of [
+    ['bind', { bind: async () => { throw Error('Could not bind the adapter'); }, train: better }],
+    ['result', { bind: async () => ({}), train: async () => ({ baseline: { score: 1, cases: [] } }) }],
+    ['precheck', { precheck: async () => { throw Error('The local MLX model and runtime must already be installed.'); }, train: async () => { throw Error('never trained'); } }],
+  ]) {
+    const { records, model } = world();
+    const db = await store(records);
+    await assert.rejects(runModelImprovement({ id: 'fail-' + name, payload: { modelRecordId: model.id } }, signal, async () => {}, {
+      read: db.read, change: db.change, model: () => model, now: () => NOW, runArtifact: async jobId => 'adapter:' + jobId, ...overrides }));
+    const saved = await db.read(), record = saved[recordKey(model.id)];
+    assert.equal(record.attempts.at(-1).outcome, 'failed', name);
+    assert.equal(record.lastCompletedAt, NOW, name + ' counts against the interval');
+    assert.ok(record.release.items.some(item => item.artifactId === 'adapter:fail-' + name), name + ' run folder is released');
+    assert.equal(record.current, 1);
+    const gate = improvementGate({ records: saved, model, device: emptyDevice, machine: idleMachine, now: NOW + 60000 });
+    assert.equal(gate.code, 'too-soon', name + ' is not queued again a minute later');
+  }
+});
+
 test('a stop during or after training leaves the current version and queues the partial run for release', async () => {
   const { records, model } = world();
+  const db = await store(records);
   const controller = new AbortController();
-  const deps = { read: async () => records, save: async (key, value) => { records[key] = value; }, model: () => model, runArtifact: jobId => 'adapter:' + jobId,
+  const deps = { read: db.read, change: db.change, model: () => model, runArtifact: jobId => 'adapter:' + jobId,
     bind: async () => { throw Error('never bound'); },
     train: async (job, signal, progress, { data }) => { controller.abort(Error('Stopped for your work')); return {
       baseline: cases(data.final, data.final.map(() => false)), adapted: { ...cases(data.final, data.final.map(() => true)), nonzeroLoRABParameters: 4 } }; } };
   await assert.rejects(runModelImprovement({ id: 'stopped', payload: { modelRecordId: model.id } }, controller.signal, async () => {}, deps), /Stopped/);
-  const record = records[recordKey(model.id)];
+  const record = (await db.read())[recordKey(model.id)];
   assert.equal(record?.current ?? 1, 1, 'still the original version');
   assert.equal(record?.versions?.length ?? 0, 0);
   const failing = new AbortController();
   deps.train = async () => { failing.abort(Error('Stopped for your work')); throw Error('Stopped for your work'); };
   await assert.rejects(runModelImprovement({ id: 'mid', payload: { modelRecordId: model.id } }, failing.signal, async () => {}, deps));
-  const after = records[recordKey(model.id)];
+  const after = (await db.read())[recordKey(model.id)];
   assert.equal(after.attempts.at(-1).outcome, 'stopped');
   assert.ok(after.release.items.some(item => item.artifactId === 'adapter:mid'));
   assert.equal(after.lastCompletedAt, undefined, 'a stopped run does not count against the interval');
+  // A stop right after binding: nothing is kept, the bound folder is released.
+  const late = new AbortController();
+  deps.train = async (job, signal, progress, { data }) => ({ baseline: cases(data.final, data.final.map(item => item.critical)), adapted: { ...cases(data.final, data.final.map(() => true)), nonzeroLoRABParameters: 4 } });
+  deps.bind = async () => { late.abort(Error('Stopped for your work')); return { base, adapter: { path: '/late' } }; };
+  await assert.rejects(runModelImprovement({ id: 'late', payload: { modelRecordId: model.id } }, late.signal, async () => {}, deps));
+  const last = (await db.read())[recordKey(model.id)];
+  assert.equal(last.current, 1); assert.equal(last.attempts.at(-1).outcome, 'stopped');
+  assert.ok(last.release.items.some(item => item.artifactId === 'adapter:late'));
 });
 
 test('rollback: use any kept version or v1; a freed version is refused; a running run is stopped first', async () => {
   const { records, model } = world({ improvement: { current: 3, versions: [
     { number: 2, status: 'kept', binding: { base, adapter: { path: '/a2' } } },
     { number: 3, status: 'kept', binding: { base, adapter: { path: '/a3' } } },
-    { number: 4, status: 'removed', binding: null }] , notice: { number: 3 } } });
+    { number: 4, status: 'removed', binding: null }, { number: 5, status: 'removing', binding: null }] , notice: { number: 3 } } });
+  const db = await store(records);
   const stopped = [];
-  const deps = { read: async () => records, save: async (key, value) => { records[key] = value; },
+  const deps = { read: db.read, change: db.change,
     stopBackground: async (match, reason) => stopped.push([match({ kind: 'model-improve', payload: { modelRecordId: model.id } }), reason]) };
   await useVersion(model.id, 2, deps);
-  assert.equal(records[recordKey(model.id)].current, 2);
-  assert.equal(records[recordKey(model.id)].notice, null, 'the notice is cleared');
+  let saved = await db.read();
+  assert.equal(saved[recordKey(model.id)].current, 2);
+  assert.equal(saved[recordKey(model.id)].notice, null, 'the notice is cleared');
   assert.deepEqual(stopped[0], [true, 'You chose another version.']);
-  assert.equal(improvedBinding(records, model.id, records['task:' + model.chatIds[0]]).binding.adapter.path, '/a2');
+  assert.equal(improvedBinding(saved, model.id, saved['task:' + model.chatIds[0]]).binding.adapter.path, '/a2');
   await useVersion(model.id, 1, deps);
-  assert.equal(improvedBinding(records, model.id, records['task:' + model.chatIds[0]]), null, 'v1 is the original weights');
+  saved = await db.read();
+  assert.equal(improvedBinding(saved, model.id, saved['task:' + model.chatIds[0]]), null, 'v1 is the original weights');
   await assert.rejects(useVersion(model.id, 4, deps), error => error.status === 404 && /no longer on this Mac/.test(error.message));
+  await assert.rejects(useVersion(model.id, 5, deps), error => error.status === 404, 'a version being freed can’t be used');
   await assert.rejects(useVersion(model.id, 9, deps), /no longer/);
   // A different base never gets this adapter.
   await useVersion(model.id, 3, deps);
-  const other = { ...records['task:' + model.chatIds[0]], prepared: { binding: { base: { ...base, fingerprint: 'other' } } } };
-  assert.equal(improvedBinding(records, model.id, other), null);
+  saved = await db.read();
+  const other = { ...saved['task:' + model.chatIds[0]], prepared: { binding: { base: { ...base, fingerprint: 'other' } } } };
+  assert.equal(improvedBinding(saved, model.id, other), null);
+});
+
+test('improvement changes are single actor updates: interleaved release, attempt, pause and use never lose each other', async () => {
+  const { records, model } = world({ improvement: { current: 2, versions: [
+    { number: 2, status: 'kept', jobId: 'j2', binding: { base, adapter: { path: '/a2' } } },
+    { number: 3, status: 'removing', jobId: 'j3', binding: null, artifact: 'adapter:j3' }],
+    release: { items: [{ artifactId: 'adapter:j3', version: 3, reason: 'older-version' }], done: {} } } });
+  const db = await store(records);
+  // A release that resolves after other changes land: it must not write back a stale record.
+  let finish;
+  const slow = processReleases(model.id, { read: db.read, change: db.change, release: () => new Promise(resolve => { finish = resolve; }) });
+  await new Promise(resolve => setImmediate(resolve));
+  await db.change(model.id, { action: 'pause', paused: true });
+  await db.change(model.id, { action: 'attempt', counted: true, attempt: { at: 5, jobId: 'j9', outcome: 'failed', reason: 'x' } });
+  await useVersion(model.id, 1, { read: db.read, change: db.change });
+  finish({ released: true, deleted: true, reclaimedBytes: 7 });
+  await slow;
+  const record = (await db.read())[recordKey(model.id)];
+  assert.equal(record.paused, true, 'pause kept');
+  assert.equal(record.current, 1, 'Go back kept');
+  assert.equal(record.attempts.at(-1).jobId, 'j9', 'attempt kept');
+  assert.equal(record.versions.find(item => item.number === 3).freedBytes, 7, 'release kept');
+  // The same attempt twice (a restart) is recorded once.
+  await db.change(model.id, { action: 'attempt', counted: true, attempt: { at: 6, jobId: 'j9', outcome: 'failed', reason: 'x' } });
+  assert.equal((await db.read())[recordKey(model.id)].attempts.filter(item => item.jobId === 'j9').length, 1);
+  // Improvement records can't be overwritten with a plain put.
+  await assert.rejects(db.project.put(recordKey(model.id), JSON.stringify({ current: 9 })), /its own endpoint/);
+});
+
+test('chats with memory turned off, and personal chats the account keeps private, never become examples', () => {
+  // Model memory is per model (memoryKey): the turned-off chat uses another revision.
+  const off = chat(4, { model: { ...mlx, revision: 'r-off' } }), personal = chat(4, { personalChat: true });
+  const { records, model } = world({ good: 4, extraChats: [off, personal] });
+  records[memoryKey(off)] = { enabled: false, notes: '' };
+  const ids = policy => new Set(collectExamples(records, model.chatIds, policy).map(example => example.chatId));
+  const open = ids({ personal: true, allowed: true });
+  assert.equal(open.has(off.id), false, 'memory turned off in chat settings');
+  assert.equal(open.has(personal.id), true);
+  assert.equal(ids({ personal: true, allowed: false }).has(personal.id), false, 'the account does not allow memory');
+  assert.equal(ids({ personal: false, allowed: true }).has(personal.id), false, 'signed out: a personal chat stays private');
+  records[memoryKey(personal)] = { enabled: true };
+  assert.equal(ids({ personal: false, allowed: true }).has(personal.id), true, 'turned on explicitly');
+});
+
+test('held-out examples are split by source turn, and use a tolerant match; fixed checks stay exact', () => {
+  // One turn that yields two examples (a Good reply and its pin with other text).
+  const examples = [];
+  for (let index = 0; index < 30; index++) {
+    const chatId = id(), turnId = id();
+    examples.push({ id: index.toString(16).padStart(32, 'a'), chatId, turnId, request: 'q' + index, response: 'a' + index, source: 'good' },
+      { id: index.toString(16).padStart(32, 'b'), chatId, turnId, request: 'q' + index, response: 'pinned ' + index, source: 'pinned' });
+  }
+  const split = splitExamples(examples);
+  const sourceOfCase = item => examples.find(example => item.id.endsWith(example.id));
+  const trained = new Set([...split.train, ...split.valid].map(item => sourceOf(sourceOfCase(item))));
+  const held = split.final.filter(item => item.id.startsWith('heldout-'));
+  assert.ok(held.length >= 2);
+  for (const item of held) {
+    assert.equal(trained.has(sourceOf(sourceOfCase(item))), false, 'no turn is on both sides');
+    assert.equal(item.match, 'similar');
+  }
+  for (const check of split.final.filter(item => item.critical)) assert.equal(check.match, undefined);
+});
+
+test('the tolerant scorer: normalised text and token overlap pass, an unrelated reply and a near-miss fixed check fail', () => {
+  const score = (case_, plan) => {
+    const run = spawnSync('python3', ['-I', 'scripts/finetune-worker.py', 'score'], { input: JSON.stringify({ case: case_, plan }), encoding: 'utf8' });
+    assert.equal(run.status, 0, run.stderr);
+    return JSON.parse(run.stdout).passed;
+  };
+  const expected = { text: 'Thanks, Sam! The quarterly report is attached; let me know if anything is unclear.' };
+  assert.equal(score({ match: 'similar', expected }, { text: 'thanks sam — the quarterly report is attached. Let me know if anything is unclear' }), true);
+  assert.equal(score({ match: 'similar', expected }, { text: 'Thanks Sam, the quarterly report is attached, let me know if anything looks unclear.' }), true);
+  assert.equal(score({ match: 'similar', expected }, { text: 'I can’t open attachments.' }), false);
+  assert.equal(score({ expected }, { text: expected.text.toLowerCase() }), false, 'without match: exact');
+  assert.equal(score({ match: 'similar', critical: true, expected: { text: 'UNKNOWN' } }, { text: 'unknown' }), false, 'fixed checks stay exact');
+});
+
+test('Device: a confirmed report step never stops a running improvement; other work does', async () => {
+  const { Device } = await actors();
+  const device = new Device();
+  device.alarm = { set: async () => {} };
+  const job = (kind, at, payload = {}) => ({ id: id(), kind, accountId: 'a', taskId: id(), payload, status: 'queued', createdAt: at, notBefore: 0 });
+  await device.enqueue(JSON.stringify(job('model-improve', 1)));
+  assert.equal(JSON.parse(await device.reserve('e', 'a1')).kind, 'model-improve');
+  await device.enqueue(JSON.stringify(job('trend-calculate', 2, { fromCsv: true, confirmedOperation: 'monthly-sum' })));
+  assert.notEqual(JSON.parse(await device.read()).active.cancel, true, 'a report-slot job leaves the run alone');
+  assert.equal(reportSlotJob({ kind: 'trend-calculate', payload: { reuseToolId: 'x' } }), true);
+  assert.equal(reportSlotJob({ kind: 'trend-plan', payload: {} }), false);
+  await device.enqueue(JSON.stringify(job('trend-plan', 3)));
+  assert.equal(JSON.parse(await device.read()).active.cancel, true, 'model-slot work stops it');
+});
+
+test('Improve now and the scheduler share one lock', async () => {
+  const order = [];
+  let release;
+  const first = improvementLock(async () => { order.push('pass:start'); await new Promise(resolve => { release = resolve; }); order.push('pass:end'); });
+  const second = improvementLock(async () => { order.push('now'); });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(order, ['pass:start']);
+  release(); await first; await second;
+  assert.deepEqual(order, ['pass:start', 'pass:end', 'now']);
+  await assert.rejects(improvementLock(async () => { throw Error('boom'); }));
+  assert.equal(await improvementLock(async () => 'still works'), 'still works');
 });
 
 test('settings validate; storage counts kept versions and the model owns its improvement record', () => {
@@ -282,4 +528,32 @@ test('power source: pmset on macOS, power_supply on Linux, unknown otherwise', a
   assert.equal((await linux('1')).source, 'ac');
   assert.equal((await linux('0')).source, 'battery');
   assert.equal((await powerSource({ platform: 'win32', now: next() })).source, 'unknown');
+});
+
+test('machine probes time out and callers at the same moment share one', async () => {
+  let calls = 0, options = null;
+  const run = async (command, args, given) => { calls++; options = given; await new Promise(resolve => setTimeout(resolve, 10)); return { stdout: "Now drawing from 'AC Power'\n" }; };
+  const now = Date.now() + 1000 * DAY;
+  const [a, b] = await Promise.all([powerSource({ platform: 'darwin', now, run }), powerSource({ platform: 'darwin', now, run })]);
+  assert.equal(calls, 1); assert.equal(a, b); assert.equal(options.timeout, 2000);
+  let vm = 0;
+  const vmRun = async (command, args, given) => { vm++; assert.equal(given.timeout, 2000); return { stdout: 'Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free: 65536.\n' }; };
+  const [x, y] = await Promise.all([reclaimableMemoryGB({ platform: 'darwin', run: vmRun }), reclaimableMemoryGB({ platform: 'darwin', run: vmRun })]);
+  assert.equal(vm, 1); assert.equal(x, 1); assert.equal(y, 1);
+  assert.equal(await reclaimableMemoryGB({ platform: 'darwin', run: async () => { throw Error('timed out'); } }), null);
+});
+
+test('Forget that I…: Undo lasts a day, and a dismissed chip can’t restore', async () => {
+  const { Project } = await actors();
+  const project = new Project();
+  const change = async value => JSON.parse(await project.memoryChange(JSON.stringify(value)));
+  const item = text => ({ id: id(), text, source: 'user', createdAt: 1, updatedAt: 1, scope: 'global' });
+  const [a, b, c] = [item('Lives in Faro'), item('Plays cello'), item('Drinks tea')];
+  for (const value of [a, b, c]) await change({ action: 'add', item: value });
+  await change({ action: 'forget', ids: [a.id, b.id, c.id], at: NOW });
+  assert.deepEqual((await change({ action: 'restore', ids: [a.id], at: NOW + DAY - 1 })).restored.map(value => value.id), [a.id]);
+  assert.deepEqual((await change({ action: 'restore', ids: [b.id], at: NOW + DAY + 1 })).restored, [], 'after a day it is gone');
+  await change({ action: 'dismiss-forgotten', ids: [c.id] });
+  assert.deepEqual((await change({ action: 'restore', ids: [c.id], at: NOW + 1 })).restored, []);
+  assert.equal(JSON.parse(await project.read()).memory.recentlyForgotten.length, 0);
 });

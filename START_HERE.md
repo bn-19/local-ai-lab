@@ -1,6 +1,6 @@
 # Start here
 
-Open **Conversation** and describe what you want to accomplish. Local Lab checks the request against this Mac and its reviewed models. Review any download, get the first result and continue the conversation. Open **Local model setup** to see the resource requirements and the requested deliverable. On a compatible Mac, **Tune with examples** lets you teach repeatable input/output behavior and test whether different weights help.
+On first launch, the new chat shows a short welcome: what Local Lab checked on this Mac and the first model download with its size. Choose **Download** when you are ready (nothing downloads before that), or **Skip intro**. Then open **Conversation** and describe what you want to accomplish. Local Lab checks the request against this Mac and its reviewed models. Review any download, get the first result and continue the conversation. Open **Local model setup** to see the resource requirements and the requested deliverable. On a compatible Mac, **Tune with examples** lets you teach repeatable input/output behavior and test whether different weights help.
 
 ### Verify a public fact without leaving a text chat
 

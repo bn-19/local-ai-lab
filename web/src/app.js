@@ -15,6 +15,9 @@ import { modelsPage } from './models-page.js';
 import { modelPage, formatBytes } from './model-page.js';
 import { personalisationPanel, modelSuggestion, suggestionCard, personalStarters, landingBanner } from './memory.js';
 import { improvementNotice, improvementSettingsPanel } from './improvement.js';
+import { welcomePanel, shouldShowWelcome, welcomeDismissed, dismissWelcome, WELCOME_GREETING } from './welcome.js';
+import { offlineBanner } from './states.js';
+import { dataPanel } from './data-panel.js';
 const $ = id => document.getElementById(id);
 const api = new LocalAPI();
 applyAppearance(readAppearance());
@@ -35,6 +38,7 @@ const preferences=()=>({priority:$('model-priority').value,allowDownload:$('allo
 const requestKey=()=>JSON.stringify([$ ('task').value.trim(),dataset?.id,preferences()]);
 let health=null, dataset=null, currentTask=null, activeJob=null, timer=null, busy=false, pairing=false, epoch=0, taskLoad=0;
 let displayedChat = null;
+let welcomeShown = false;
 const supports = feature => health?.features?.[feature] === true;
 const hasConversations = () => ['generalConversations','emailConversations','imageConversations','tripConversations','researchConversations','salesConversations'].some(supports);
 const lifecycle = () => api.connected && supports('modelLifecycle');
@@ -51,6 +55,13 @@ $('settings-memory').append(memoryPanel.element);
 const improving = () => api.connected && !api.needsSignIn && supports('modelImprovement');
 const improvementSettings = improvementSettingsPanel(api, {available: improving});
 $('settings-improvement').append(improvementSettings.element);
+// Settings › General › Your data: routes to the existing export, delete and storage controls.
+const dataSettings = dataPanel({
+  onOpenAccount: from => openSettings('account', from),
+  onOpenMemory: from => openSettings('personalisation', from),
+  onOpenModels: () => { settings.close({returnFocus:false}); view('models'); },
+});
+$('settings-data').append(dataSettings.element);
 const settings = settingsDialog($('settings-dialog'), {onSelect: tab => { if (tab === 'account') renderAccountSettings(); if (tab === 'personalisation') void memoryPanel.load(); if (tab === 'improvement') void improvementSettings.load(); },
   fallbackFocus: () => [$('sidebar-toggle'), $('main')]});
 const models = modelsPage({
@@ -60,11 +71,12 @@ const models = modelsPage({
   onOpenWork: item => { void run(() => openSavedTask(item.id)); },
   onDeleted: (result, name) => modelDeleted(result, name),
   onChanged: () => modelsChanged(),
+  onRetryStorage: () => loadModelList(),
 });
 $('models-view').append(models.element);
 // GET /api/models: storage figures and the unsaved-models reminder. The model
 // list itself arrives with every state poll (state.models).
-let modelList = null, modelListLoad = null, modelSignature = '';
+let modelList = null, modelListLoad = null, modelSignature = '', modelListError = '';
 async function loadModelList() {
   if (!lifecycle()) { modelList = null; mac.setReminder(null); return null; }
   if (modelListLoad) return modelListLoad;
@@ -73,17 +85,21 @@ async function loadModelList() {
     try {
       const list = await api.get('/api/models');
       if (generation !== epoch) return null;
-      modelList = list;
+      modelList = list; modelListError = '';
       const reminder = list.unsavedReminder;
       mac.setReminder(reminder?.count ? { count: reminder.count, bytes: formatBytes(reminder.bytes) } : null);
       renderModels();
       return list;
-    } catch { return null; } finally { modelListLoad = null; }
+    } catch (error) {
+      if (generation === epoch) { modelListError = error.message; renderModels(); }
+      return null;
+    } finally { modelListLoad = null; }
   })();
   return modelListLoad;
 }
 function renderModels() {
   models.update(sidebar.models(), {lifecycle: lifecycle(), storage: lifecycle() ? modelList?.storage : null,
+    storageError: lifecycle() && !modelList ? modelListError : '', loading: api.connected && !latestState,
     canChat: !api.connected || hasConversations(), work: otherWork()});
   markCurrent();
 }
@@ -184,7 +200,8 @@ const conversation=conversationWorkspace(api,{
     displayedChat = id; currentTask = id; taskLoad++; selectActivityTask(id);
     if (id && health?.accounts?.account) void api.post('/api/accounts/last-chat', { chatId: id }).catch(error => notify(error.message, true));
   },
-  chatSetupOffer:()=>api.connected && !api.needsSignIn ? health?.chatSetup : null,
+  // While the welcome shows, it explains and offers the first download itself.
+  chatSetupOffer:()=>api.connected && !api.needsSignIn && !welcomeShown ? health?.chatSetup : null,
   personalChats:()=>Boolean(health?.accounts),
   canChat:()=>supports('generalConversations'), canPlanTasks:()=>supports('taskPlanning'), canUseSalesCsv:()=>supports('salesConversations'),
   canReviewCsv:()=>supports('csvTrends'), canPlanTrip:()=>supports('tripConversations'),
@@ -207,6 +224,55 @@ const conversation=conversationWorkspace(api,{
   personalStarters:()=>supports('memory')&&supports('modelLifecycle')?personalStarters(latestState):[],
 });
 $('conversation-view').append(conversation.element);
+// ── First run (redesign phase 7) ─────────────────────────────────────────
+// A welcome on the new-chat landing until it is skipped or there is any chat
+// or model. The first download starts only from its Download button.
+const welcome = welcomePanel({
+  onDownload: async offer => {
+    if (!offer?.revision) throw Error('The text model is already on this Mac.');
+    await api.post('/api/chat-model/prepare', {revision: offer.revision});
+    await refreshSavedCount();
+  },
+  onStop: async job => { if (job?.id) await api.post('/api/jobs/' + encodeURIComponent(job.id) + '/cancel'); await refreshSavedCount(); },
+  onSkip: () => { dismissWelcome(); syncWelcome(); conversation.element.querySelector('[aria-label="Your question"]')?.focus(); },
+});
+function syncWelcome() {
+  const show = shouldShowWelcome({connected: api.connected && !api.needsSignIn && hasConversations(), state: latestState, dismissed: welcomeDismissed()});
+  if (show) {
+    const setupJob = (latestState?.jobs || []).filter(job => job?.kind === 'chat-setup').sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))[0] || null;
+    welcome.update({health, offer: health?.chatSetup || null, setupJob});
+  }
+  if (show === welcomeShown) return;
+  welcomeShown = show;
+  conversation.setWelcome(show ? welcome.element : null, WELCOME_GREETING);
+}
+// The chat model finished downloading: read the setup offer again once.
+let healthReload = null;
+function reloadHealthAfterSetup(state) {
+  const offer = health?.chatSetup;
+  if (!offer || healthReload || !(state?.jobs || []).some(job => job?.kind === 'chat-setup' && job.status === 'ready' && job.payload?.revision === offer.revision)) return;
+  const generation = epoch;
+  healthReload = api.get('/api/health').then(next => {
+    if (generation !== epoch || !health) return;
+    health.chatSetup = next.chatSetup ?? null; health.machine = next.machine ?? health.machine; health.runtimes = next.runtimes ?? health.runtimes;
+    conversation.refreshCapabilities(); syncWelcome();
+  }).catch(() => {}).finally(() => { healthReload = null; });
+}
+// ── Offline: the paired companion stopped answering ─────────────────────
+// A banner with the real error and Retry, the Mac chip says so, and the
+// composer keeps the draft but does not send. Polling keeps trying.
+let reachable = true;
+const offline = offlineBanner({ onRetry: async () => { await api.get('/api/state'); setReachable(true); } });
+$('notice').after(offline.element);
+function setReachable(ok, error = '') {
+  if (!api.connected) ok = true;
+  if (!ok) offline.show(error);
+  mac.update({reachable: ok});
+  if (ok === reachable) return;
+  reachable = ok;
+  if (ok) offline.hide();
+  conversation.setOffline(ok ? '' : 'Your Mac isn’t responding, so this can’t be sent yet. Your message stays here.');
+}
 // The monthly CSV report engine runs inside a chat card (or a model page for
 // Run on a new file); Open full report shows the read-only report view.
 const trends=trendWorkspace(api,{card:true,renderResult:(task,{actions})=>trendResultCard(task,{actions}),onOpenReport:task=>openReport(task),
@@ -347,6 +413,13 @@ function updateConnection() {
   $('settings-mac-connection').textContent = api.connected ? (api.sameOrigin ? 'Connected on this Mac' : 'Paired with your Mac') : 'Not connected';
   $('settings-mac-machine').textContent = api.connected ? [health?.machine?.chip, Number.isFinite(health?.machine?.memoryGB) ? number(health.machine.memoryGB) + ' GB memory' : null].filter(Boolean).join(' · ') || 'Not reported' : 'Not connected';
   $('settings-connect').hidden = api.connected;
+  // Readiness as the companion reports it, with its own error when not ready.
+  const runtimes = health?.runtimes || {};
+  $('settings-mac-engine').textContent = !api.connected ? 'Not connected' : runtimes.terse?.ready ? 'Ready' : runtimes.terse?.error || 'Not reported';
+  $('settings-mac-model').textContent = !api.connected ? 'Not connected' : health?.chatSetup
+    ? 'Not downloaded yet · ' + (Number.isFinite(health.chatSetup.downloadGB) ? health.chatSetup.downloadGB.toFixed(2) + ' GB, asked before downloading' : 'asked before downloading')
+    : 'Nothing to download now';
+  dataSettings.update({connected: api.connected, sameOrigin: api.sameOrigin, signedIn: Boolean(health?.accounts?.account), accounts: Boolean(health?.accounts), relayEnabled: runtimes.relay?.enabled === true});
   $('connection-detail').classList.toggle('is-idle', !api.connected || !$('connection-detail').textContent);
   renderAccountSettings();
   $('csv').disabled=!api.connected || busy;
@@ -356,7 +429,8 @@ function updateConnection() {
   $('retry-connection').disabled=!api.connected;
   const offerDownload=!api.connected && !api.sameOrigin;
   $('mac-download').hidden=!offerDownload;
-  $('connection-heading').textContent=offerDownload?'Get Local Lab for Mac':'Connection to your Mac';
+  $('connect-local-note').hidden=api.connected || !api.sameOrigin;
+  $('connection-heading').textContent=offerDownload?'Get Local Lab for Mac':api.connected?'Connected to your Mac':'Connect to Local Lab on this Mac';
   $('pair-options').hidden=api.connected;
   if(!api.connected)$('pair-options').open=api.sameOrigin;
   $('connection-actions').hidden=!api.connected;
@@ -405,7 +479,7 @@ function disconnect(force = false) {
   $('csv').value='';$('pair-token').value='';$('task').value='';
   for(const id of ['profile','runtime-panel','job-panel','dashboard']) {$(id).hidden=true;$(id).replaceChildren();}
   $('setup-workbench').hidden=false;$('workspace-heading').hidden=false;$('edit-setup').hidden=true;
-  $('report-view').replaceChildren();$('activity-list')?.replaceChildren();latestState=null;modelList=null;modelSignature='';shownModelId=null;mac.update({connected:false,state:{}});mac.setReminder(null);renderCompanionCompatibility();updateConnection();renderModels();
+  $('report-view').replaceChildren();$('activity-list')?.replaceChildren();latestState=null;modelList=null;modelSignature='';modelListError='';shownModelId=null;mac.update({connected:false,state:{}});mac.setReminder(null);renderCompanionCompatibility();updateConnection();renderModels();
   $('connection-detail').textContent='Disconnected. Token and private results cleared from this page.';
   view('connection');
   notify('Disconnected. Running local jobs continue; reconnect to inspect or cancel them.');
@@ -418,7 +492,7 @@ function renderRuntime() {
   if(!selection){panel.replaceChildren();return;}
   const rec=selection.selected;
   const installed=rec&&health?.models?.some(m=>m.id===rec.id&&m.digest?.replace(/^sha256:/,'')===rec.digest);
-  panel.replaceChildren(el('div',{class:'runtime-row'},el('h2',{},rec?.id||'No compatible model'),rec?el('button',{type:'button',class:'secondary',disabled:busy||installed||!selection.runtime.ready||!selection.approval,onClick:()=>run(install)},installed?'Ready':selection.runtime.ready?`Download · ${number(rec.downloadRequiredGB)} GB`:'Runtime setup required'):null));
+  panel.replaceChildren(el('div',{class:'runtime-row'},el('h2',{},rec?.id||'No compatible model'),rec?el('button',{type:'button',class:'secondary',disabled:busy||installed||!selection.runtime.ready||!selection.approval,onClick:()=>run(install)},installed?'Ready':selection.runtime.ready?`Download · ${number(rec.downloadRequiredGB)} GB`:'Local engine setup required'):null));
   if(rec && !installed)panel.append(el('p',{},selection.approval
     ? 'Approve up to '+selection.approval.byteLimit.toLocaleString()+' model bytes across attempts. SHA-256 '+selection.approval.digest
     : 'Update your local companion to approve this download.'));
@@ -622,6 +696,7 @@ function updateSaved(state) {
   if (signature !== modelSignature) { modelSignature = signature; if (signature) void loadModelList(); }
   $('settings-mac-queue').textContent = api.connected ? (mac.summary().label || 'Nothing running') : 'Not connected';
   syncImprovementNotice();
+  reloadHealthAfterSetup(state); syncWelcome();
 }
 // "This model improved · v3 · What changed" in the open chat of a model whose
 // newer version took over (state.models[].improvement.notice).
@@ -657,6 +732,7 @@ function rememberProtectDismissed(){protectDismissedInMemory=true;try{globalThis
 observeLocalActivity(event => {
   if (event.type === 'account-locked') { disconnect(true); window.location.reload(); return; }
   if (event.type === 'state') {
+    setReachable(true);
     conversation.observe(event.state);updateSaved(event.state);
     const hasReply = event.state.tasks?.some(task => task.kind === 'conversation' && task.turns?.some(turn => turn.answer));
     if(health?.accounts && !health.accounts.hasAccounts && hasReply && !document.getElementById('protect-chats') && !protectDismissed()) {
@@ -670,7 +746,8 @@ observeLocalActivity(event => {
     }
     showSuggestion(event.state);
   }
-  if (event.type === 'disconnected') { displayedChat = null; updateSaved({}); }
+  if (event.type === 'error') setReachable(false, event.error);
+  if (event.type === 'disconnected') { displayedChat = null; setReachable(true); updateSaved({}); }
 });
 async function refreshSavedCount(){const generation=epoch;const state=await api.get('/api/state');if(generation===epoch)updateSaved(state);return state;}
 // Run on a new file: on the model page when it is open, otherwise as a chat card.

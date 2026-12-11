@@ -42,7 +42,9 @@ function withChatContext(previous: any, record: any): any {
 }
 const MAX_PINS = 20, PIN_CHARS = 500, PIN_TOTAL = 4000;
 const MAX_SUMMARIES = 24, SUMMARY_CHARS = 1500;
-const MAX_MEMORY = 200, MEMORY_CHARS = 300, MAX_FORGOTTEN = 20;
+const MAX_MEMORY = 200, MEMORY_CHARS = 300, MAX_FORGOTTEN = 20, MAX_IMPROVEMENT_ATTEMPTS = 20;
+// "Forget that I…" can be undone for a day; after that the note is gone.
+const FORGOTTEN_UNDO_MS = 24 * 60 * 60 * 1000;
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const BACKGROUND_KINDS = ['model-check', 'profile-adapt', 'chat-summary', 'model-improve'];
 const emptyMemory = () => ({ items: [], settings: { useAcrossModels: true, learnFromUse: true, modelsWithoutAboutYou: [], dismissedSuggestions: [] } });
@@ -69,6 +71,8 @@ export class Project extends Actor {
     if (taskId && state['forgottenChat:' + taskId]) throw Error('This conversation was deleted.');
     // Memory changes only through memoryChange (validated there).
     if (key === 'memory') throw Error('Change memory through its own endpoint.');
+    // Improvement records change only through improvementChange (one update each).
+    if (key.startsWith('improvement:')) throw Error('Change improvement through its own endpoint.');
     // Feedback belongs to turnFeedback alone. A reply saved from an earlier read
     // keeps the ratings given while it ran instead of erasing them.
     const previous = key.startsWith('task:') ? state[key] : null;
@@ -219,14 +223,19 @@ export class Project extends Actor {
       const ids = Array.isArray(change.ids) ? change.ids : [];
       const removed = memory.items.filter((item: any) => ids.includes(item.id));
       memory.items = memory.items.filter((item: any) => !ids.includes(item.id));
-      const trash = Array.isArray(memory.recentlyForgotten) ? memory.recentlyForgotten : [];
+      const now = Number.isFinite(change.at) ? change.at : 0;
+      const trash = (Array.isArray(memory.recentlyForgotten) ? memory.recentlyForgotten : [])
+        .filter((entry: any) => Number.isFinite(entry?.at) && now - entry.at < FORGOTTEN_UNDO_MS);
       memory.recentlyForgotten = [...trash.filter((entry: any) => !ids.includes(entry?.item?.id)),
         ...removed.map((item: any) => ({ item, at: Number.isFinite(change.at) ? change.at : 0, ...(uuidPattern.test(String(change.turnId)) ? { turnId: change.turnId } : {}) }))].slice(-MAX_FORGOTTEN);
       result = { removed: removed.map((item: any) => item.id) };
     } else if (change.action === 'restore') {
       // Undo of "Forget that I…": back with the same id, once.
       const ids = Array.isArray(change.ids) ? change.ids : [];
-      const trash = Array.isArray(memory.recentlyForgotten) ? memory.recentlyForgotten : [];
+      // Only within the Undo window; older entries are gone for good.
+      const now = Number.isFinite(change.at) ? change.at : 0;
+      const trash = (Array.isArray(memory.recentlyForgotten) ? memory.recentlyForgotten : [])
+        .filter((entry: any) => Number.isFinite(entry?.at) && now - entry.at < FORGOTTEN_UNDO_MS);
       const restored: any[] = [];
       for (const entry of trash) {
         const item = entry?.item;
@@ -237,6 +246,11 @@ export class Project extends Actor {
       }
       memory.recentlyForgotten = trash.filter((entry: any) => !ids.includes(entry?.item?.id));
       result = { restored };
+    } else if (change.action === 'dismiss-forgotten') {
+      // The "Forgot …" chip was dismissed: those notes can no longer be restored.
+      const ids = Array.isArray(change.ids) ? change.ids : [];
+      memory.recentlyForgotten = (Array.isArray(memory.recentlyForgotten) ? memory.recentlyForgotten : []).filter((entry: any) => !ids.includes(entry?.item?.id));
+      result = { dismissed: ids.length };
     } else if (change.action === 'clear') {
       memory.items = [];
       memory.recentlyForgotten = [];
@@ -248,6 +262,82 @@ export class Project extends Actor {
     records.memory = memory;
     this.state = JSON.stringify(records);
     return JSON.stringify(result);
+  }
+  // Background improvement (redesign phase 6): every change to one model's
+  // `improvement:<id>` record is one assignment here, so a finishing run, a
+  // storage release, Go back and Pause never overwrite each other. Inputs
+  // come from lib/model-improvement.mjs and are bounded again here.
+  async improvementChange(modelId: string, input: string): Promise<string> {
+    if (!uuidPattern.test(String(modelId))) throw Error('Model not found.');
+    const records = JSON.parse(this.state), key = 'improvement:' + modelId, change = JSON.parse(input);
+    const saved = records[key] && typeof records[key] === 'object' ? records[key] : {};
+    const list = (value: any) => Array.isArray(value) ? value : [];
+    const record: any = { modelId, paused: false, current: 1, notice: null, ...saved,
+      versions: list(saved.versions), attempts: list(saved.attempts) };
+    const items = list(saved.release?.items);
+    const done = saved.release?.done && typeof saved.release.done === 'object' ? { ...saved.release.done } : {};
+    const releaseOf = (value: any) => list(value).filter((item: any) => item && typeof item.artifactId === 'string' && item.artifactId)
+      .map((item: any) => ({ artifactId: item.artifactId, reason: String(item.reason || ''), ...(item.jobId ? { jobId: String(item.jobId) } : {}),
+        ...(Number.isInteger(item.version) ? { version: item.version } : {}) }));
+    const attemptOf = (value: any) => value && typeof value === 'object' && typeof value.outcome === 'string' && Number.isFinite(value.at) ? value : null;
+    let result: any = null;
+    if (change.action === 'attempt') {
+      // A run that did not become a version: failed, stopped, kept the current
+      // one or was discarded. counted runs wait the minimum interval.
+      const attempt = attemptOf(change.attempt);
+      if (!attempt) throw Error('Invalid improvement attempt.');
+      if (record.attempts.some((item: any) => item?.jobId && item.jobId === attempt.jobId)) return JSON.stringify({ record: { ...record, release: { items, done } }, duplicate: true });
+      record.attempts = [...record.attempts, attempt].slice(-MAX_IMPROVEMENT_ATTEMPTS);
+      if (change.counted === true) record.lastCompletedAt = attempt.at;
+      record.release = { items: [...items, ...releaseOf(change.release)], done };
+    } else if (change.action === 'promote') {
+      const attempt = attemptOf(change.attempt), version = change.version;
+      if (!attempt || !version || !Number.isInteger(version.number) || version.number < 2) throw Error('Invalid improvement version.');
+      if (record.current !== change.startVersion) return JSON.stringify({ conflict: true, record: { ...record, release: { items, done } } });
+      if (record.versions.some((item: any) => item?.number === version.number || (item?.jobId && item.jobId === version.jobId)))
+        return JSON.stringify({ duplicate: true, record: { ...record, release: { items, done } } });
+      // Older versions beyond the person's limit (never the new current one)
+      // are retired: unusable at once, their files freed by the release journal.
+      const keep = Math.min(5, Math.max(1, Number(records.improvementSettings?.keepVersions) || 2));
+      const versions = [...record.versions, version];
+      const older = versions.filter((item: any) => item.number !== version.number && item.status === 'kept' && item.binding).sort((a: any, b: any) => b.number - a.number);
+      const retire = older.slice(keep), retired = new Set(retire.map((item: any) => item.number));
+      const artifacts = change.artifacts && typeof change.artifacts === 'object' ? change.artifacts : {};
+      const artifactOf = (item: any) => typeof artifacts[item.jobId] === 'string' && artifacts[item.jobId] ? artifacts[item.jobId] : null;
+      record.versions = versions.map((item: any) => !retired.has(item.number) ? item
+        : { ...item, status: artifactOf(item) ? 'removing' : 'removed', retiredAt: attempt.at, binding: null, artifact: artifactOf(item) });
+      record.current = version.number;
+      record.lastCompletedAt = attempt.at;
+      record.attempts = [...record.attempts, attempt].slice(-MAX_IMPROVEMENT_ATTEMPTS);
+      record.release = { items: [...items, ...retire.filter(artifactOf).map((item: any) => ({ artifactId: artifactOf(item), version: item.number, jobId: item.jobId, reason: 'older-version' }))], done };
+      record.notice = change.notice && typeof change.notice === 'object' ? change.notice : null;
+      result = { retired: [...retired] };
+    } else if (change.action === 'released') {
+      // Files a release freed: recorded once per artifact; versions retired with
+      // that artifact become removed with the bytes actually reclaimed.
+      const freed = list(change.released).filter((item: any) => item && typeof item.artifactId === 'string' && !done[item.artifactId]);
+      for (const item of freed) done[item.artifactId] = { reclaimedBytes: Number(item.reclaimedBytes) || 0, deleted: item.deleted === true, at: Number(item.at) || 0 };
+      const bytes = new Map(freed.map((item: any) => [item.artifactId, Number(item.reclaimedBytes) || 0]));
+      record.versions = record.versions.map((item: any) => item?.status === 'removing' && bytes.has(item.artifact)
+        ? { ...item, status: 'removed', removedAt: done[item.artifact].at, freedBytes: bytes.get(item.artifact) } : item);
+      record.release = { items, done };
+    } else if (change.action === 'use') {
+      const number = change.number;
+      if (!Number.isInteger(number) || number < 1) throw Error('Version not found.');
+      if (number !== 1) {
+        const version = record.versions.find((item: any) => item?.number === number);
+        if (!version || version.status !== 'kept' || !version.binding) throw Error('That version is no longer on this Mac.');
+      }
+      if (record.current !== number) { record.current = number; record.switchedAt = Number(change.at) || 0; record.notice = null; }
+      record.release = { items, done };
+    } else if (change.action === 'pause') {
+      if (typeof change.paused !== 'boolean') throw Error('Choose on or off.');
+      record.paused = change.paused;
+      record.release = { items, done };
+    } else throw Error('Invalid improvement change.');
+    records[key] = record;
+    this.state = JSON.stringify(records);
+    return JSON.stringify({ ...(result || {}), record });
   }
   async forgetConversation(id: string): Promise<string> {
     const records = JSON.parse(this.state);
@@ -345,7 +435,10 @@ export class Device extends Actor {
       // priority: any other job cancels a waiting run and asks a running one
       // to stop at its next safe point. An interactive job also drops
       // improvement runs still waiting in the queue.
-      if (job.kind !== "model-improve") {
+      // Confirmed report steps use the separate report slot and leave it alone.
+      const reportSlot = job.kind === 'trend-calculate' &&
+        ((job.payload?.fromCsv === true && job.payload.confirmedOperation === 'monthly-sum') || typeof job.payload?.reuseToolId === 'string');
+      if (job.kind !== "model-improve" && !reportSlot) {
         if (s.active?.kind === "model-improve") s.active.cancel = true;
         if (!BACKGROUND_KINDS.includes(job.kind)) {
           const dropped = s.queue.filter((j: any) => j.kind === "model-improve");

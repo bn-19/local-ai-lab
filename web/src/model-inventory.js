@@ -31,7 +31,7 @@ export function storageInventoryView(api,{level=3}={}){
     });
     const protection=artifact.protectedBy?.length?` · Protected: ${artifact.protectedBy.join(', ')}`:'';
     const location=artifact.path?el('details',{},el('summary',{},'Disk location'),el('code',{},artifact.path)):null;
-    const breakdown=artifact.kind==='adapter'?el('p',{},`${exactSize(artifact.weightBytes)} adapter weights · ${exactSize(artifact.adapterBytes-artifact.weightBytes)} adapter configuration · ${exactSize(artifact.runBytes)} training and evaluation files`):null;
+    const breakdown=artifact.kind==='adapter'?el('p',{},`${exactSize(artifact.weightBytes)} tuned weights · ${exactSize(artifact.adapterBytes-artifact.weightBytes)} tuning configuration · ${exactSize(artifact.runBytes)} training and evaluation files`):null;
     body.append(el('div',{class:'task-row'},el('div',{},el('h'+level,{},artifact.name),el('p',{},`${artifact.onDisk?'On disk':'Missing'} · ${exactSize(artifact.bytes)} · ${exactSize(artifact.reclaimableBytes)} reclaimable now${artifact.shared?' · shared':''}${protection}`),breakdown,location,remove,confirmation)));
    }
    if(!inventory.artifacts.length)body.append(el('p',{},'This account has no saved model references.'));

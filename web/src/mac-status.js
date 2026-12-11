@@ -9,7 +9,8 @@ const stateLabel = status => ({running:'Running', queued:'Waiting'})[status] || 
  * live queue and links to the full activity log and This Mac settings.
  */
 export function macStatus({ chip, badge, jobs, popover, onConnect, onActivity, onSettings, onOpen = () => {}, onReview = () => {}, onStop = null }) {
-  let connected = false, machine = '', summary = queueSummary({}), signature = '';
+  // reachable: false while the paired companion stops answering (offline).
+  let connected = false, reachable = true, machine = '', summary = queueSummary({}), signature = '';
   const title = el('h2', {id:'mac-popover-title'}, 'On this Mac');
   const chipName = el('p', {class:'mac-popover-machine'});
   const status = el('p', {class:'mac-popover-summary', role:'status', 'aria-live':'polite'});
@@ -28,7 +29,7 @@ export function macStatus({ chip, badge, jobs, popover, onConnect, onActivity, o
     const view = globalThis.window;
     const rect = typeof chip.getBoundingClientRect === 'function' ? chip.getBoundingClientRect() : null;
     if (!rect || !Number.isFinite(view?.innerWidth) || !Number.isFinite(view?.innerHeight)) return;
-    const width = Math.min(280, view.innerWidth - 16);
+    const width = Math.min(320, view.innerWidth - 16);
     popover.style.width = width + 'px';
     popover.style.left = Math.max(8, Math.min(rect.left, view.innerWidth - width - 8)) + 'px';
     popover.style.bottom = Math.max(8, view.innerHeight - rect.top + 8) + 'px';
@@ -55,30 +56,36 @@ export function macStatus({ chip, badge, jobs, popover, onConnect, onActivity, o
     if (isOpen() && !popover.contains(event.target) && !chip.contains(event.target)) close();
   });
   function render() {
-    const label = connected ? summary.label : '';
-    badge.textContent = connected ? 'On this Mac' : 'Connect your Mac';
-    chip.classList.toggle('connected', connected);
+    const offline = connected && !reachable;
+    const label = connected && !offline ? summary.label : '';
+    badge.textContent = offline ? 'Mac not responding' : connected ? 'On this Mac' : 'Connect your Mac';
+    chip.classList.toggle('connected', connected && !offline);
+    chip.dataset.state = offline ? 'offline' : connected ? 'online' : 'unpaired';
     chip.dataset.busy = String(connected && summary.running + summary.queued > 0);
-    jobs.hidden = !connected || !(label || machine);
-    jobs.textContent = label || machine;
-    chip.setAttribute('aria-label', connected ? 'On this Mac' + (label ? ' · ' + label : ' · nothing running') + '. Show device queue' : 'Connect your Mac');
+    jobs.hidden = !connected || !(label || machine || offline);
+    jobs.textContent = offline ? 'Retry from the banner' : label || machine;
+    chip.setAttribute('aria-label', offline ? 'Your Mac is not responding. Show details' : connected ? 'On this Mac' + (label ? ' · ' + label : ' · nothing running') + '. Show device queue' : 'Connect your Mac');
     chip.setAttribute('aria-haspopup', connected ? 'dialog' : 'false');
     chipName.textContent = machine || 'Your Mac';
-    status.textContent = connected ? (label || 'Nothing running') : 'Not connected';
-    const next = JSON.stringify([connected, summary.jobs, summary.more]);
+    // Only background work: the row below names it, so the summary says what that means for you.
+    status.textContent = !connected ? 'Not connected' : offline ? 'Not responding. Running jobs may still finish on your Mac.' : summary.backgroundOnly ? 'Nothing of yours is running. Background work stops when you need this Mac.' : (label || 'Nothing running');
+    const next = JSON.stringify([connected, offline, summary.jobs, summary.more]);
     if (next === signature) return;
     signature = next;
-    queue.replaceChildren(...summary.jobs.map(job => el('li', {'data-state':job.status, 'data-background':job.background ? 'true' : null},
-      el('span', {class:'mac-queue-label'}, job.label),
-      job.background ? el('span', {class:'state-pill', 'data-state':'background'}, 'Low priority') : null,
-      el('span', {class:'state-pill', 'data-state':job.status}, stateLabel(job.status)),
-      job.background && onStop ? stopButton(job) : null)));
+    queue.replaceChildren(...summary.jobs.map(job => job.background
+      // One row: what is improving, its stage, Low priority and Stop.
+      ? el('li', {'data-state':job.status, 'data-background':'true'},
+        el('span', {class:'mac-queue-text'}, el('span', {class:'mac-queue-label'}, job.title), job.stage ? el('small', {class:'mac-queue-stage'}, job.stage) : null),
+        el('span', {class:'mac-queue-meta'}, el('span', {class:'state-pill', 'data-state':'background'}, 'Low priority'), onStop ? stopButton(job) : null))
+      : el('li', {'data-state':job.status},
+        el('span', {class:'mac-queue-label'}, job.label),
+        el('span', {class:'state-pill', 'data-state':job.status}, stateLabel(job.status)))));
     if (summary.more) queue.append(el('li', {class:'mac-queue-more'}, `${summary.more} more in the full log`));
     queue.hidden = !summary.jobs.length;
   }
   // Background improvement can always be stopped from here; your work never waits for it.
   function stopButton(job) {
-    const button = el('button', {type:'button', class:'text-button', 'aria-label':'Stop improving in the background'}, 'Stop');
+    const button = el('button', {type:'button', class:'secondary mac-queue-stop', 'aria-label':'Stop: ' + job.title}, 'Stop');
     button.addEventListener('click', async () => {
       button.disabled = true; status.textContent = 'Stopping background improvement…';
       try { await onStop(job.id); status.textContent = 'Stopped. The model keeps its current version.'; }
@@ -86,9 +93,11 @@ export function macStatus({ chip, badge, jobs, popover, onConnect, onActivity, o
     });
     return button;
   }
-  function update({ connected: next = connected, machine: chipLabel = machine, state } = {}) {
-    connected = Boolean(next); machine = chipLabel || '';
+  function update({ connected: next = connected, machine: chipLabel = machine, state, reachable: online = reachable } = {}) {
+    connected = Boolean(next); machine = chipLabel || ''; reachable = online !== false;
     if (state !== undefined) summary = queueSummary(state || {});
+    // reachable is kept while unpaired: the first failed poll can arrive before
+    // the chip hears it is connected. render() only shows offline when connected.
     if (!connected) { summary = queueSummary({}); reminder.hidden = true; close(); }
     render();
   }

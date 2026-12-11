@@ -1,5 +1,6 @@
 import { element as el } from './dashboard.js';
 import { formatBytes } from './model-page.js';
+import { loadingState, errorState } from './states.js';
 
 // Background improvement (redesign phase 6), in the person's words: a quiet
 // status line and an Improvement section on a model's page, a small notice in
@@ -44,7 +45,7 @@ export function improvementSection(api, { onChanged = () => {} } = {}) {
   const versions = el('ul', { class: 'improvement-versions', role: 'list' });
   const triedList = el('ul', { class: 'improvement-tried', role: 'list' });
   const tried = el('details', { class: 'improvement-tried-details', hidden: true }, el('summary', {}, 'Tried, not kept'), triedList);
-  const privacy = el('p', { class: 'muted improvement-privacy' }, 'Examples stay on this Mac. Private chats and replies you exclude are never used. A new version is kept only when it does better on checks it never trained on.');
+  const privacy = el('p', { class: 'muted improvement-privacy' }, 'Examples stay on this Mac. Private chats, chats with memory off and replies you exclude are never used. A new version is kept only when it does better on checks it never trained on. Kept versions were trained on your chats at the time, including chats you may delete later: deleting this model, or a version being removed, deletes what it learned.');
   const status = el('p', { class: 'improvement-status', role: 'status' });
   const details = el('div', { class: 'improvement-details' }, learned, actions, versionsTitle, versions, tried, privacy);
   const element = el('section', { class: 'model-page-section model-page-improvement', 'aria-labelledby': heading.id, hidden: true },
@@ -71,6 +72,7 @@ export function improvementSection(api, { onChanged = () => {} } = {}) {
         version.exampleCount ? plural(version.exampleCount, 'example') : null,
         scoreText(version.score, version.previousNumber),
         version.status === 'removed' ? (Number.isFinite(version.freedBytes) && version.freedBytes > 0 ? 'Removed · freed ' + formatBytes(version.freedBytes) : 'Removed to save space') : null,
+        version.status === 'removing' ? 'Removing to save space…' : null,
       ].filter(Boolean).join(' · ');
       const use = version.canUse ? el('button', { type: 'button', class: 'text-button', 'data-version': String(version.number),
         'aria-label': 'Use ' + version.label, onClick: () => useVersion(version.number) }, 'Use this version') : null;
@@ -81,7 +83,7 @@ export function improvementSection(api, { onChanged = () => {} } = {}) {
     const attempts = current.tried || [];
     tried.hidden = !attempts.length;
     triedList.replaceChildren(...attempts.map(attempt => el('li', {},
-      el('span', {}, dateLabel(attempt.at) || 'Recently'), el('small', {}, attempt.reason || ({ stopped: 'Stopped for your work.', failed: 'Did not finish.' })[attempt.outcome] || 'Not kept.'))));
+      el('span', {}, dateLabel(attempt.at) || 'Recently'), el('small', {}, attempt.reason || ({ stopped: 'Stopped for your work.', failed: 'Did not finish.', discarded: 'Not kept: chats it learned from changed.' })[attempt.outcome] || 'Not kept.'))));
   }
   async function act(work, message) {
     if (busy || !modelId) return;
@@ -187,11 +189,14 @@ export function improvementSettingsPanel(api, { available = () => true } = {}) {
   const status = el('p', { class: 'settings-note', role: 'status' });
   const unavailable = el('p', { class: 'settings-note', hidden: true }, 'Connect your Mac to change improvement settings.');
   const fields = el('div', { class: 'improvement-settings-fields' }, on.row, power.row, unknown.row, idle.row, keepRow);
-  const element = el('div', { class: 'improvement-settings' }, unavailable, fields, status);
-  let settings = null, busy = false;
+  const stateSlot = el('div', { class: 'improvement-settings-state', hidden: true });
+  const element = el('div', { class: 'improvement-settings' }, unavailable, stateSlot, fields, status);
+  let settings = null, busy = false, loading = false, loadError = null;
   function render() {
     const ready = Boolean(settings) && available();
-    unavailable.hidden = ready; fields.hidden = !ready;
+    // Loading shows a skeleton and a failed load its error with Try again.
+    unavailable.hidden = ready || (available() && (loading || Boolean(loadError))); fields.hidden = !ready;
+    stateSlot.hidden = ready || !available() || !(loading || loadError);
     if (!ready) return;
     on.input.checked = !settings.paused;
     power.input.checked = settings.onlyOnPower;
@@ -218,9 +223,14 @@ export function improvementSettingsPanel(api, { available = () => true } = {}) {
   idle.input.addEventListener('change', () => change({ onlyWhenIdle: idle.input.checked }, 'Saved.'));
   keep.addEventListener('change', () => change({ keepVersions: Number(keep.value) }, 'Saved. Extra versions are removed after the next improvement.'));
   async function load() {
-    if (!available()) { settings = null; render(); return null; }
-    try { settings = await api.get('/api/improvement/settings'); status.textContent = ''; }
-    catch (error) { settings = null; status.textContent = error.message; }
+    if (!available()) { settings = null; loadError = null; render(); return null; }
+    if (!settings) { loading = true; loadError = null; stateSlot.replaceChildren(loadingState({ label: 'Loading improvement settings…', lines: 4 })); render(); }
+    try { settings = await api.get('/api/improvement/settings'); status.textContent = ''; loadError = null; stateSlot.replaceChildren(); }
+    catch (error) {
+      settings = null; loadError = error;
+      stateSlot.replaceChildren(errorState({ title: 'Improvement settings couldn’t be loaded', error, onRetry: () => load(), headingLevel: 4 }));
+    }
+    finally { loading = false; }
     render();
     return settings;
   }

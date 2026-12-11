@@ -47,7 +47,7 @@ test('Account & storage creates a user-clicked encrypted download and restores t
   Object.defineProperty(input,'files',{value:[new File(['selected encrypted file'],'workspace.locallab')]});
   restore.querySelector('[type=password]').value = passphrase;
   await restore.onsubmit({ preventDefault() {} });
-  assert.match(status.textContent,/Restored 2 chats, 4 files and 1 tuned adapter\./);
+  assert.match(status.textContent,/Restored 2 chats, 4 files and 1 tuned model version\./);
   assert.equal(account.memoryAllowed,false);
   assert.equal(status.querySelector('a'),null);
   panel.render(null);

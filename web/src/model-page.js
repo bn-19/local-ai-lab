@@ -1,7 +1,8 @@
 import { element as el } from './dashboard.js';
 import { icons } from './sidebar.js';
 import { lastUsedLabel } from './models-index.js';
-import { improvementSection, improvementLine } from './improvement.js';
+import { improvementSection } from './improvement.js';
+import { loadingState, errorState } from './states.js';
 
 // The model page (redesign phase 3) and the delete confirmation shared with
 // the Models page cards. Every figure comes from the companion: sizes and the
@@ -145,6 +146,8 @@ export function modelPage(api, { onOpenChat = () => {}, onNewChat = () => {}, on
   const noChats = el('p', { class: 'muted' }, 'No chats yet.');
   const confirmSlot = el('div', { class: 'model-page-confirm' });
   const status = el('p', { class: 'model-page-status', role: 'status' });
+  // Loading (a skeleton in the page's shape) and a failed load (the real error, Try again).
+  const stateSlot = el('div', { class: 'model-page-state', hidden: true });
   // Personalisation for this model: About you on or off, and its writing style.
   const aboutYou = el('input', { type: 'checkbox', role: 'switch', id: 'model-page-about-you' });
   const aboutYouNote = el('small', {}, 'Replies in this model’s chats see your About you notes. Its own notes are always used.');
@@ -154,12 +157,12 @@ export function modelPage(api, { onOpenChat = () => {}, onNewChat = () => {}, on
     el('label', { class: 'memory-switch', for: aboutYou.id }, aboutYou, el('span', {}, el('strong', {}, 'Use About you'), aboutYouNote)),
     el('p', { class: 'muted' }, 'Writing style is saved in this model’s chats. Open one to see or change it.'), styleButton);
   const improvement = improvementSection(api, { onChanged: status => { render(); onImprovementChanged(model, status); } });
+  const actions = el('div', { class: 'model-page-actions' }, newChat, openTool, save, remove, resume);
+  const chatsSection = el('section', { class: 'model-page-section', 'aria-labelledby': 'model-page-chats-title' }, el('h2', { id: 'model-page-chats-title' }, 'Chats'), chats, noChats);
+  const body = el('div', { class: 'model-page-body' }, actions, deletingNote, confirmSlot, runSlot, facts, personal, improvement.element, chatsSection);
   const element = el('article', { class: 'model-page', 'aria-labelledby': heading.id }, back,
     el('header', { class: 'model-page-header' }, icon, el('div', { class: 'model-page-title' }, el('div', { class: 'model-page-name' }, heading, rename), purpose, renameForm)),
-    el('div', { class: 'model-page-actions' }, newChat, openTool, save, remove, resume),
-    deletingNote, confirmSlot, runSlot, facts, personal, improvement.element,
-    el('section', { class: 'model-page-section', 'aria-labelledby': 'model-page-chats-title' }, el('h2', { id: 'model-page-chats-title' }, 'Chats'), chats, noChats),
-    status);
+    stateSlot, body, status);
   let model = null, version = 0, busy = false, confirmer = null;
   function render() {
     if (!model) return;
@@ -186,9 +189,7 @@ export function modelPage(api, { onOpenChat = () => {}, onNewChat = () => {}, on
       ['Size on this Mac', Number.isFinite(model.sizeBytes) ? (model.sizeBytes > 0 ? formatBytes(model.sizeBytes) : 'No files of its own yet') + (base?.bytes ? ' · base model ' + formatBytes(base.bytes) : '') : 'Not measured'],
       ['Last used', lastUsedLabel(model.lastUsedAt, now())],
     ];
-    // The quiet status line: "Up to date · v3", "Learning from your feedback · 4 of 10 examples".
-    const improving = improvement.current();
-    if (improving && improving.modelId === model.id && improving.supported !== false && !deleting) rows.push(['Improvement', improvementLine(improving)]);
+    // Improvement has one place on this page: its own section below.
     facts.replaceChildren(...rows.flatMap(([label, value]) => [el('dt', {}, label), el('dd', {}, value)]));
     chats.replaceChildren(...(model.chats || []).map(chat => el('li', {}, el('button', { type: 'button', class: 'model-page-chat', 'data-chat-id': chat.id, onClick: () => onOpenChat(chat.id) },
       el('span', { class: 'model-page-chat-title' }, chat.title), el('small', {}, lastUsedLabel(chat.at, now()))))));
@@ -214,17 +215,21 @@ export function modelPage(api, { onOpenChat = () => {}, onNewChat = () => {}, on
   async function show(id, { focus = true } = {}) {
     const stamp = ++version;
     confirmer = null; confirmSlot.replaceChildren(); runSlot.replaceChildren(); renameForm.hidden = true; status.textContent = '';
-    if (!model || model.id !== id) { heading.textContent = 'Loading model…'; facts.replaceChildren(); chats.replaceChildren(); }
+    if (!model || model.id !== id) {
+      model = null; heading.textContent = 'Model'; purpose.hidden = true; rename.hidden = true; facts.replaceChildren(); chats.replaceChildren();
+      body.hidden = true; stateSlot.hidden = false; stateSlot.replaceChildren(loadingState({ label: 'Loading model…', lines: 5 }));
+    }
     try {
       const loaded = await api.get('/api/models/' + id);
       if (stamp !== version) return;
-      model = loaded; render();
+      model = loaded; body.hidden = false; stateSlot.hidden = true; stateSlot.replaceChildren(); rename.hidden = false; render();
       if (focus) heading.focus();
       if (improvementAvailable() && model.kind === 'chat' && model.status !== 'deleting') { if (await improvement.show(model) && stamp === version) render(); }
       else improvement.hide();
     } catch (error) {
       if (stamp !== version) return;
-      model = null; heading.textContent = 'Model unavailable'; status.textContent = error.message;
+      model = null; heading.textContent = 'Model unavailable'; body.hidden = true; stateSlot.hidden = false;
+      stateSlot.replaceChildren(errorState({ title: 'This model couldn’t be loaded', error, onRetry: () => show(id, { focus }) }));
     }
   }
   rename.addEventListener('click', () => {

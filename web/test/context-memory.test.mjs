@@ -96,11 +96,11 @@ test('the context panel lists pins, summaries and recalled passages; Remove and 
     contextWindow: { used: 1, total: 6, sources: [{ turnId: TURN, request: [4, 6], response: [7, 3] }] } } }] }));
   const panel = chat.element.querySelector('.chat-context-panel');
   assert.equal(panel.hidden, false);
-  assert.equal(panel.querySelector('h3').textContent, 'Context for this chat');
+  assert.equal(panel.querySelector('h3').textContent, 'Context');
   assert.deepEqual([...panel.querySelectorAll('h4')].map(node => node.textContent), ['Pinned', 'Earlier in this chat', 'Recalled passages']);
   assert.equal(panel.querySelector('.context-pin p').textContent, 'Venue is Porto');
-  assert.match(panel.querySelector('.context-summaries').textContent, /Turns 1–8.*Chose Porto in March\./);
-  assert.deepEqual([...panel.querySelectorAll('.context-excerpt')].map(node => node.textContent), ['budget', 'the']);
+  assert.match(panel.querySelector('.context-summaries').textContent, /Messages 1–8.*Chose Porto in March\./);
+  assert.deepEqual([...panel.querySelectorAll('.context-excerpt')].map(node => node.textContent), ['…budget…', 'the…']);
   // "Using earlier parts of this chat" opens the drawer at the panel.
   const note = chat.element.querySelector('.chat-context-open');
   assert.equal(note.textContent, 'Using earlier parts of this chat');

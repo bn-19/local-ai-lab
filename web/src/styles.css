@@ -765,13 +765,18 @@ main:focus { outline:none; }
    a subtle fill on hover and a quiet accent tint for the current item.
    Glass comes from liquid-glass.css; everything here is layout and states. */
 :root { --sidebar-width: 264px; --sidebar-gap: 10px; --item-fill: color-mix(in srgb, var(--ink) 6%, transparent); --item-current: color-mix(in srgb, var(--accent) 12%, var(--surface)); }
-.shell { display: grid; grid-template-columns: calc(var(--sidebar-width) + var(--sidebar-gap)) minmax(0, 1fr); min-height: 100vh; }
+/* The shell is exactly the window's height and the document never scrolls:
+   the sidebar stays put and only the content column (.body) scrolls, so a
+   long chat keeps its composer docked at the bottom of the window. */
+html, body { height: 100%; }
+body:has(> .shell) { overflow: hidden; }
+.shell { display: grid; grid-template-columns: calc(var(--sidebar-width) + var(--sidebar-gap)) minmax(0, 1fr); height: 100vh; height: 100dvh; overflow: hidden; }
 /* Wide content never scrolls the page sideways, which would shift the sidebar. */
-.body { min-width: 0; overflow-x: clip; }
+.body { min-width: 0; height: 100vh; height: 100dvh; overflow-x: clip; overflow-y: auto; overscroll-behavior: contain; scroll-padding-bottom: 168px; }
 .sidebar {
   position: sticky; top: var(--sidebar-gap); align-self: start;
   display: flex; flex-direction: column; gap: 2px; min-height: 0;
-  height: calc(100vh - 2 * var(--sidebar-gap)); margin: var(--sidebar-gap) 0 var(--sidebar-gap) var(--sidebar-gap);
+  height: calc(100vh - 2 * var(--sidebar-gap)); height: calc(100dvh - 2 * var(--sidebar-gap)); margin: var(--sidebar-gap) 0 var(--sidebar-gap) var(--sidebar-gap);
   padding: 10px 8px 8px; border: 1px solid var(--line); border-radius: 16px; background: var(--rail);
   font-size: 14px; overflow: hidden;
 }
@@ -859,7 +864,7 @@ main:focus { outline:none; }
 /* Lives outside the sidebar (whose glass creates a containing block) and is
    placed in fixed coordinates by mac-status.js, anchored above the chip. */
 .mac-popover {
-  position: fixed; z-index: 60; left: 8px; bottom: 64px; width: min(280px, calc(100vw - 16px));
+  position: fixed; z-index: 60; left: 8px; bottom: 64px; width: min(320px, calc(100vw - 16px)); max-width: calc(100vw - 16px); box-sizing: border-box;
   max-height: calc(100vh - 80px); overflow-y: auto; padding: 14px 16px; border: 1px solid var(--line); border-radius: 16px; background: var(--surface);
   box-shadow: 0 16px 36px -18px rgba(12, 18, 24, .4);
 }
@@ -868,7 +873,12 @@ main:focus { outline:none; }
 .mac-popover-summary { margin-top: 10px; font-size: 13px; color: var(--ink); }
 .mac-queue { display: grid; margin: 8px 0 0; }
 .mac-queue li { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 7px 0; border-top: 1px solid var(--line); font-size: 13px; }
+.mac-queue { padding: 0; list-style: none; }
 .mac-queue-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mac-queue-text { display: grid; gap: 2px; min-width: 0; flex: 1 1 auto; }
+.mac-queue-stage { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--muted); }
+.mac-queue-meta { display: inline-flex; flex: none; align-items: center; gap: 8px; }
+.mac-queue-stop { min-height: 28px; padding: 2px 12px; font-size: 12px; }
 .mac-queue-more { color: var(--muted); }
 .mac-popover-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-top: 12px; }
 .mac-popover-actions .secondary { min-height: 32px; padding: 4px 14px; font-size: 13px; }
@@ -1066,9 +1076,12 @@ button.secondary.danger:hover { border-color: color-mix(in srgb, var(--error) 45
    menu. The composer docks to the bottom; setup, lookups, errors and
    progress appear as quiet inline cards and rows in the message flow. */
 :root { --chat-column: 720px; }
-main:has(> #conversation-view:not([hidden])) { padding-bottom: 0; }
-.conversation-workspace { display: flex; flex-direction: column; width: 100%; max-width: var(--chat-column); min-height: calc(100vh - 40px); margin-inline: auto; }
-.conversation-workspace[data-new=true] { justify-content: center; min-height: calc(100vh - 120px); padding-bottom: 10vh; }
+/* A chat fills the content column's height: the thread grows above, the
+   composer docks at the bottom of the window (sticky in .body's scroll). */
+main:has(> #conversation-view:not([hidden])) { display: flex; flex-direction: column; box-sizing: border-box; min-height: 100%; padding-bottom: 0; }
+#conversation-view:not([hidden]) { display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0; }
+.conversation-workspace { display: flex; flex: 1 1 auto; flex-direction: column; width: 100%; max-width: var(--chat-column); min-height: 0; margin-inline: auto; }
+.conversation-workspace[data-new=true] { justify-content: center; padding-bottom: 10vh; }
 .chat-main { flex: 1 1 auto; min-width: 0; }
 .conversation-workspace[data-new=true] .chat-main { flex: 0 0 auto; }
 .chat-icon { width: 16px; height: 16px; flex: none; }
@@ -1218,11 +1231,9 @@ main:has(> #conversation-view:not([hidden])) { padding-bottom: 0; }
    room for it, and scrolling to a message keeps that message above it. */
 .chat-dock { position: sticky; bottom: 0; z-index: 5; display: grid; gap: 8px; padding: 12px 0 max(18px, env(safe-area-inset-bottom)); background: var(--bg); }
 .chat-dock::before { content: ""; position: absolute; left: 0; right: 0; bottom: 100%; height: 28px; background: linear-gradient(to bottom, transparent, var(--bg)); pointer-events: none; }
-.chat-dock::after { content: ""; position: absolute; left: 0; right: 0; top: 100%; height: 100vh; background: var(--bg); pointer-events: none; }
 .conversation-workspace:not([data-new=true]) .chat-main { padding-bottom: 28px; }
-html:has(#conversation-view:not([hidden])) { scroll-padding-bottom: 168px; }
 .conversation-workspace[data-new=true] .chat-dock { position: static; padding: 0; background: none; }
-.conversation-workspace[data-new=true] .chat-dock::before, .conversation-workspace[data-new=true] .chat-dock::after { content: none; }
+.conversation-workspace[data-new=true] .chat-dock::before { content: none; }
 .chat-banners { display: grid; gap: 8px; }
 /* At most one banner shows on the landing (app.js landingBanner), kept slim. */
 .chat-banners > .chat-banner + .chat-banner { display: none; }
@@ -1271,7 +1282,6 @@ html:has(#conversation-view:not([hidden])) { scroll-padding-bottom: 168px; }
 }
 @media (max-width: 800px) {
   .chat-header { margin-top: -52px; padding-left: 48px; }
-  .conversation-workspace { min-height: calc(100vh - 64px); }
 }
 @media (prefers-reduced-motion: reduce) {
   .chat-actions { transition: none; }
@@ -1402,5 +1412,80 @@ html:has(#conversation-view:not([hidden])) { scroll-padding-bottom: 168px; }
 .improvement-settings .memory-switch { margin: 10px 0; }
 .improvement-settings .settings-row { display: grid; gap: 4px; margin-top: 12px; }
 .improvement-settings select { justify-self: start; }
-.mac-queue li[data-background="true"] .mac-queue-label { color: var(--muted); }
 .state-pill[data-state="background"] { opacity: 0.75; }
+
+/* Shared states (states.js): one small set used by the landing, chat, models
+   list, model page and settings. Skeletons never animate under reduced motion. */
+.state { display: grid; gap: 8px; justify-items: start; padding: 20px 0; color: var(--ink); }
+.state-title { margin: 0; font-size: 15px; font-weight: 600; }
+.state-body { margin: 0; color: var(--muted); max-width: 60ch; overflow-wrap: anywhere; }
+.state-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+.state-error .state-title { color: var(--error); }
+.state-loading { gap: 10px; justify-items: stretch; width: 100%; }
+.skeleton-line { display: block; height: 12px; border-radius: 6px; background: color-mix(in srgb, var(--muted) 16%, var(--surface)); }
+.skeleton-line:nth-child(3n+1) { width: 92%; }
+.skeleton-line:nth-child(3n+2) { width: 74%; }
+.skeleton-line:nth-child(3n) { width: 56%; }
+.skeleton-line[data-kind=card] { height: 56px; width: 100%; border-radius: 12px; }
+@media (prefers-reduced-motion: no-preference) {
+  .skeleton-line { animation: skeleton-pulse 1.4s ease-in-out infinite; }
+  @keyframes skeleton-pulse { 50% { opacity: .55; } }
+}
+
+/* Offline: a banner with Retry, a chip state and a composer note. */
+.offline-banner { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; margin: 12px 24px 0; padding: 10px 14px; border: 1px solid color-mix(in srgb, var(--amber) 40%, var(--line)); border-radius: 12px; background: var(--amber-bg); color: var(--ink); }
+.offline-banner[hidden] { display: none; }
+.offline-text { display: grid; gap: 2px; min-width: 0; }
+.offline-detail { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.mac-status[data-state=offline] .status-dot { border-color: var(--amber); background: var(--amber-bg); }
+.chat-offline-note { margin: 0 0 8px; padding: 8px 12px; border-radius: 10px; background: var(--amber-bg); color: var(--ink); font-size: 13px; }
+.chat-offline-note[hidden] { display: none; }
+form[data-offline=true] textarea { opacity: .7; }
+
+/* First run (welcome.js), shown above the main composer. */
+.chat-welcome-slot { width: 100%; max-width: 720px; margin: 0 auto 16px; }
+.welcome { display: grid; gap: 16px; }
+.welcome-promise { margin: 0; color: var(--muted); font-size: 15px; text-align: center; }
+.welcome-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+.welcome-checks-box, .welcome-download-box { display: grid; align-content: start; gap: 8px; padding: 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); }
+.welcome-subtitle { margin: 0; font-size: 13px; font-weight: 600; }
+.welcome-checks { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.welcome-checks li { display: flex; justify-content: space-between; gap: 12px; font-size: 13px; }
+.welcome-check-label { color: var(--muted); }
+.welcome-check-value { font-variant-numeric: tabular-nums; text-align: right; }
+.welcome-checks li[data-ok=false] .welcome-check-value { color: var(--error); }
+.welcome-download-text, .welcome-download-note, .welcome-status { margin: 0; font-size: 13px; }
+.welcome-download-note, .welcome-status { color: var(--muted); }
+.welcome-status:empty { display: none; }
+.welcome-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.welcome-skip { justify-self: center; }
+
+/* Connect view for a browser that is not paired yet. */
+.connect-view { max-width: 720px; margin: 0 auto; }
+.connect-welcome { display: grid; justify-items: center; gap: 10px; padding: 32px 0 16px; text-align: center; }
+.connect-promise { margin: 0; color: var(--muted); font-size: 15px; max-width: 48ch; }
+.connect-download { display: grid; justify-items: center; gap: 6px; margin-top: 8px; }
+.connect-note { margin: 0; color: var(--muted); font-size: 12px; }
+.connect-pair { margin-top: 16px; border-top: 1px solid var(--line); padding-top: 12px; }
+.connect-pair > summary { cursor: pointer; font-weight: 550; }
+.connect-steps { display: grid; gap: 6px; padding-left: 20px; }
+
+/* Settings sections (About, Your data). */
+.settings-section { margin-top: 20px; }
+.settings-section-title { margin: 0 0 4px; font-size: 13px; font-weight: 600; }
+.settings-row-text { flex: 1 1 260px; min-width: 0; }
+.settings-row-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.danger-text { color: var(--error); }
+
+/* Keyboard focus is always visible, including on glass and custom controls. */
+.text-button:focus-visible, .mac-status:focus-visible, [role=tab]:focus-visible, summary:focus-visible { outline: 2px solid var(--pine); outline-offset: 2px; }
+
+@media (max-width: 480px) {
+  .offline-banner { margin: 8px 12px 0; }
+  .welcome-grid { grid-template-columns: 1fr; }
+  .welcome-checks-box, .welcome-download-box { padding: 12px; }
+  .connect-welcome { padding-top: 20px; }
+  .settings-panel { padding: 16px 14px 32px; }
+  .settings-row-actions { width: 100%; }
+  .state-actions button { flex: 1 1 auto; }
+}

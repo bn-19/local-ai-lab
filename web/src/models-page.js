@@ -1,3 +1,4 @@
+import { loadingState, errorState } from './states.js';
 import { element as el } from './dashboard.js';
 import { icons } from './sidebar.js';
 import { lastUsedLabel } from './models-index.js';
@@ -18,7 +19,7 @@ const iconFor = kind => (kind === 'report' ? icons.report : kind === 'tool' ? ic
  * tool or report builders.
  */
 export function modelsPage({ api = null, onOpenModel = () => {}, onNewChat = () => {}, onOpenWork = () => {},
-  onDeleted = () => {}, onChanged = () => {}, now = () => Date.now() } = {}) {
+  onDeleted = () => {}, onChanged = () => {}, onRetryStorage = async () => {}, now = () => Date.now() } = {}) {
   const storageText = el('p', {class:'models-storage-text'});
   const storageFill = el('span', {class:'models-storage-fill'});
   const storageBar = el('section', {class:'models-storage', 'aria-label':'Storage on this Mac', hidden:true},
@@ -37,10 +38,14 @@ export function modelsPage({ api = null, onOpenModel = () => {}, onNewChat = () 
     el('h2', {id:'other-work-title'}, 'Other saved work'),
     el('p', {class:'heading-note'}, 'One-off results that are not a model or a chat.'), workList);
   const status = el('p', {class:'models-status', role:'status'});
+  // Waiting for the first list: card-shaped placeholders, not a spinner.
+  const loading = el('div', {class:'models-loading', hidden:true}, loadingState({label:'Loading models…', lines:3, kind:'card'}));
+  // Storage figures that failed to load: the real error and Try again.
+  const storageError = el('div', {class:'models-storage-error', hidden:true});
   const element = el('div', {class:'models-page'},
     el('header', {class:'models-header'}, el('div', {}, el('h1', {id:'models-heading'}, 'Models'),
       el('p', {class:'heading-note'}, 'Models made for your work. They run on this Mac.'))),
-    storageBar, filterNote, status, grid, empty, work);
+    storageBar, storageError, filterNote, status, loading, grid, empty, work);
   let signature = '', latest = new Map(), shown = [], options = {}, filter = null;
   const confirming = new Map();
 
@@ -98,7 +103,7 @@ export function modelsPage({ api = null, onOpenModel = () => {}, onNewChat = () 
   function render(force = false) {
     const lifecycle = Boolean(options.lifecycle);
     const visible = filter === 'unsaved' ? shown.filter(model => model.record?.status === 'in-use') : shown;
-    const next = JSON.stringify([lifecycle, filter, options.storage, options.work, visible.map(model =>
+    const next = JSON.stringify([lifecycle, filter, options.storage, options.work, Boolean(options.loading), options.storageError || '', visible.map(model =>
       [model.key, model.name, model.kind, model.description, model.chatCount, lastUsedLabel(model.lastUsed, now()), model.record?.status, model.record?.sizeBytes, model.record?.purpose])]);
     // Polls arrive every few seconds; rebuild only when what is shown changes,
     // so a focused card button keeps focus. An open delete step is never rebuilt away.
@@ -117,7 +122,12 @@ export function modelsPage({ api = null, onOpenModel = () => {}, onNewChat = () 
     filterNote.hidden = filter !== 'unsaved';
     grid.replaceChildren(...visible.map(model => lifecycle && model.record ? recordCard(model) : legacyCard(model)));
     grid.hidden = !visible.length;
-    empty.hidden = shown.length > 0;
+    const waiting = Boolean(options.loading) && !shown.length;
+    loading.hidden = !waiting;
+    empty.hidden = waiting || shown.length > 0;
+    storageError.hidden = !lifecycle || !options.storageError;
+    storageError.replaceChildren(...(storageError.hidden ? [] : [errorState({ title: 'Storage figures unavailable', error: options.storageError,
+      onRetry: () => onRetryStorage(), headingLevel: 2 })]));
     const items = filter ? [] : options.work || [];
     workList.replaceChildren(...items.map(workRow));
     work.hidden = !items.length;
@@ -131,7 +141,7 @@ export function modelsPage({ api = null, onOpenModel = () => {}, onNewChat = () 
   }
   /**
    * @param models index models (from buildModelsIndex / indexFromRecords)
-   * @param {{lifecycle?, storage?, canChat?, work?: {id,title,detail,kind,icon}[]}} next
+   * @param {{lifecycle?, storage?, storageError?: string, loading?: boolean, canChat?, work?: {id,title,detail,kind,icon}[]}} next
    */
   function update(models = [], next = {}) {
     options = { ...next };

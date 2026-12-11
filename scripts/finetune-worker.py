@@ -1,5 +1,5 @@
 """Fixed local QLoRA experiment. Invoked only while holding a Device reservation."""
-import sys, json, os, pathlib, subprocess, time, hashlib, importlib.metadata, math
+import sys, json, os, pathlib, subprocess, time, hashlib, importlib.metadata, math, re, unicodedata, difflib, collections
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
@@ -16,6 +16,42 @@ def _finite_number(value, label, minimum=0):
     return value
 
 
+# Held-out free-text replies (background model improvement) are scored with a
+# tolerant, deterministic rule instead of exact equality: the texts are
+# normalised (Unicode NFKC, case-folded, punctuation and spacing collapsed) and
+# pass when their token-overlap F1 or character similarity reaches the
+# threshold. Fixed checks and every other case stay exact. This is a rough
+# measure of "close to the reply the person kept", not a judgement of quality.
+SIMILAR_THRESHOLD = 0.6
+
+
+def _normalise_text(value):
+    text = unicodedata.normalize('NFKC', str(value)).casefold()
+    text = re.sub(r'[^\w\s]', ' ', text)
+    return ' '.join(text.split())
+
+
+def text_similarity(candidate, expected):
+    a, b = _normalise_text(candidate), _normalise_text(expected)
+    if a == b:
+        return 1.0
+    if not a or not b:
+        return 0.0
+    ta, tb = a.split(), b.split()
+    common = sum((collections.Counter(ta) & collections.Counter(tb)).values())
+    f1 = 0.0 if not common else 2 * common / (len(ta) + len(tb))
+    return max(f1, difflib.SequenceMatcher(None, a, b, autojunk=False).ratio())
+
+
+def case_passes(case, plan):
+    expected = case.get('expected')
+    if case.get('match') == 'similar' and case.get('critical') is not True:
+        if not isinstance(plan, dict) or not isinstance(plan.get('text'), str) or not isinstance(expected, dict) or not isinstance(expected.get('text'), str):
+            return False
+        return text_similarity(plan['text'], expected['text']) >= SIMILAR_THRESHOLD
+    return plan == expected
+
+
 def _validate_evaluation(name, evidence, final_cases):
     if not isinstance(evidence, dict) or not isinstance(evidence.get('cases'), list):
         raise ValueError(f'{name} evaluation cases are required')
@@ -30,7 +66,7 @@ def _validate_evaluation(name, evidence, final_cases):
             raise ValueError(f'{name} case {index} does not have the identical final ID and expected plan')
         if not isinstance(case.get('passed'), bool):
             raise ValueError(f'{name} case {case["id"]} has invalid pass evidence')
-        if case['passed'] != (case.get('plan') == final_case.get('expected')):
+        if case['passed'] != case_passes(final_case, case.get('plan')):
             raise ValueError(f'{name} case {case["id"]} pass evidence disagrees with its plan')
         if 'elapsedSeconds' in case:
             _finite_number(case['elapsedSeconds'], f'{name} case elapsedSeconds')
@@ -178,7 +214,7 @@ def _evaluate(mode, run, manifest, model_path, mx):
         text = generate(model, tokenizer, prompt=prompt, max_tokens=token_limit, sampler=make_sampler(temp=0), verbose=False)
         try:
             value = {'text': text.strip()} if manifest.get('profile') == 'conversation-examples' else json.loads(text.strip(), parse_constant=_reject_constant)
-            passed = value == case['expected']
+            passed = case_passes(case, value)
         except (ValueError, TypeError):
             value = None
             passed = False
@@ -241,6 +277,11 @@ def _run(run, manifest):
 
 
 def _dispatch(argv):
+    if len(argv) >= 2 and argv[1] == 'score':
+        payload = json.loads(sys.stdin.read(), parse_constant=_reject_constant)
+        print(json.dumps({'passed': case_passes(payload['case'], payload.get('plan')),
+                          'similarity': round(text_similarity((payload.get('plan') or {}).get('text', ''), (payload['case'].get('expected') or {}).get('text', '')), 4)}))
+        return
     if len(argv) >= 2 and argv[1] == 'gate':
         payload = json.loads(sys.stdin.read(), parse_constant=_reject_constant)
         result = evaluate_promotion_gate(payload['baseline'], payload['adapted'], payload['final'], payload.get('requireCriticalGate', False))

@@ -115,7 +115,7 @@ test('an open chat has a header with its title, a model pill with facts and a â€
   const menu = header.querySelector('.chat-menu');
   assert.equal(menu.hidden, false);
   const items = [...menu.querySelectorAll('[role^=menuitem]')].filter(item => !item.hidden);
-  assert.deepEqual(items.map(item => item.textContent), ['Chat settings', 'Private chat', 'Save writing style']);
+  assert.deepEqual(items.map(item => item.textContent), ['Context and settings', 'Private chat', 'Save writing style']);
   const privateItem = items[1];
   assert.equal(privateItem.getAttribute('role'), 'menuitemcheckbox');
   assert.equal(privateItem.getAttribute('aria-checked'), 'true');
@@ -127,7 +127,7 @@ test('an open chat has a header with its title, a model pill with facts and a â€
   items[0].click();
   assert.equal(menu.hidden, true);
   assert.equal(root.querySelector('.chat-drawer').hidden, false, 'Chat settings opens the drawer');
-  root.querySelector('.chat-drawer [aria-label="Close chat settings"]').click();
+  root.querySelector('.chat-drawer [aria-label="Close chat panel"]').click();
   assert.equal(root.querySelector('.chat-drawer').hidden, true);
   // Messages: a user bubble and a plain reply with the Local Lab mark.
   const turn = root.querySelector('.chat-turn');

@@ -106,16 +106,21 @@ export function queueSummary(state = {}) {
   const running = live.filter(job => job.status === 'running').length;
   const queued = live.length - running;
   const parts = [];
-  // Background improvement is low priority: named as such, never counted as your work.
-  const background = live.filter(job => job.kind === 'model-improve').length;
-  if (background === live.length && background) parts.push('Improving a model in the background');
+  // A background improvement is named by its model ("Improving Email replies")
+  // and is low priority: never counted as your work.
+  const modelName = job => text(list(state?.models).find(model => model?.id === job.payload?.modelRecordId)?.name).slice(0, 60);
+  const improving = job => modelName(job) ? 'Improving ' + modelName(job) : 'Improving a model';
+  const background = live.filter(job => job.kind === 'model-improve');
+  if (background.length === live.length && background.length) parts.push(background.length === 1 ? improving(background[0]) : `Improving ${background.length} models`);
   else {
     if (running) parts.push(`${running} ${running === 1 ? 'job' : 'jobs'} running`);
     if (queued) parts.push(`${queued} waiting`);
   }
-  return {running, queued, label: parts.join(' · '),
-    jobs: live.slice(0, 6).map(job => job.kind === 'model-improve'
-      ? {id: job.id, label: JOB_LABELS['model-improve'] + (text(job.stage) ? ' · ' + text(job.stage).slice(0, 80) : ''), status: job.status, background: true}
-      : {id: job.id, label: text(job.stage).slice(0, 120) || JOB_LABELS[job.kind] || 'Local job', status: job.status}),
+  return {running, queued, label: parts.join(' · '), backgroundOnly: Boolean(background.length) && background.length === live.length,
+    jobs: live.slice(0, 6).map(job => {
+      if (job.kind !== 'model-improve') return {id: job.id, label: text(job.stage).slice(0, 120) || JOB_LABELS[job.kind] || 'Local job', status: job.status};
+      const title = improving(job), stage = text(job.stage).slice(0, 80) || (job.status === 'queued' ? 'Waiting for a free moment' : '');
+      return {id: job.id, title, stage, label: title + (stage ? ' · ' + stage : ''), status: job.status, background: true};
+    }),
     more: Math.max(0, live.length - 6)};
 }

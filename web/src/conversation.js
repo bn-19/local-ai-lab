@@ -6,7 +6,7 @@ import { taskExamples } from './task-examples.js';
 import { modelCheckPanel } from './model-checks.js';
 import { shareResponseAction } from './share-response.js';
 import { salesResultCard } from './result-card.js';
-import { chatContextPanel } from './chat-context.js';
+import { chatContextPanel, excerptText } from './chat-context.js';
 import { forgottenChip, memoryChip } from './memory.js';
 // Conversation (redesign phase 2): a docked composer, bubbles for the person's
 // messages, plain replies with an action row, a header with the model pill and
@@ -399,7 +399,7 @@ export function conversationWorkspace(
   const uid = Math.random().toString(36).slice(2, 8);
   const profiles=personalProfiles(api,{changed:()=>{preview=replay=null;approval=false;controls();}});
   const settings = chatSettings(api, { openChat: record => { open(record); prompt.focus(); }, deleted: () => { reset(); prompt.focus(); } });
-  const greeting = 'What can I help with?';
+  let greeting = 'What can I help with?';
   const firstQuestion = 'Ask anything';
   // One h1: the greeting on a new chat, the chat title in the header otherwise.
   const title = el('h1', { class: 'chat-title' }, greeting);
@@ -456,7 +456,10 @@ export function conversationWorkspace(
   const setupAction = el('button', {type:'button',class:'text-button'});
   const setupBar = el('div', {class:'chat-preparation',hidden:true},setupMessage,setupAction);
   const banners = el('div', { class: 'chat-banners' });
-  const dock = el('div', { class: 'chat-dock' }, banners, setupBar, source, form);
+  // Offline (the companion stopped answering): Send waits, with the reason.
+  let offline = '', welcoming = false;
+  const offlineNote = el('p', { class: 'chat-offline-note', role: 'status', hidden: true });
+  const dock = el('div', { class: 'chat-dock' }, banners, setupBar, source, offlineNote, form);
   // Do not turn the send shortcut into approval for a model download.
   prompt.addEventListener('keydown', (event) => {
     if (event.key !== 'Enter' || event.shiftKey || event.altKey || event.ctrlKey ||
@@ -496,7 +499,7 @@ export function conversationWorkspace(
   const modelPill = el('button', { type: 'button', class: 'model-pill', hidden: true, 'aria-haspopup': 'dialog', 'aria-expanded': 'false', 'aria-controls': modelPopover.id },
     el('span', { class: 'model-pill-dot', 'aria-hidden': 'true' }), pillText);
   const modelPopup = popup(modelPill, modelPopover);
-  const settingsItem = el('button', { type: 'button', role: 'menuitem', class: 'chat-menu-item' }, 'Chat settings');
+  const settingsItem = el('button', { type: 'button', role: 'menuitem', class: 'chat-menu-item' }, 'Context and settings');
   const privateItem = el('button', { type: 'button', role: 'menuitemcheckbox', class: 'chat-menu-item', 'aria-checked': 'false' }, 'Private chat');
   const saveStyle = el('button', { type: 'button', role: 'menuitem', class: 'chat-menu-item' }, 'Save writing style');
   const modelItem = el('button', { type: 'button', role: 'menuitem', class: 'chat-menu-item', hidden: true }, 'Make a model for this');
@@ -570,8 +573,8 @@ export function conversationWorkspace(
   const guideText = el('p', { class: 'writing-guide-text' });
   const guide = el('details', {}, el('summary', {}, 'Saved writing guide'), guideText);
   const stylePanel = el('section', { class: 'chat-style-panel', hidden: true, 'aria-label': 'Writing style' }, nextUpdate, newWithGuide, guide, editGuide);
-  const drawerClose = el('button', { type: 'button', class: 'icon-button', 'aria-label': 'Close chat settings' }, chatIcons.close());
-  const drawerHeading = el('h2', { id: 'chat-drawer-title-' + uid, tabindex: '-1' }, 'Chat settings');
+  const drawerClose = el('button', { type: 'button', class: 'icon-button', 'aria-label': 'Close chat panel' }, chatIcons.close());
+  const drawerHeading = el('h2', { id: 'chat-drawer-title-' + uid, tabindex: '-1' }, 'This chat');
   const contextPanel = chatContextPanel(api, { onPinsChanged: record => { if (task?.id === record.id) task = { ...task, pins: record.pins }; } });
   // Pins, earlier parts and recalled passages first; this chat's own
   // settings (New chat with this setup, Delete) last and compact.
@@ -623,7 +626,8 @@ export function conversationWorkspace(
   });
 
   // ── Landing: greeting, starters ─────────────────────────────────────────
-  const landing = el('div', { class: 'chat-landing' }, title, modelChoice);
+  const welcomeSlot = el('div', { class: 'chat-welcome-slot', hidden: true });
+  const landing = el('div', { class: 'chat-landing' }, title, welcomeSlot, modelChoice);
   let chosen = null;
   const choices = [
     { kind: 'email', title: 'Write an email', placeholder: 'Who are you writing to, and what should the email say?', available: canDraftEmail },
@@ -886,7 +890,7 @@ export function conversationWorkspace(
     const offer = chatSetupOffer();
     const preparing = active(backgroundSetup);
     const retrySetup = ['failed','cancelled','interrupted'].includes(backgroundSetup?.status);
-    setupBar.hidden = !(preparing || (!task && !job && ((offer && backgroundSetup?.status !== 'ready') || retrySetup)));
+    setupBar.hidden = welcoming || !(preparing || (!task && !job && ((offer && backgroundSetup?.status !== 'ready') || retrySetup)));
     if (!setupBar.hidden) {
       const label = preparing ? 'Preparing chat · ' + progressLabel(backgroundSetup)
         : retrySetup ? (backgroundSetup.error || 'Chat model setup stopped.')
@@ -930,6 +934,7 @@ export function conversationWorkspace(
     if (title.textContent !== heading) title.textContent = heading;
     if (isNew) title.removeAttribute('title'); else title.title = heading;
     header.hidden = isNew;
+    welcomeSlot.hidden = !welcomeSlot.firstChild || !isNew;
     // Banners (such as protecting saved chats) belong to the new-chat landing.
     banners.hidden = !isNew;
     // Landing-only controls, and the drawer once a chat is open.
@@ -993,7 +998,10 @@ export function conversationWorkspace(
     prompt.readOnly = working;
     file.disabled = incoming.disabled = working;
     // A pending download or lookup is approved on its card, never by Send.
-    send.disabled = working || approval || Boolean(lookupPending && chatFactCheck(lookupPending)) || !(prompt.value || '').trim() || attached?.state === 'uploading';
+    send.disabled = Boolean(offline) || working || approval || Boolean(lookupPending && chatFactCheck(lookupPending)) || !(prompt.value || '').trim() || attached?.state === 'uploading';
+    offlineNote.hidden = !offline;
+    if (offlineNote.textContent !== offline) offlineNote.textContent = offline;
+    form.dataset.offline = String(Boolean(offline));
     incoming.readOnly = Boolean(task && task.request !== '');
     const kind = requestKind(prompt.value || '');
     autoMode.hidden = !chosen || Boolean(task || job);
@@ -1229,7 +1237,7 @@ export function conversationWorkspace(
               const sourceTurn = record.turns.find(item => item.id === ref.turnId);
               if (!sourceTurn) continue;
               for (const [label, text, range] of [['You', sourceTurn.request, ref.request], ['Local Lab', sourceTurn.answer.text, ref.response]]) {
-                if (range?.[1]) contextDetails.append(el('strong', {}, label), el('p', { class: 'context-excerpt' }, text.slice(range[0], range[0] + range[1])));
+                if (range?.[1]) contextDetails.append(el('strong', {}, label), el('p', { class: 'context-excerpt' }, excerptText(text, range)));
               }
             }
             body.append(contextDetails);
@@ -1623,6 +1631,8 @@ export function conversationWorkspace(
     tuningAction = null;
     if (!tuning && ['tune','restore-base'].includes(replay?.mode)) replay = null;
     if (submitting || active(job) || (!tuning && !prompt.value.trim())) return;
+    // Nothing is sent while the Mac isn't answering; the draft stays.
+    if (offline) { controls(); return; }
     // A message sent from under an inline card starts a new chat; the card stays
     // reachable from Models. A running tool build keeps its card.
     if (flow) {
@@ -1806,7 +1816,26 @@ export function conversationWorkspace(
   controls();
   return { element, content, banners, reset:resetWorkspace, newChat, selectChat, observe, open, openChatSettings: openDrawer, openContext,
     refreshCapabilities: controls, current: () => id ?? null, chosenModel: () => chosenModel,
-    showFlow, inFlow: () => Boolean(flow), attach, startWithFile, setImprovementNotice };
+    showFlow, inFlow: () => Boolean(flow), attach, startWithFile, setImprovementNotice, setOffline, setWelcome };
+  /**
+   * Offline: the companion stopped answering. message is the explanation
+   * shown above the composer ('' when back online); Send stays disabled.
+   */
+  function setOffline(message) {
+    offline = typeof message === 'string' ? message : '';
+    controls();
+  }
+  /**
+   * First run: a welcome panel on the new-chat landing, under the greeting
+   * (null removes it). greetingText replaces the greeting while it shows.
+   */
+  function setWelcome(node, greetingText = 'What can I help with?') {
+    greeting = node ? greetingText : 'What can I help with?';
+    welcoming = Boolean(node);
+    if (node && welcomeSlot.firstChild !== node) welcomeSlot.replaceChildren(node);
+    if (!node) welcomeSlot.replaceChildren();
+    controls();
+  }
   /** Show (or clear, with null) the model-update notice for the open chat. */
   function setImprovementNotice(node) {
     if (node && improvementSlot.firstChild === node) return;

@@ -3,6 +3,7 @@
 // repeated quick chats and personalised starters. Memory text is untrusted
 // data: it is only ever set with textContent through element().
 import { element as el } from './dashboard.js';
+import { loadingState, errorState } from './states.js';
 
 export const MEMORY_CHARS = 300;
 const DAY = 24 * 60 * 60 * 1000;
@@ -35,8 +36,10 @@ export function personalisationPanel(api, { available = () => true, onChanged = 
   const status = el('p', { class: 'settings-note memory-status', role: 'status' });
   const unavailable = el('p', { class: 'settings-note' }, 'Connect your Mac to see and change what Local Lab remembers.');
   const body = el('div', { class: 'memory-body' }, switches, form, items, empty, el('div', { class: 'memory-clear' }, clear), confirm, status);
-  const element = el('section', { class: 'settings-row memory-panel', 'aria-labelledby': heading.id }, el('div', {}, heading, intro, unavailable, body));
-  let memory = { items: [], settings: {} }, busy = false, editing = null;
+  // First load: a skeleton; a failed load: the real error and Try again (never "Nothing saved yet").
+  const stateSlot = el('div', { class: 'memory-state', hidden: true });
+  const element = el('section', { class: 'settings-row memory-panel', 'aria-labelledby': heading.id }, el('div', {}, heading, intro, unavailable, stateSlot, body));
+  let memory = { items: [], settings: {} }, busy = false, editing = null, loaded = 'idle';
 
   const call = async (work, done) => {
     if (busy) return;
@@ -80,7 +83,8 @@ export function personalisationPanel(api, { available = () => true, onChanged = 
   }
   function render() {
     const on = available();
-    unavailable.hidden = on; body.hidden = !on;
+    unavailable.hidden = on; body.hidden = !on || loaded !== 'ready';
+    stateSlot.hidden = !on || loaded === 'ready' || loaded === 'idle';
     across.checked = memory.settings?.useAcrossModels !== false;
     learn.checked = memory.settings?.learnFromUse !== false;
     for (const node of [across, learn, field, add, clear, confirmYes]) node.disabled = busy || !on;
@@ -89,9 +93,13 @@ export function personalisationPanel(api, { available = () => true, onChanged = 
     clear.hidden = !memory.items.length || !confirm.hidden;
   }
   async function load() {
-    if (!available()) { memory = { items: [], settings: {} }; render(); return memory; }
-    try { memory = await api.get('/api/memory'); status.textContent = ''; }
-    catch (error) { status.textContent = error.message; }
+    if (!available()) { memory = { items: [], settings: {} }; loaded = 'idle'; render(); return memory; }
+    if (loaded !== 'ready') { loaded = 'loading'; stateSlot.replaceChildren(loadingState({ label: 'Loading memory…', lines: 4 })); render(); }
+    try { memory = await api.get('/api/memory'); status.textContent = ''; loaded = 'ready'; stateSlot.replaceChildren(); }
+    catch (error) {
+      if (loaded !== 'ready') { loaded = 'error'; stateSlot.replaceChildren(errorState({ title: 'Memory couldn’t be loaded', error, onRetry: () => load(), headingLevel: 5 })); }
+      else status.textContent = error.message;
+    }
     render();
     return memory;
   }
@@ -172,13 +180,23 @@ export function forgottenChip(api, items, { onChanged = () => {} } = {}) {
   const detail = el('span', { class: 'memory-chip-text' }, removed.map(item => item.text).join(' · '));
   const undo = el('button', { type: 'button', class: 'text-button', 'aria-label': 'Undo: keep ' + removed.map(item => item.text).join(', ').slice(0, 80) }, 'Undo');
   const note = el('span', { class: 'memory-chip-note', role: 'status' });
-  const element = el('p', { class: 'memory-chip memory-chip-forgot' }, label, detail, undo, note);
+  // Dismissed: the notes are forgotten for good (Undo also ends after a day).
+  const dismiss = el('button', { type: 'button', class: 'icon-button memory-chip-dismiss', 'aria-label': 'Dismiss: forget for good' }, el('span', { 'aria-hidden': 'true' }, '×'));
+  const element = el('p', { class: 'memory-chip memory-chip-forgot' }, label, detail, undo, dismiss, note);
+  dismiss.addEventListener('click', async () => {
+    dismiss.disabled = undo.disabled = true;
+    try {
+      await api.post('/api/memory/forgotten/dismiss', { ids: removed.map(item => item.id) });
+      element.remove();
+      onChanged();
+    } catch (error) { note.textContent = error.message; dismiss.disabled = undo.disabled = false; }
+  });
   undo.addEventListener('click', async () => {
     undo.disabled = true;
     try {
       await api.post('/api/memory/restore', { ids: removed.map(item => item.id) });
       label.textContent = 'Kept in memory';
-      undo.hidden = true; note.textContent = 'Restored.';
+      undo.hidden = dismiss.hidden = true; note.textContent = 'Restored.';
       onChanged();
     } catch (error) { note.textContent = error.message; undo.disabled = false; }
   });

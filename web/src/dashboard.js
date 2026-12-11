@@ -91,16 +91,16 @@ export function tuningResultView(result) {
   const valid=(value,total)=>Number.isFinite(value)&&Number.isFinite(total)&&total>0&&value>=0&&value<=total;
   const total=result.total,baseline=result.baseline?.score,adapted=result.adapted?.score;
   const comparison=el('div',{class:'training-comparison'});
-  for(const [label,value] of [[result.baselineAdapter?'Previous adapter':'Untuned model',baseline],['Tuned adapter',adapted]]) {
+  for(const [label,value] of [[result.baselineAdapter?'Previous tuned version':'Untuned model',baseline],['Tuned version',adapted]]) {
     const measured=valid(value,total);
     comparison.append(el('div',{class:'training-score'},el('span',{},label),el('strong',{},measured?`${value} / ${total}`:'Not measured'),measured?el('meter',{min:0,max:total,value,'aria-label':`${label}: ${value} of ${total} checks passed`}):null));
   }
-  const selection=result.selected==='adapter'?'Tuned adapter selected':result.selected==='baseline'?'Baseline retained':`Selection: ${result.selected||'Not recorded'}`;
+  const selection=result.selected==='adapter'?'Tuned version selected':result.selected==='baseline'?'Baseline retained':`Selection: ${result.selected||'Not recorded'}`;
   const panel=el('section',{class:'training-result','aria-labelledby':'training-result-title'},
     el('div',{class:'training-result-heading'},el('h3',{id:'training-result-title'},'Tuned reporting model'),el('span',{class:'badge connected'},selection)),
     comparison,
     el('div',{class:'training-facts'},el('span',{},'Synthetic benchmark'),el('span',{},'Held-out checks'),result.model?el('span',{},typeof result.model==='string'?result.model:result.model.id||'Local model'):null,Number.isFinite(result.elapsedSeconds)?el('span',{},`${Math.round(result.elapsedSeconds)} seconds · training + evaluation`):null),
-    el('details',{},el('summary',{},'Model scope and evidence'),el('p',{},'This adapter answers reporting questions. A separate local planner and trusted calculations build the CSV dashboard.'),el('pre',{},JSON.stringify(result,null,2))));
+    el('details',{},el('summary',{},'Model scope and evidence'),el('p',{},'This tuned model answers reporting questions. A separate local planner and trusted calculations build the CSV dashboard.'),el('pre',{},JSON.stringify(result,null,2))));
   return panel;
 }
 

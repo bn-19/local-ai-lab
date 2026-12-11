@@ -66,25 +66,32 @@
       <section id="models-view" hidden aria-labelledby="models-heading"></section>
       <section id="model-view" hidden aria-labelledby="model-page-title"></section>
       <section id="activity-view" hidden><h1>Activity</h1><div id="monitor-panel"></div></section>
-      <section id="connection-view" hidden>
-        <div class="page-heading">
+      <section id="connection-view" class="connect-view" hidden>
+        <div class="connect-welcome">
+          <img class="connect-mark" src="./favicon.svg" width="44" height="44" alt="">
           <h1 id="connection-heading">Get Local Lab for Mac</h1>
-          <div id="mac-download">
-            <p>Turn a CSV into a dashboard on your Mac. Requires Apple Silicon and macOS 14 or later.</p>
+          <p class="connect-promise">Your own AI models, made for your work and running on your Mac. Free, unlimited, private.</p>
+          <div id="mac-download" class="connect-download">
             <a class="button primary" href="https://github.com/bn-19/local-ai-lab/releases/download/v0.7.0.0/Local-Lab-Mac-App.zip">Download for Mac</a>
-            <p>Mac download: 0.7.0.0. This hosted workspace is newer; it does not update the Mac app. <a href="https://github.com/bn-19/local-ai-lab#try-csv-analysis-on-your-mac">First-open instructions</a></p>
+            <p class="connect-note">Apple Silicon and macOS 14 or later. No account, no cloud.</p>
+            <p class="connect-note">Mac download: 0.7.0.0. This hosted workspace is newer; it does not update the Mac app. <a href="https://github.com/bn-19/local-ai-lab#try-csv-analysis-on-your-mac">First-open instructions</a></p>
           </div>
+          <p id="connect-local-note" class="connect-note" hidden>Local Lab is waiting for its pairing token. Open the Local Lab app on this Mac and it connects on its own, or paste the token below.</p>
         </div>
-        <details id="pair-options"><summary>Pair an existing companion</summary>
+        <details id="pair-options" class="connect-pair"><summary>Already installed? Connect</summary>
         <div class="connection-layout">
-          <section class="boundary">
+          <section class="boundary" aria-labelledby="pair-steps-title">
+            <h2 id="pair-steps-title" class="sr-only">How to connect</h2>
+            <ol class="connect-steps">
+              <li>Start Local Lab on your Mac (the app, or <code>npm run dev</code> in the project folder).</li>
+              <li>Copy its pairing token: <code>cat .local-lab/pairing-token</code></li>
+              <li>Paste it here. It stays in this tab until you disconnect.</li>
+            </ol>
             <form id="pair-form"><label for="pair-token">Pairing token</label><input id="pair-token" type="password" autocomplete="off" spellcheck="false" required><button class="primary" type="submit">Connect to my Mac</button></form>
-
-
           </section>
           <section class="instructions">
             <details><summary>Companion setup</summary><ol><li>Project dependencies<code>npm install</code></li><li>Start the companion for the public workspace<code>LOCAL_LAB_ORIGIN=https://local-lab-ivory.vercel.app npm run dev</code><p>For a preview or another hosted workspace, replace the URL with that page’s exact origin, including any port. For the local workspace, run <code>npm run dev</code>.</p></li><li>Pairing token<code>cat .local-lab/pairing-token</code></li></ol><a class="text-button" href="http://127.0.0.1:4173/app/">Open local workspace ↗</a></details>
-            <details class="data-access"><summary>Data access</summary><dl><dt>Files, conversations and model output</dt><dd>Your Mac</dd><dt>Coordination</dt><dd>Local by default; Relay is optional</dd><dt>Pairing token</dt><dd>This tab, until disconnect</dd></dl></details>
+            <details class="data-access"><summary>Where your data lives</summary><dl><dt>Files, chats, models and their output</dt><dd>Your Mac</dd><dt>Coordination</dt><dd>Local by default; Relay is optional and off</dd><dt>Pairing token</dt><dd>This tab, until you disconnect</dd></dl></details>
           </section>
         </div>
         </details>
@@ -112,13 +119,18 @@
             <label><input type="radio" name="appearance" value="light"><span>Light</span></label>
             <label><input type="radio" name="appearance" value="dark"><span>Dark</span></label>
           </div>
-          <p class="settings-note">System follows your Mac’s light or dark appearance.</p>
+          <p class="settings-note">System follows your Mac’s light or dark appearance. Saved on this device right away.</p>
         </fieldset>
+        <div id="settings-data"></div>
+        <section class="settings-section" aria-labelledby="settings-about-title">
+          <h4 id="settings-about-title" class="settings-section-title">About</h4>
+          <p class="settings-note">Local Lab makes models for your jobs and runs them on this Mac. It is free, has no usage limits and needs no account or cloud service. It asks before every download.</p>
+        </section>
       </section>
       <section class="settings-panel" role="tabpanel" id="settings-panel-personalisation" aria-labelledby="settings-tab-personalisation" hidden>
         <h3>Personalisation</h3>
         <div id="settings-memory"></div>
-        <div class="settings-row"><div><strong>Writing style and model memory</strong><p class="settings-note">Each chat keeps its own writing style, saved writing guides and model memory. Open a chat, then use Chat settings in its ••• menu. A model’s page can turn About you off for that model.</p></div><button type="button" class="secondary" id="settings-open-chat-settings">Open chat settings</button></div>
+        <div class="settings-row"><div><strong>Writing style and model memory</strong><p class="settings-note">Each chat keeps its own writing style, saved writing guides and model memory. Open a chat, then choose Context and settings in its ••• menu. A model’s page can turn About you off for that model.</p></div><button type="button" class="secondary" id="settings-open-chat-settings">Open chat settings</button></div>
         <div class="settings-row"><div><strong>Personal profiles</strong><p class="settings-note">Choose a profile when you start a new chat. Profiles appear under Models.</p></div></div>
       </section>
       <section class="settings-panel" role="tabpanel" id="settings-panel-account" aria-labelledby="settings-tab-account" hidden>
@@ -137,6 +149,8 @@
           <dt>Connection</dt><dd id="settings-mac-connection">Not connected</dd>
           <dt>Mac</dt><dd id="settings-mac-machine">Not reported</dd>
           <dt>Device queue</dt><dd id="settings-mac-queue">Nothing running</dd>
+          <dt>Local engine</dt><dd id="settings-mac-engine">Not connected</dd>
+          <dt>Text model</dt><dd id="settings-mac-model">Not connected</dd>
           <dt>Where work runs</dt><dd>Files, chats and model output stay on your Mac. Relay is optional and off unless you enable it.</dd>
         </dl>
         <p id="connection-detail" class="settings-note is-idle" role="status"></p>
