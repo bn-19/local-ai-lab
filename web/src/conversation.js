@@ -575,7 +575,7 @@ export function conversationWorkspace(
     // Tuning has its own validated inputs and leaves an unfinished chat draft intact.
     form.dispatchEvent(new form.ownerDocument.defaultView.Event('submit', { bubbles: true, cancelable: true }));
   }
-  const tuner = taskExamples(examples => submitTuning('tune', examples), () => submitTuning('restore-base'));
+  const tuner = taskExamples(api, examples => submitTuning('tune', examples), () => submitTuning('restore-base'));
   let nextFresh = false, selectedGuide = null, pendingGuideText = null, guideDirty = false;
   const guideEditor = el('textarea', { rows:3, maxlength:3000, 'aria-label':'Writing preferences', placeholder:'Reusable tone, formatting and signature instructions. Keep project facts in your message.' });
   const savePreferences = el('button', {type:'button', class:'secondary'}, 'Save preferences');

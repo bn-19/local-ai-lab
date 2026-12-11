@@ -111,7 +111,7 @@ export function monitorView(state, now=Date.now(), rates={input:0.25,output:2}) 
 
 // The device queue as the Mac status chip shows it: actual saved jobs only.
 const JOB_LABELS = {
-  'conversation-turn':'Chat reply', 'chat-setup':'Preparing chat', 'model-check':'Model checks', 'install':'Model download',
+  'conversation-turn':'Chat reply', 'chat-setup':'Preparing chat', 'model-check':'Model checks', 'draft-examples':'Drafting tuning examples', 'install':'Model download',
   'tool-build':'Creating a tool', 'tool-run':'Running a tool', 'tool-calculate':'Calculating a report', 'profile-adapt':'Tuning a personal model', 'chat-summary':'Summarising earlier parts of a chat', 'model-improve':'Improving a model in the background',
   'trend-plan':'Reading a CSV', 'trend-calculate':'Monthly report', 'document':'Reading a document', 'text':'Local answer', 'plan':'Planning a task',
 };
