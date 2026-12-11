@@ -277,6 +277,13 @@ const server = createServer(async (req, res) => {
         const job = await queueModelCheck(modelChecks[1], enqueue);
         return send(202, { jobId: job.id, taskId: job.taskId });
       }
+      const drafts = pathname.match(/^\/api\/conversations\/([a-f0-9-]{36})\/draft-examples$/);
+      if (drafts && req.method === 'POST') {
+        await checkChatId(drafts[1]);
+        const { queueDraftExamples } = await import('./lib/example-drafts.mjs');
+        const job = await queueDraftExamples(drafts[1], await jsonBody(req), { read: state, enqueue });
+        return send(202, { jobId: job.id, taskId: job.taskId });
+      }
       if(pathname==='/api/conversations/trip-source' && req.method==='GET'){
         const {savedTripSource}=await import('./lib/city-itinerary.mjs');
         return send(200,{allowed:savedTripSource(await state(),url.searchParams.get('url'))});
