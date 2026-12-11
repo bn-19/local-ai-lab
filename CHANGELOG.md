@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Tune chats and improve models on Apple silicon Macs with 16 GB of memory using a lighter LoRA recipe; Macs with 24 GB or more keep the full recipe. Each run records which recipe it used, and Macs that can't tune say why and that chatting still works.
 - Keep requested names and exact sentence counts in short drafts, and run installed-model comparisons only when requested.
 - Show download approval and progress during first model setup.
 - Return plain source without a single wrapping Markdown fence when explicitly requested, preserving the enclosed code.

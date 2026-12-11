@@ -45,7 +45,7 @@ test('the same Mac plans unrelated work from the actual request and binds consen
   assert.equal(select('Suggest a dress code for our recital.').model.runtime,'mlx');
   assert.equal(select(code,environment,cold,ordinary.model).model.id,ordinary.model.id);
   assert.equal(select('Train a model for Python examples.').model.runtime,'mlx');
-  assert.match(select('Tune a local model for short labels.',{...environment,machine:{...machine,memoryGB:8}}).error,/24 GB/);
+  assert.match(select('Tune a local model for short labels.',{...environment,machine:{...machine,memoryGB:8}}).error,/at least 16 GB/);
   assert.equal(select('Teach me a memory technique.',{...environment,machine:{...machine,availableMemoryGB:4}}).model.id,catalog[1].id);
   assert.match(select(code,{...environment,machine:{...machine,freeDiskGB:0}}).error,/disk/);
 });

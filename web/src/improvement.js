@@ -37,6 +37,8 @@ export function improvementSection(api, { onChanged = () => {} } = {}) {
   const line = el('p', { class: 'improvement-line' });
   const reason = el('p', { class: 'improvement-reason muted', hidden: true });
   const learned = el('p', { class: 'improvement-examples muted' });
+  // A 16 GB Mac improves with a lighter recipe; say so where runs are shown.
+  const recipe = el('p', { class: 'improvement-recipe muted', hidden: true });
   const improveNow = el('button', { type: 'button', class: 'secondary' }, 'Improve now');
   const pause = el('button', { type: 'button', class: 'text-button' }, 'Pause');
   const stop = el('button', { type: 'button', class: 'text-button', hidden: true }, 'Stop');
@@ -47,7 +49,7 @@ export function improvementSection(api, { onChanged = () => {} } = {}) {
   const tried = el('details', { class: 'improvement-tried-details', hidden: true }, el('summary', {}, 'Tried, not kept'), triedList);
   const privacy = el('p', { class: 'muted improvement-privacy' }, 'Examples stay on this Mac. Private chats, chats with memory off and replies you exclude are never used. A new version is kept only when it does better on checks it never trained on. Kept versions were trained on your chats at the time, including chats you may delete later: deleting this model, or a version being removed, deletes what it learned.');
   const status = el('p', { class: 'improvement-status', role: 'status' });
-  const details = el('div', { class: 'improvement-details' }, learned, actions, versionsTitle, versions, tried, privacy);
+  const details = el('div', { class: 'improvement-details' }, learned, recipe, actions, versionsTitle, versions, tried, privacy);
   const element = el('section', { class: 'model-page-section model-page-improvement', 'aria-labelledby': heading.id, hidden: true },
     heading, line, reason, details, status);
   let modelId = null, current = null, busy = false, stamp = 0;
@@ -59,6 +61,8 @@ export function improvementSection(api, { onChanged = () => {} } = {}) {
     reason.hidden = !supported || !current.reason || current.reason === current.label || current.state === 'up-to-date';
     reason.textContent = current.reason || '';
     learned.textContent = examplesText(current);
+    recipe.hidden = current.tuning?.tier !== 'compact';
+    recipe.textContent = recipe.hidden ? '' : current.tuning.summary;
     const running = Boolean(current.job);
     improveNow.hidden = running;
     improveNow.disabled = busy;
@@ -71,6 +75,7 @@ export function improvementSection(api, { onChanged = () => {} } = {}) {
       const facts = [version.original ? 'Original' : dateLabel(version.createdAt),
         version.exampleCount ? plural(version.exampleCount, 'example') : null,
         scoreText(version.score, version.previousNumber),
+        version.recipe === 'compact' ? 'Lighter recipe' : null,
         version.status === 'removed' ? (Number.isFinite(version.freedBytes) && version.freedBytes > 0 ? 'Removed · freed ' + formatBytes(version.freedBytes) : 'Removed to save space') : null,
         version.status === 'removing' ? 'Removing to save space…' : null,
       ].filter(Boolean).join(' · ');

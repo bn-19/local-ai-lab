@@ -20,6 +20,8 @@ import { recordArtifacts, releaseStorage, storageReferenceUpdates } from '../lib
 import { memoryKey } from '../lib/chat-settings.mjs';
 import { modelIdsForChat, improvementLock } from '../lib/improvement-runtime.mjs';
 import { reportSlotJob } from '../lib/jobs.mjs';
+import { tuningTier } from '../lib/tuning-tiers.mjs';
+import { ALL_PROFILES } from './fixtures/mac-profiles.mjs';
 
 async function actors() {
   const source = await readFile(new URL('../src/actor.ts', import.meta.url), 'utf8');
@@ -62,7 +64,7 @@ function world({ good = 12, extraChats = [], settings = {}, improvement = null }
   if (improvement) records[recordKey(model.id)] = { modelId: model.id, ...improvement };
   return { records, model, main };
 }
-const idleMachine = { power: { source: 'ac' }, memoryGB: 32, availableMemoryGB: 16, freeDiskGB: 100 };
+const idleMachine = { power: { source: 'ac' }, platform: 'darwin', arch: 'arm64', memoryGB: 32, availableMemoryGB: 16, freeDiskGB: 100 };
 const emptyDevice = { queue: [], active: null, history: [] };
 const cases = (final, passed) => ({ score: passed.filter(Boolean).length, cases: final.map((item, index) => ({ id: item.id, passed: Boolean(passed[index]) })) });
 
@@ -155,7 +157,8 @@ test('gating: pause, examples, interval, idle, power (unknown waits unless allow
   assert.equal(gate({ records: { ...base.records, improvementSettings: { ...base.records.improvementSettings, onlyOnPower: false } }, machine: { ...idleMachine, power: { source: 'battery' } } }).code, 'ready');
   assert.equal(gate({ records: { ...base.records, improvementSettings: { ...defaultImprovementSettings(), paused: true } } }).code, 'paused');
   assert.equal(gate({ records: { ...base.records, [recordKey(base.model.id)]: { paused: true } } }).code, 'model-paused');
-  assert.equal(gate({ machine: { ...idleMachine, memoryGB: 16 } }).code, 'resources');
+  assert.equal(gate({ machine: { ...idleMachine, memoryGB: 8 } }).code, 'resources');
+  assert.equal(gate({ machine: { ...idleMachine, memoryGB: 16 } }).code, 'ready', 'a 16 GB Mac improves with the lighter recipe');
   // Interactive work recently or waiting: not idle. Background jobs never count.
   const reply = { id: id(), kind: 'conversation-turn', status: 'ready', finishedAt: NOW - IDLE_MS / 2 };
   assert.equal(gate({ device: { ...emptyDevice, history: [reply] } }).code, 'busy');
@@ -237,6 +240,42 @@ test('Device: model-improve runs last, an interactive request drops a waiting ru
   await device.enqueue(JSON.stringify(job('chat-summary', 5)));
   state = JSON.parse(await device.read());
   assert.equal(state.active.cancel, true, 'even a background summary stops a running improvement');
+});
+
+test('scheduling gate on simulated Macs: 16 GB and up can improve, smaller or busy Macs say why', () => {
+  const { records, model } = world();
+  for (const { name, machine, tier, ready } of ALL_PROFILES) {
+    const gate = improvementGate({ records, model, device: emptyDevice, machine: { ...machine, power: { source: 'ac' } }, now: NOW });
+    const expected = tuningTier(machine);
+    if (ready) assert.equal(gate.code, 'ready', name);
+    else {
+      assert.equal(gate.code, 'resources', name);
+      assert.equal(gate.text, expected.need, name + ' short status');
+      assert.equal(gate.detail, expected.reason, name + ' full reason');
+      assert.equal(gate.tier, tier, name);
+    }
+    const status = improvementStatus({ records, model, device: emptyDevice, machine: { ...machine, power: { source: 'ac' } }, now: NOW });
+    assert.deepEqual(status.tuning, { tier, summary: expected.summary }, name);
+    if (!ready) assert.equal(status.reason, expected.reason, name + ' shows the full reason on the model page');
+  }
+  // Without a machine reading the gate does not block (the run checks again).
+  assert.equal(improvementGate({ records, model, device: emptyDevice, machine: null, now: NOW, manual: true }).code, 'ready');
+});
+
+test('a version made with the lighter recipe says so', async () => {
+  const { records, model } = world({ good: 12 });
+  const db = await store(records);
+  const compact = async (job, signal, progress, { data }) => ({ run: job.id, adapterBytes: 10, tuning: { tier: 'compact', label: 'Lighter recipe for 16 GB Macs', mlxMemoryLimitGB: 6 },
+    baseline: cases(data.final, data.final.map(item => item.critical)), adapted: { ...cases(data.final, data.final.map(() => true)), nonzeroLoRABParameters: 4 } });
+  const result = await runModelImprovement({ id: 'compact-run', payload: { modelRecordId: model.id } }, new AbortController().signal, async () => {}, {
+    read: db.read, change: db.change, model: () => model, train: compact, now: () => NOW,
+    bind: async result => ({ base, adapter: { path: '/x/.local-lab/finetune/' + result.run + '/adapter' } }), runArtifact: async jobId => 'adapter:' + jobId });
+  assert.equal(result.promoted, true);
+  const sixteen = ALL_PROFILES.find(profile => profile.machine.memoryGB === 16 && profile.ready).machine;
+  const status = improvementStatus({ records: await db.read(), model, machine: { ...sixteen, power: { source: 'ac' } }, now: NOW });
+  assert.equal(status.versions.find(version => version.number === 2).recipe, 'compact');
+  assert.equal(status.versions.find(version => version.number === 1).recipe, undefined, 'the original weights were not tuned');
+  assert.equal(status.tuning.tier, 'compact');
 });
 
 test('a run with a stubbed trainer: promotion, notice, retention journal, then a regression is discarded', async () => {

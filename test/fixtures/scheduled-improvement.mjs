@@ -27,7 +27,7 @@ mock.module('../../lib/actors.mjs', { namedExports: {
   project: {}, device: { read: async () => JSON.stringify({ queue: [], history: [] }) },
 }});
 mock.module('../../lib/health.mjs', { namedExports: {
-  machineFacts: async () => { probes++; return { power: { source: 'ac' }, memoryGB: 32, availableMemoryGB: 24, freeDiskGB: 40 }; },
+  machineFacts: async () => { probes++; return { power: { source: 'ac' }, platform: 'darwin', arch: 'arm64', memoryGB: 32, availableMemoryGB: 24, freeDiskGB: 40 }; },
   health: async () => { launched++; throw Error('Stubbed training precheck'); },
 }});
 mock.module('../../lib/jobs.mjs', { namedExports: {

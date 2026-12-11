@@ -190,6 +190,19 @@ def _configure_mlx(limit_gb=16):
     return mx
 
 
+def _memory_limit_gb(manifest):
+    # The tuning tier (lib/tuning-tiers.mjs) sets the MLX limit for
+    # conversation recipes: 8 GB for the standard recipe, 6 GB for the lighter
+    # recipe on 16 GB Macs. Runs without a tier keep the earlier limits.
+    tuning = manifest.get('tuning')
+    if tuning is not None:
+        limit = tuning.get('mlxMemoryLimitGB') if isinstance(tuning, dict) else None
+        if type(limit) is not int or not 4 <= limit <= 16:
+            raise ValueError('Unreviewed tuning memory limit')
+        return limit
+    return 8 if manifest.get('requireCriticalGate') else 16
+
+
 def _train(run, check_lengths=False):
     import functools
     from mlx_lm import lora
@@ -262,7 +275,7 @@ def _run(run, manifest):
         if phase == 'baseline' and manifest.get('profile') == 'conversation-examples' and not manifest.get('personalProfile'):
             baseline = _json_load(run / 'baseline.json')
             if baseline['score'] == len(baseline['cases']):
-                _write_json(run / 'result.json', {'baseline':baseline,'adapted':None,'selected':'baseline','model':manifest['model']})
+                _write_json(run / 'result.json', {'baseline':baseline,'adapted':None,'selected':'baseline','model':manifest['model'],'tuning':manifest.get('tuning')})
                 _announce('The original model matched every held-out response')
                 return
     baseline = _json_load(run / 'baseline.json')
@@ -274,6 +287,7 @@ def _run(run, manifest):
         raise RuntimeError('No trained weights produced')
     result = {
         'profile':manifest.get('profile','retail'),
+        'tuning':manifest.get('tuning'),
         'baselineAdapter':manifest.get('baselineAdapter'),
         'type':'QLoRA weight fine-tuning',
         'model':manifest['model'],
@@ -362,7 +376,7 @@ def _dispatch(argv):
     run, manifest, model_path = _load_context(directory)
     _configure_local_runtime()
     if mode in ('baseline','adapted','train'):
-        mx = _configure_mlx(8 if manifest.get('requireCriticalGate') else 16)
+        mx = _configure_mlx(_memory_limit_gb(manifest))
     if mode == 'train':
         _train(run, check_lengths=manifest.get('profile') == 'conversation-examples')
     elif mode in ('baseline','adapted'):
