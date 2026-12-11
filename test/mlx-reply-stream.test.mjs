@@ -151,3 +151,18 @@ def stream_generate(model, tokenizer, prompt, sampler, max_tokens):
     await rm(fake, { recursive: true, force: true });
   }
 });
+
+// A failed worker's message is saved on the job record, so the streamed
+// preview (model text on stdout) must not end up in it; stderr still explains
+// the failure. Without a preview, stdout stays in the message as before.
+test('a failing streamed reply keeps the preview text out of the saved error', async () => {
+  const script = `process.stdout.write(JSON.stringify({type:'text',text:'SECRET PREVIEW'})+'\\n');
+process.stderr.write('Traceback: worker failed\\n');process.exit(1);`;
+  const streamed = runLocalProcess(process.execPath, ['-e', script], { onStdoutLine: () => {} });
+  await assert.rejects(streamed, error => {
+    assert.match(error.message, /Local process failed \(1\): Traceback: worker failed/);
+    assert.doesNotMatch(error.message, /SECRET PREVIEW/);
+    return true;
+  });
+  await assert.rejects(runLocalProcess(process.execPath, ['-e', script]), /SECRET PREVIEW/);
+});
