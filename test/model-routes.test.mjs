@@ -67,6 +67,7 @@ test('improvement routes: status, pause, improve now (202), use a version; never
     change: async (modelId, body) => (calls.push(['change', modelId, body]), { modelId, ...body }),
     run: async modelId => (calls.push(['run', modelId]), { jobId: 'j' }),
     use: async (modelId, number) => (calls.push(['use', modelId, number]), { modelId, current: { number } }),
+    offer: async (modelId, body) => (calls.push(['offer', modelId, body]), { modelId, offer: 'on' }),
   };
   const call = (method, pathname, body) => modelRoute({ method, pathname, searchParams: new URLSearchParams(), req: request(body), store: d.store, improvement });
   assert.equal((await call('GET', `/api/models/${id}/improvement`)).status, 200);
@@ -76,7 +77,10 @@ test('improvement routes: status, pause, improve now (202), use a version; never
   assert.equal((await call('POST', `/api/models/${id}/versions/2/use`)).body.current.number, 2);
   assert.equal((await call('GET', `/api/models/${id}/versions/2/use`)).status, 405);
   assert.equal((await call('DELETE', `/api/models/${id}/improvement`)).status, 405);
-  assert.deepEqual(calls.map(item => item[0]), ['get', 'change', 'run', 'use']);
+  const offer = await call('POST', `/api/models/${id}/improvement/offer`, '{"answer":"not-now"}');
+  assert.equal(offer.status, 200); assert.deepEqual(calls.at(-1), ['offer', id, { answer: 'not-now' }]);
+  assert.equal((await call('GET', `/api/models/${id}/improvement/offer`)).status, 405, 'answering the offer is a POST only');
+  assert.deepEqual(calls.map(item => item[0]), ['get', 'change', 'run', 'use', 'offer']);
   const without = await modelRoute({ method: 'GET', pathname: `/api/models/${id}/improvement`, searchParams: new URLSearchParams(), req: request(), store: d.store });
   assert.equal(without.status, 404);
 });
