@@ -400,6 +400,11 @@ export class Project extends Actor {
       } else throw Error('Invalid improvement change.');
       record.preferences = preferences;
       record.release = { items, done };
+    } else if (change.action === 'offer') {
+      if (change.answer !== 'not-now' || !Number.isFinite(change.at)) throw Error('Choose Not now here.');
+      if (record.offer?.answer === 'not-now') return JSON.stringify({ record });
+      record.offer = { answer: change.answer, at: change.at };
+      record.release = { items, done };
     } else throw Error('Invalid improvement change.');
     records[key] = record;
     this.state = JSON.stringify(records);

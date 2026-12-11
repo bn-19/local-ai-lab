@@ -5,7 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parseHTML } from 'linkedom';
 import { modelPage } from '../src/model-page.js';
-import { improvementSection, improvementNotice, improvementSettingsPanel, noticeSeen, examplesText } from '../src/improvement.js';
+import { improvementSection, improvementNotice, improvementOfferCard, improvementSettingsPanel, noticeSeen, examplesText } from '../src/improvement.js';
 import { macStatus } from '../src/mac-status.js';
 import { queueSummary } from '../src/activity-state.js';
 
@@ -249,4 +249,79 @@ test('settings consent distinguishes local guides from weights before opt-in', a
   assert.match(privacy, /Examples stay on this Mac/);
   assert.doesNotMatch(privacy, /checks it never trained on/);
   assert.match(section.element.querySelector('.improvement-preferences').textContent, /when memory is enabled/);
+});
+
+test('model suggestion opens Settings explicitly and only dismissal calls the model API', async t => {
+  dom(t);
+  const requests = [], triggers = [];
+  const model = { id: MODEL, name: 'Synthetic model', improvement: { offer: 'ask' } };
+  const api = { post: async (...args) => { requests.push(args); return { offer: 'not-now' }; } };
+  const card = improvementOfferCard(api, model, { onReviewSettings: from => triggers.push(from) });
+  document.body.append(card);
+  const review = button(card, 'Review account settings');
+  assert.match(card.textContent, /eligible models in your account on this Mac/);
+  review.click();
+  assert.deepEqual(triggers, [review]);
+  assert.deepEqual(requests, []);
+  button(card, 'Not now').click();
+  await flush();
+  assert.deepEqual(requests, [['/api/models/' + MODEL + '/improvement/offer', { answer: 'not-now' }]]);
+});
+
+test('guide-only progress and account opt-in make the two improvement paths clear', async t => {
+  dom(t);
+  const api = fakeApi(status({
+    weightsSupported: false,
+    label: 'Learned from 4 replies marked Good',
+    progress: {text:'Learned preferences · Learned from 4 replies marked Good',lastRun:''},
+    preferences: {supported:true,on:true,label:'Learned from 4 replies marked Good',
+      current:{text:'Lead with the decision.',createdAt:NOW}},
+  }));
+  const section = improvementSection(api);
+  await section.show(model);
+  assert.match(section.element.querySelector('.improvement-line').textContent, /^Learned preferences · Learned from 4/);
+  assert.equal(section.element.querySelector('.improvement-versions').hidden, true);
+  assert.equal(section.element.querySelector('.improvement-preferences-guide').textContent, 'Lead with the decision.');
+  const settings = improvementSettingsPanel(api);
+  await settings.load();
+  const optIn = settings.element.querySelector('#improvement-on');
+  assert.equal(optIn.checked, false);
+  assert.match(settings.element.textContent, /Learned preferences make a style guide from replies you mark Good/);
+  assert.match(settings.element.textContent, /Weight tuning uses Good replies, approved corrections and pins/);
+  assert.equal(api.calls.some(([method]) => method === 'PATCH'), false);
+});
+
+test('guide and weight jobs each show their own activity while the weight count stays visible', async t => {
+  dom(t);
+  const ready = status({
+    weightsSupported: true, weightsReady: false, state: 'ready', examples: 3, sources:{good: 3},
+    label:'Ready to learn your preferences',
+    progress:{text:'Learned preferences · Ready to learn your preferences',lastRun:''},
+    weightProgress:{text:'Waiting for 7 more feedback examples',lastRun:''},
+    preferences:{supported:true,on:true,label:'Ready to learn your preferences'},
+  });
+  const api = fakeApi(ready);
+  const section = improvementSection(api);
+  await section.show(model);
+  const root = section.element;
+  assert.equal(root.querySelector('.improvement-line').textContent, 'Learned preferences · Ready to learn your preferences');
+  assert.equal(root.querySelector('.improvement-weight-progress').textContent, 'Weight tuning · Waiting for 7 more feedback examples');
+  assert.equal(root.querySelector('.improvement-weight-progress').hidden, false);
+  assert.match(root.querySelector('.improvement-examples').textContent, /^Weight tuning · Learning from 3 examples/);
+  assert.equal(root.querySelector('.improvement-versions').hidden, false);
+
+  api.set({...ready, state:'learning', job:{id:'guide',status:'running'},
+    progress:{text:'Learned preferences · Learning your preferences from 3 replies',lastRun:''}});
+  await section.show(model);
+  assert.equal(root.querySelector('.improvement-line').textContent, 'Learned preferences · Learning your preferences from 3 replies');
+  assert.equal(root.querySelector('.improvement-weight-progress').textContent, 'Weight tuning · Waiting for 7 more feedback examples');
+  assert.doesNotMatch(root.textContent, /Weight tuning · Improving in the background/);
+
+  api.set({...ready, state:'improving', examples:12, sources:{good:12}, job:{id:'weight',status:'running'}, weightProgress:undefined,
+    preferences:{...ready.preferences,label:'Waiting for weight tuning to finish'},
+    progress:{text:'Weight tuning · Improving in the background',lastRun:''}});
+  await section.show(model);
+  assert.equal(root.querySelector('.improvement-line').textContent, 'Weight tuning · Improving in the background');
+  assert.equal(root.querySelector('.improvement-weight-progress').hidden, true);
+  assert.equal(root.querySelector('.improvement-preferences-line').textContent, 'Waiting for weight tuning to finish');
 });

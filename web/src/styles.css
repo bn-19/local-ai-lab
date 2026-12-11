@@ -1189,7 +1189,10 @@ main:has(> #conversation-view:not([hidden])) { display: flex; flex-direction: co
 /* Action row: on hover or focus, always on the latest reply and on touch. */
 .chat-actions { grid-column: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 2px; margin: 6px 0 0 -10px; opacity: 0; transition: opacity .15s ease; }
 .chat-turn:hover .chat-actions, .chat-actions:focus-within, .chat-turn:last-child .chat-actions, .chat-actions:has([aria-pressed=true]) { opacity: 1; }
-@media (hover: none) { .chat-actions { opacity: 1; } }
+/* Good / Needs work teach a model: keep them findable on every reply, not only on hover. */
+.chat-actions:has(.chat-feedback:not([hidden])) { opacity: .6; }
+.chat-turn:hover .chat-actions:has(.chat-feedback), .chat-actions:has(.chat-feedback):focus-within, .chat-turn:last-child .chat-actions:has(.chat-feedback), .chat-actions:has(.chat-action[aria-pressed=true]) { opacity: 1; }
+@media (hover: none) { .chat-actions, .chat-actions:has(.chat-feedback:not([hidden])) { opacity: 1; } }
 .chat-action { display: inline-flex; align-items: center; gap: 6px; min-height: 30px; padding: 4px 10px; border: 0; border-radius: 8px; background: transparent; box-shadow: none; color: var(--muted); font-size: 13px; font-weight: 500; text-decoration: none; }
 .chat-action:hover { background: var(--item-fill); color: var(--ink); text-decoration: none; }
 .chat-action[aria-pressed=true] { background: var(--item-current); color: var(--accent); }
@@ -1417,6 +1420,16 @@ main:has(> #conversation-view:not([hidden])) { display: flex; flex-direction: co
 .chat-improvement-notice .icon-button { margin-left: auto; }
 .improvement-notice-body p { margin: 8px 0 4px; }
 .improvement-notice-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+/* The one-time offer to keep improving a model (chat and model page). */
+.improvement-offer { margin: 0 0 12px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); font-size: 13px; }
+.improvement-offer p { margin: 0 0 6px; }
+.improvement-offer-text { color: var(--muted); }
+.improvement-offer-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
+.improvement-offer-status { color: var(--muted); }
+.improvement-offer-status:empty { display: none; }
+.model-page-improvement .improvement-offer-slot { margin: 8px 0; }
+.model-page-improvement .improvement-last-run { margin: 0 0 8px; font-size: 13px; }
+.model-card-progress { margin: 6px 0 0; font-size: 12px; color: var(--muted); }
 .improvement-settings .memory-switch { margin: 10px 0; }
 .improvement-settings .settings-row { display: grid; gap: 4px; margin-top: 12px; }
 .improvement-settings select { justify-self: start; }
