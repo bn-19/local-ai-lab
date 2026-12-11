@@ -850,6 +850,9 @@ test('progress: plain text for every state, from the record and the gate', () =>
   // A run the local judge decided says what the judge found, not overlap counts.
   kept.records[recordKey(kept.model.id)].attempts = [{ ...promoted, method: 'judge', judge: { wins: 6, losses: 1, ties: 2, judged: 9 } }];
   assert.equal(progress(kept).lastRun, 'New version v3 kept: a local judge preferred it on 6 of 9 held-out replies');
+  // Kept by word overlap because the judge could not run: the line says so.
+  kept.records[recordKey(kept.model.id)].attempts = [{ ...promoted, method: 'overlap', reason: 'A local judge could not compare the replies, so word overlap decided.' }];
+  assert.equal(progress(kept).lastRun, 'New version v3 kept: 7 of 9 checks right, up from 5. A local judge could not compare the replies, so word overlap decided.');
   kept.records[recordKey(kept.model.id)].attempts = [promoted, { at: NOW, outcome: 'kept-current', reason: 'No held-out user task improved.', exampleIds: used }];
   assert.equal(progress(kept).lastRun, 'Last try not kept. No held-out user task improved.');
   kept.records[recordKey(kept.model.id)].attempts = [promoted, { at: NOW, outcome: 'discarded', reason: 'Some chats or replies it learned from were deleted or made private while it ran, so it was not kept.' }];
