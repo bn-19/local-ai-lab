@@ -18,62 +18,106 @@ function svgNode(tag, attrs = {}, text = '') {
   return node;
 }
 let chartSeq = 0;
-// Rounded top corners only, so bars sit flat on the baseline.
-function barPath(x, y, w, h, r) {
-  r = Math.min(r, w / 2, h);
-  return `M${x},${y + h}V${y + r}Q${x},${y} ${x + r},${y}H${x + w - r}Q${x + w},${y} ${x + w},${y + r}V${y + h}Z`;
+// Scale first so even opposite finite extremes fit in a bounded plot.
+function chartScale(points) {
+  const magnitude = Math.max(...points.map(point => Math.abs(point.value)));
+  const values = points.map(point => magnitude ? point.value / magnitude : 0);
+  const min = Math.min(0, ...values), max = Math.max(0, ...values);
+  const position = value => max === min ? 0 : 100 * ((value - min) / (max - min));
+  return { magnitude, values, min, max, position, zero: position(0) };
 }
+
+function comparisonChart(points, title) {
+  const { values, position, zero } = chartScale(points);
+  const lead = points.reduce((best, point, i) => point.value > points[best].value ? i : best, 0);
+  return element('ul', {class:'chart-comparison-list', role:'list', 'aria-label':title}, points.map((point, i) => {
+    const end = position(values[i]);
+    const plot = svgNode('svg', {viewBox:'0 0 100 10', preserveAspectRatio:'none', 'aria-hidden':'true', class:'chart-comparison-plot'});
+    plot.append(svgNode('line', {x1:zero, x2:zero, y1:0, y2:10, class:'chart-comparison-zero'}));
+    if (end !== zero) plot.append(svgNode('rect', {x:Math.min(zero, end), y:1, width:Math.abs(end - zero), height:8,
+      class:i === lead ? 'chart-bar chart-bar--lead' : 'chart-bar'}));
+    return element('li', {class:'chart-comparison-row'},
+      element('span', {class:'chart-comparison-label'}, point.label),
+      element('strong', {class:'chart-comparison-value'}, exactChartNumber(point.value)), plot);
+  }));
+}
+
+// Round-trip the original JS number, including values smaller than the display precision.
+const exactChartNumber = value => String(value);
+
+function seriesChart(points, title) {
+  const observed = points.filter(point => point.value !== null);
+  const { magnitude, min, max, position, zero } = chartScale(observed);
+  const width=640, height=280, left=64, right=78, top=24, bottom=36, plotH=height-top-bottom, plotW=width-left-right;
+  const x = i => left + (points.length === 1 ? plotW / 2 : i * plotW / (points.length - 1));
+  const y = value => top + (1 - position(value) / 100) * plotH;
+  const base = top + (1 - zero / 100) * plotH;
+  const svg = svgNode('svg', {viewBox:`0 0 ${width} ${height}`,role:'img',
+    'aria-label':`${title}. Missing values break the line. Exact values are in the data table below.`});
+  for (let i=0; i < (min === max ? 1 : 4); i++) {
+    const value = min + (max-min) * (i/3), yy = y(value);
+    svg.append(svgNode('line', {x1:left,y1:yy,x2:width-right,y2:yy,class:'chart-grid'}),
+      svgNode('text', {x:left-12,y:yy+4,'text-anchor':'end',class:'chart-axis'}, axisFormat.format(magnitude * value)));
+  }
+  svg.append(svgNode('line', {x1:left,y1:base,x2:width-right,y2:base,class:'chart-grid chart-baseline'}));
+  const id=`chart-fill-${++chartSeq}`;
+  const grad=svgNode('linearGradient',{id,x1:0,y1:0,x2:0,y2:1});
+  grad.append(svgNode('stop',{offset:'0%',class:'chart-fill-top'}),svgNode('stop',{offset:'100%',class:'chart-fill-bottom'}));
+  const defs=svgNode('defs');defs.append(grad);svg.append(defs);
+  let segment=[], last=null;
+  const flush = () => {
+    if (segment.length > 1) {
+      const path = segment.map(([cx,cy],i)=>`${i?'L':'M'}${cx},${cy}`).join(' ');
+      svg.append(svgNode('path',{d:`${path} L${segment.at(-1)[0]},${base} L${segment[0][0]},${base} Z`,class:'chart-area',style:`fill:url(#${id})`}),
+        svgNode('path',{d:path,class:'chart-line'}));
+    }
+    for (const [cx,cy] of segment) svg.append(svgNode('circle',{cx,cy,r:2.5,class:'chart-dot'}));
+    segment=[];
+  };
+  const stride=Math.max(1,Math.ceil(points.length/5));
+  points.forEach((point,i) => {
+    if (point.value === null) flush();
+    else {
+      const cx=x(i),cy=y(magnitude ? point.value/magnitude : 0);
+      segment.push([cx,cy]);
+      last={cx,cy,value:point.value};
+    }
+    if (i%stride===0) svg.append(svgNode('text',{x:x(i),y:height-10,'text-anchor':'middle',class:'chart-axis'},
+      point.label.length>13 ? point.label.slice(0,12)+'…' : point.label));
+  });
+  flush();
+  if (last) {
+    svg.append(svgNode('circle',{cx:last.cx,cy:last.cy,r:8,class:'chart-halo'}),
+      svgNode('circle',{cx:last.cx,cy:last.cy,r:3.5,class:'chart-dot'}),
+      svgNode('text',{x:last.cx+12,y:last.cy+4,class:'chart-value'},axisFormat.format(last.value)));
+  }
+  return svg;
+}
+
 export function chartView(chart) {
-  const points = (chart.points || []).filter(p => Number.isFinite(Number(p.value))).map(p => ({ label:String(p.label), value:Number(p.value) }));
   const line = chart.kind === 'line';
+  const points = [];
+  for (const point of chart.points || []) {
+    const value = point.value == null || !Number.isFinite(Number(point.value)) ? null : Number(point.value);
+    if (line || value !== null) points.push({label:String(point.label),value});
+  }
   const head = element('div', {class:'chart-head'}, element('h3',{},chart.title));
   const box = element('section', {class:`chart chart--${line?'trend':'comparison'}`}, head);
-  if (!points.length) return box.appendChild(element('p',{class:'chart-empty'},'No values for this filter.')), box;
   const shown = points.slice(0,40);
-  head.append(element('span',{class:'chart-meta'},`${points.length} ${line?(points.length===1?'period':'periods'):(points.length===1?'group':'groups')}`));
-  const width=line?640:360, height=280, left=52, right=line?64:12, top=24, bottom=36;
-  let max=Math.max(0,...shown.map(p=>p.value)); const min=Math.min(0,...shown.map(p=>p.value));
-  if(max===min)max=min+1;
-  const range=max-min || 1, plotH=height-top-bottom, plotW=width-left-right;
-  const y=v=>top+(max-v)/range*plotH;
-  const svg=svgNode('svg',{viewBox:`0 0 ${width} ${height}`,role:'img','aria-label':`${chart.title}. Exact values are in the data table below.`});
-  for(let i=0;i<4;i++) {
-    const value=min+range*i/3, yy=y(value);
-    svg.append(svgNode('line',{x1:left,y1:yy,x2:width-right,y2:yy,class:value===0||i===0?'chart-grid chart-baseline':'chart-grid'}));
-    svg.append(svgNode('text',{x:left-12,y:yy+4,'text-anchor':'end',class:'chart-axis'},axisFormat.format(value)));
+  if (!shown.some(point => point.value !== null)) box.append(element('p',{class:'chart-empty'},
+    points.some(point => point.value !== null) ? 'No values in the plotted periods. See the exact table.' : 'No values for this filter.'));
+  else {
+    const unit = line ? 'period' : 'group';
+    head.append(element('span',{class:'chart-meta'},`${points.length} ${unit}${points.length === 1 ? '' : 's'}`));
+    box.append(line ? seriesChart(shown, chart.title) : comparisonChart(shown, chart.title));
   }
-  const x=i=>left+(chart.kind==='bar' ? (i+.5)*plotW/shown.length : (shown.length===1 ? plotW/2 : i*plotW/(shown.length-1)));
-  if(line) {
-    const id=`chart-fill-${++chartSeq}`;
-    const grad=svgNode('linearGradient',{id,x1:0,y1:0,x2:0,y2:1});
-    grad.append(svgNode('stop',{offset:'0%',class:'chart-fill-top'}),svgNode('stop',{offset:'100%',class:'chart-fill-bottom'}));
-    const defs=svgNode('defs');defs.append(grad);svg.append(defs);
-    const path=shown.map((p,i)=>`${i?'L':'M'}${x(i)},${y(p.value)}`).join(' ');
-    const base=y(Math.max(min,0));
-    svg.append(svgNode('path',{d:`${path} L${x(shown.length-1)},${base} L${x(0)},${base} Z`,class:'chart-area',style:`fill:url(#${id})`}));
-    svg.append(svgNode('path',{d:path,class:'chart-line'}));
-    const last=shown.at(-1),lx=x(shown.length-1),ly=y(last.value);
-    svg.append(svgNode('circle',{cx:lx,cy:ly,r:8,class:'chart-halo'}));
-    svg.append(svgNode('circle',{cx:lx,cy:ly,r:3.5,class:'chart-dot'}));
-    svg.append(svgNode('text',{x:lx+12,y:ly+4,class:'chart-value'},axisFormat.format(last.value)));
-  } else {
-    const barW=Math.min(56,plotW/shown.length*.62);
-    const lead=shown.reduce((best,p,i)=>p.value>shown[best].value?i:best,0);
-    shown.forEach((p,i)=>{
-      const top0=Math.min(y(0),y(p.value)),h=Math.max(1,Math.abs(y(p.value)-y(0)));
-      svg.append(svgNode('path',{d:barPath(x(i)-barW/2,top0,barW,h,p.value>=0?5:0),class:i===lead?'chart-bar chart-bar--lead':'chart-bar'}));
-      if(shown.length<=12)svg.append(svgNode('text',{x:x(i),y:top0-7,'text-anchor':'middle',class:i===lead?'chart-value':'chart-value chart-value--quiet'},axisFormat.format(p.value)));
-    });
-  }
-  const stride=Math.max(1,Math.ceil(shown.length/(line?5:6)));
-  shown.forEach((p,i)=>{if(i%stride===0)svg.append(svgNode('text',{x:x(i),y:height-10,'text-anchor':'middle',class:'chart-axis'},p.label.length>13?p.label.slice(0,12)+'…':p.label));});
-  box.append(svg);
+  if (!points.length) return box;
   const values = element('details', {}, element('summary', {}, `${points.length} calculated values${points.length>40?' (first 40 plotted)':''}`));
   values.addEventListener('toggle', function buildTable() {
     if (!values.open) return;
     values.append(element('div',{class:'table-scroll'},element('table',{},
-      element('thead',{},element('tr',{},element('th',{},'Group / period'),element('th',{},'Value'))),
-      element('tbody',{},points.map(p=>element('tr',{},element('td',{},p.label),element('td',{},number(p.value))))))));
+      element('thead',{},element('tr',{},element('th',{scope:'col'},'Group / period'),element('th',{scope:'col'},'Value'))),
+      element('tbody',{},points.map(p=>element('tr',{},element('th',{scope:'row'},p.label),element('td',{},p.value === null ? 'No value' : exactChartNumber(p.value))))))));
     values.removeEventListener('toggle', buildTable);
   });
   box.append(values);
@@ -112,7 +156,8 @@ export function statisticalInsightsView(data) {
   const items=[];
   const percent=source.unit==='percent';
   if(points.length)items.push(element('li',{},element('strong',{},String(points[0].label)),` has the highest shown ${measure.operation==='count'?'row count':measure.operation==='mean'?'average '+(measure.column||'value'):'value'}: ${number(points[0].value)}${percent?'%':''}.`));
-  if(points.length>1)items.push(element('li',{},`The gap between the two highest shown groups is ${number(points[0].value-points[1].value)}${percent?' percentage points':' in the selected measure'}.`));
+  const difference=points.length>1 ? points[0].value-points[1].value : null;
+  if(Number.isFinite(difference))items.push(element('li',{},`The gap between the two highest shown groups is ${number(difference)}${percent?' percentage points':' in the selected measure'}.`));
   const trend=(data.charts||[]).find(c=>c.kind==='line');
   const periods=(trend?.points||[]).filter(p=>typeof p.value==='number'&&Number.isFinite(p.value));
   if(periods.length>1){const first=periods[0],last=periods.at(-1);items.push(element('li',{},`From ${first.label} to ${last.label}, the selected measure changed from ${number(first.value)} to ${number(last.value)}.`));}

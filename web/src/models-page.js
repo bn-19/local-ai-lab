@@ -34,9 +34,10 @@ export function modelsPage({ api = null, onOpenModel = () => {}, onNewChat = () 
     el('p', {}, 'A model is made for one job, like drafting email replies or a monthly sales report. Describe the job in a chat, attach a file if it needs one, and Local Lab makes the model on this Mac.'),
     el('div', {class:'models-actions'}, startChat));
   const workList = el('ul', {class:'other-work-list', id:'other-work-list', role:'list'});
+  const workTitle = el('h2', {id:'other-work-title'}, 'Other saved work');
+  const workEmpty = el('p', {class:'muted', hidden:true}, 'Finished dashboards, monthly reports and documents will appear here.');
   const work = el('section', {class:'other-work', hidden:true, 'aria-labelledby':'other-work-title'},
-    el('h2', {id:'other-work-title'}, 'Other saved work'),
-    el('p', {class:'heading-note'}, 'One-off results that are not a model or a chat.'), workList);
+    workTitle, workEmpty, workList);
   const status = el('p', {class:'models-status', role:'status'});
   // Waiting for the first list: card-shaped placeholders, not a spinner.
   const loading = el('div', {class:'models-loading', hidden:true}, loadingState({label:'Loading models…', lines:3, kind:'card'}));
@@ -48,6 +49,7 @@ export function modelsPage({ api = null, onOpenModel = () => {}, onNewChat = () 
     storageBar, storageError, filterNote, status, loading, grid, empty, work);
   let signature = '', latest = new Map(), shown = [], options = {}, filter = null;
   const confirming = new Map();
+  let workView = false;
 
   function legacyCard(model) {
     const label = legacyOpenLabel(model);
@@ -133,7 +135,9 @@ export function modelsPage({ api = null, onOpenModel = () => {}, onNewChat = () 
       onRetry: () => onRetryStorage(), headingLevel: 2 })]));
     const items = filter ? [] : options.work || [];
     workList.replaceChildren(...items.map(workRow));
-    work.hidden = !items.length;
+    work.hidden = !workView && !items.length;
+    workList.hidden = !items.length;
+    workEmpty.hidden = Boolean(items.length);
     if (filter === 'unsaved' && !visible.length) status.textContent = 'Every model is saved.';
   }
   function workRow(item) {
@@ -156,6 +160,14 @@ export function modelsPage({ api = null, onOpenModel = () => {}, onNewChat = () 
     filter = next === 'unsaved' ? 'unsaved' : null; render(true);
     if (filter) status.textContent = 'Showing models that are not saved.';
   }
+  function setWorkView(host) {
+    if (Boolean(host) === workView) return;
+    workView = Boolean(host);
+    workTitle.hidden = workView;
+    work.setAttribute('aria-labelledby', workView ? 'saved-work-heading' : workTitle.id);
+    (host || element).append(work);
+    work.hidden = !workView && !workList.children.length;
+  }
   update([]);
-  return { element, update, setFilter, filter: () => filter, status };
+  return { element, setWorkView, update, setFilter, filter: () => filter, status };
 }

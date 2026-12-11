@@ -14,9 +14,9 @@ test('saved-task buttons scope Activity, clear old results and fence slow loads'
   const originalFetch=globalThis.fetch;
   let resolveA,resolveFilter,delayA=false;const posts=[];let generated=0;let delayState=false;const pendingState=[];
   const tasks=[{id:'a',request:'Task A',status:'ready',documentResult:{name:'Document A',parts:[{answer:'Result A'}],characters:10,model:'m'}},{id:'b',request:'Task B',status:'failed'}];
-  const dashboard={kpis:[],charts:[],filters:[{column:'kind',values:['one']}],source:{name:'Analytics C'}};tasks.push({id:'c',request:'Task C',status:'ready',dashboard});
+  const dashboard={kpis:[{label:'Rows',value:9}],charts:[],filters:[{column:'kind',values:['one']}],source:{name:'Analytics C'}};tasks.push({id:'c',request:'Task C',status:'ready',dashboard});
   globalThis.fetch=async (url,options)=>{
-    if(url.endsWith('/api/tasks/c/dashboard'))return new Promise(resolve=>{resolveFilter=()=>resolve(response({...dashboard,source:{name:'STALE FILTER RESULT'}}));});
+    if(url.endsWith('/api/tasks/c/dashboard'))return new Promise(resolve=>{resolveFilter=()=>resolve(response({...dashboard,kpis:[{label:'Rows',value:1}],source:{name:'FILTER RESULT'}}));});
     if(url.endsWith('/api/tasks/c'))return response(tasks[2]);
     if(options?.method==='POST'){const body=JSON.parse(options.body||'{}');posts.push({url,body});if(url.endsWith('/api/models/recommend'))return response({selected:{id:'coder',digest:'abc'},runtime:{ready:true},machine:{},requirements:{kind:'code'},candidates:[],catalogSource:{kind:'built-in'},selectionBasis:'fixture'});if(url.endsWith('/api/tasks')||url.endsWith('/followup')){generated++;return response({taskId:'new-'+generated,jobId:'job-'+generated});}}
     if(url.includes('/api/jobs/job-'))return response({id:'job-'+generated,taskId:'new-'+generated,status:'ready'});
@@ -34,15 +34,36 @@ test('saved-task buttons scope Activity, clear old results and fence slow loads'
     await import('../src/app.js');await import('../src/activity.js');
     document.getElementById('pair-token').value='fixture';
     document.getElementById('pair-form').dispatchEvent(new window.Event('submit',{cancelable:true}));await flush();
-    // Tools & tasks is retired: one-off results are Other saved work on Models.
-    click(document.querySelector('.sidebar-heading[data-view="models"]'));await flush();
+    click(document.querySelector('[data-view="saved-work"]'));await flush();
+    const saved=document.getElementById('saved-work-view');
+    assert.equal(saved.hidden,false);
+    assert.equal(document.getElementById('models-view').hidden,true);
+    assert.equal(saved.querySelectorAll('#other-work-list button').length,3);
+    assert.equal(document.querySelector('#sidebar-search').getAttribute('placeholder'),'Search chats');
     const buttons=document.querySelectorAll('#other-work-list button');assert.equal(buttons.length,3);click(buttons[0]);await flush();
     assert.match(document.getElementById('dashboard').textContent,/Result A/);
     assert.match(document.getElementById('live-activity').textContent,/completed/);
     click(buttons[1]);await flush();
     assert.equal(document.getElementById('dashboard').textContent,'');
     assert.match(document.getElementById('live-activity').textContent,/failed/);
-    click(buttons[2]);await flush();const filter=document.getElementById('dashboard-filter');filter.value='one';filter.dispatchEvent(new window.Event('change'));await flush();click(buttons[1]);await flush();resolveFilter();await flush();assert.equal(document.getElementById('dashboard').textContent,'','late analytics filter must not overwrite another saved task');
+    click(document.querySelector('[data-view="activity"]'));await flush();
+    const recovery=[...document.querySelectorAll('#monitor-panel button')].find(button=>button.textContent==='Review Mac settings');
+    assert.ok(recovery);
+    const beforeRecovery=posts.length;
+    click(recovery);await flush();
+    assert.equal(document.getElementById('settings-tab-mac').getAttribute('aria-selected'),'true');
+    assert.equal(posts.length,beforeRecovery,'diagnostic action never starts or retries a job');
+    click(document.querySelector('.settings-close'));
+    click(buttons[2]);await flush();
+    const filter=document.getElementById('dashboard-filter');
+    const region=document.querySelector('#dashboard [role=status]');
+    const changeFilter=value=>{filter.value=value;filter.dispatchEvent(new window.Event('change'));};
+    changeFilter('one');await flush();resolveFilter();await flush();
+    assert.equal(document.getElementById('dashboard-filter'),filter,'the same control remains mounted');
+    assert.equal(region.getAttribute('aria-live'),'polite');
+    assert.equal(region.textContent,'Dashboard updated for one. Rows: 1.');
+    changeFilter('');await flush();click(buttons[1]);await flush();resolveFilter();await flush();
+    assert.equal(document.getElementById('dashboard').textContent,'','late analytics filter must not overwrite another saved task');
     delayA=true;click(buttons[0]);await flush();click(buttons[1]);await flush();resolveA();await flush();
     assert.equal(document.getElementById('dashboard').textContent,'');
     assert.match(document.getElementById('live-activity').textContent,/failed/);

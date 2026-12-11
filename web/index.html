@@ -64,6 +64,7 @@
       <section id="conversation-view" hidden></section>
       <section id="report-view" hidden aria-label="Report"></section>
       <section id="models-view" hidden aria-labelledby="models-heading"></section>
+      <section id="saved-work-view" hidden aria-labelledby="saved-work-heading"><h1 id="saved-work-heading" tabindex="-1">Saved work</h1></section>
       <section id="model-view" hidden aria-labelledby="model-page-title"></section>
       <section id="activity-view" hidden><h1>Activity</h1><div id="monitor-panel"></div></section>
       <section id="connection-view" class="connect-view" hidden>
@@ -76,25 +77,31 @@
             <p class="connect-note">Apple Silicon and macOS 14 or later. No account, no cloud.</p>
             <p class="connect-note">Mac download: 0.7.0.0. This hosted workspace is newer; it does not update the Mac app. <a href="https://github.com/bn-19/local-ai-lab#try-csv-analysis-on-your-mac">First-open instructions</a></p>
           </div>
-          <p id="reconnect-note" class="connect-note" hidden>This page was reloaded, so it disconnected. For safety, the pairing token is kept only in this page’s memory and never saved. Paste it again below to reconnect; your chats and models are still on your Mac.</p>
-          <p id="connect-local-note" class="connect-note" hidden>Local Lab is waiting for its pairing token. Open the Local Lab app on this Mac and it connects on its own, or paste the token below.</p>
+          <p id="reconnect-note" class="connect-note" hidden>Your chats and models are still on your Mac. Reopen the Local Lab app to connect automatically, or enter your pairing token to reconnect in this browser. It is kept only in this page’s memory.</p>
+          <p id="connect-local-note" class="connect-note" hidden>Open the Local Lab app from Applications. It opens its own workspace and connects automatically when the local engine is ready.</p>
         </div>
         <details id="pair-options" class="connect-pair"><summary>Already installed? Connect</summary>
-        <div class="connection-layout">
-          <section class="boundary" aria-labelledby="pair-steps-title">
-            <h2 id="pair-steps-title" class="sr-only">How to connect</h2>
-            <ol class="connect-steps">
-              <li>Start Local Lab on your Mac (the app, or <code>npm run dev</code> in the project folder).</li>
-              <li>Copy its pairing token: <code>cat .local-lab/pairing-token</code></li>
-              <li>Paste it here. It is kept only in this page’s memory: after a reload or a new tab, paste it again to reconnect.</li>
-            </ol>
-            <form id="pair-form"><label for="pair-token">Pairing token</label><input id="pair-token" type="password" autocomplete="off" spellcheck="false" required><button class="primary" type="submit">Connect to my Mac</button></form>
-          </section>
-          <section class="instructions">
-            <details><summary>Companion setup</summary><ol><li>Project dependencies<code>npm install</code></li><li>Start the companion for the public workspace<code>LOCAL_LAB_ORIGIN=https://local-lab-ivory.vercel.app npm run dev</code><p>For a preview or another hosted workspace, replace the URL with that page’s exact origin, including any port. For the local workspace, run <code>npm run dev</code>.</p></li><li>Pairing token<code>cat .local-lab/pairing-token</code></li></ol><a class="text-button" href="http://127.0.0.1:4173/app/">Open local workspace ↗</a></details>
-            <details class="data-access"><summary>Where your data lives</summary><dl><dt>Files, chats, models and their output</dt><dd>Your Mac</dd><dt>Coordination</dt><dd>Local by default; Relay is optional and off unless you turn it on</dd><dt>Pairing token</dt><dd>This page’s memory only, until you disconnect, reload or close it</dd></dl></details>
-          </section>
-        </div>
+          <div class="connection-layout">
+            <section class="boundary" aria-labelledby="pair-steps-title">
+              <h2 id="pair-steps-title">From the Mac app</h2>
+              <ol class="connect-steps">
+                <li>Open <strong>Local Lab</strong> from Applications.</li>
+                <li>If prompted, choose <strong>Install Runtime</strong> or <strong>Start Local Lab</strong>.</li>
+                <li>Continue in the workspace that opens inside the app. It connects automatically.</li>
+              </ol>
+              <a class="text-button" href="https://github.com/bn-19/local-ai-lab#try-csv-analysis-on-your-mac">Mac setup guide ↗</a>
+            </section>
+            <section class="instructions">
+              <details id="manual-pair"><summary>Connect this browser manually</summary>
+                <p>Use this option if you started a Local Lab companion separately. For a hosted workspace, first allow that page’s exact origin when you start the companion.</p>
+                <p>In Finder, open the folder where you started the companion. Press <kbd>Command</kbd> + <kbd>Shift</kbd> + <kbd>.</kbd> to show hidden files. Open <strong>.local-lab</strong>, then open <strong>pairing-token</strong> as text.</p>
+                <form id="pair-form"><label for="pair-token">Pairing token</label><input id="pair-token" type="password" autocomplete="off" spellcheck="false" required><button class="primary" type="submit">Connect this browser</button></form>
+                <p>Enter the token only in a Local Lab workspace you trust. It stays in this page’s memory until you disconnect, reload or close it.</p>
+                <details><summary>Companion setup from source</summary><ol><li>Install project dependencies<code>npm install</code></li><li>Allow the exact public workspace address and start the companion<code>LOCAL_LAB_ORIGIN=https://local-lab-ivory.vercel.app npm run dev</code><p>For a preview or another hosted workspace, replace the URL with that page’s exact origin, including any port. For the local workspace, run <code>npm run dev</code>.</p></li></ol><a class="text-button" href="http://127.0.0.1:4173/app/">Open local workspace ↗</a></details>
+              </details>
+              <details class="data-access"><summary>Where your data lives</summary><dl><dt>Files, chats, models and their output</dt><dd>Your Mac</dd><dt>Coordination</dt><dd>Local by default. Relay is optional and off unless you turn it on.</dd><dt>Pairing token</dt><dd>This page’s memory only, until you disconnect, reload or close it.</dd></dl></details>
+            </section>
+          </div>
         </details>
       </section>
     </main>

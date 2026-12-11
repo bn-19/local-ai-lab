@@ -75,6 +75,12 @@ test('companion setup opts in to the hosted origin documented in the README', as
   assert.ok(commands.includes('LOCAL_LAB_ORIGIN=' + new URL(hosted).origin + ' npm run dev'));
   assert.ok(commands.includes('npm run dev'));
   assert.equal(setup.querySelector('a').getAttribute('href'), LOOPBACK + '/app/');
+  const guided = document.querySelector('#pair-options .boundary');
+  assert.match(guided.textContent, /workspace that opens inside the app/);
+  assert.equal(guided.querySelector('code, input'), null, 'the app path does not ask for a token or command');
+  const manual = document.querySelector('#manual-pair');
+  assert.match(manual.textContent, /Finder/);
+  assert.equal(manual.querySelector('#pair-token').getAttribute('type'), 'password');
 });
 
 test('poll errors say whether the companion answered: network failures vs HTTP errors', async t => {

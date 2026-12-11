@@ -32,49 +32,92 @@ function archiveControls(api, onRestored, { level = 2 } = {}) {
   host?.addEventListener('local-lab-workspace-file', nativeSave);
   const count = (n, noun) => n + ' ' + noun + (n === 1 ? '' : 's');
   function action(saving) {
-    const form = el('form', { class: 'account-form' });
+    const form = el('form', { class: saving ? 'account-form archive-save-form' : 'account-form' });
     const secret = el('input', { type: 'password', required: true, minlength: 12, maxlength: 1024,
       autocomplete: saving ? 'new-password' : 'off' });
     const confirm = el('input', { type: 'password', required: true, autocomplete: 'new-password' });
     const file = el('input', { type: 'file', accept: '.locallab', required: true });
     const submit = el('button', { type: 'submit', class: 'secondary' }, saving ? 'Prepare encrypted file' : 'Restore into this account');
-    if (!saving) form.append(el('label', {}, 'Workspace archive', file));
-    form.append(el('label', {}, 'Archive passphrase (12 or more characters)', secret));
-    const scope = el('div', { class: 'settings-note', hidden: true });
-    let reviewedScope;
-    if (saving) form.append(el('label', {}, 'Confirm passphrase', confirm), scope);
-    else form.append(el('p', {}, 'Restore adds supported saved work and applies the archive’s account and model memory settings. Open a restored chat to review any required model download.'));
-    form.append(submit);
+    let reviewedScope, reviewing = false;
+    const reviewStatus = el('p', { role: 'status' });
+    const scope = el('section', { class: 'archive-scope', hidden: true });
+    const fields = el('div', { class: 'archive-passphrases', hidden: saving },
+      el('label', {}, 'Archive passphrase (12 or more characters)', secret),
+      saving ? el('label', {}, 'Confirm passphrase', confirm) :
+        el('p', {}, 'Restore adds supported saved work and applies the archive’s account and model memory settings. Open a restored chat to review any required model download.'),
+      submit);
+    function resetReview() {
+      reviewedScope = undefined;
+      fields.hidden = saving;
+      next.hidden = true;
+      scope.hidden = true;
+      review.hidden = false;
+      review.textContent = 'Review archive contents';
+      reviewStatus.textContent = '';
+      secret.value = confirm.value = '';
+    }
+    async function reviewContents() {
+      if (reviewing || disposed) return;
+      reviewing = true;
+      review.disabled = true;
+      clearDownload();
+      resetReview();
+      reviewStatus.textContent = 'Checking archive contents…';
+      try {
+        const preview = await api.get('/api/workspace/export-scope');
+        if (disposed) return;
+        reviewedScope = checkedArchiveScope(preview.exclusions);
+        const omitted = reviewedScope.length > 0;
+        scope.replaceChildren(
+          el('h4', {}, omitted ? 'Partial archive' : 'Workspace archive'),
+          el('p', {}, 'Includes saved chats (including private chats), supported attachments and saved results, and supported account memory and settings.'),
+          el('p', {}, 'Local sign-in, pairing tokens and downloaded base model files stay on this Mac.'),
+          omitted ? el('h5', {}, 'Also stays on this Mac') : null,
+          omitted ? el('ul', {}, ...reviewedScope.map(key => el('li', {}, archiveExclusions[key]))) : null);
+        scope.hidden = false;
+        next.hidden = false;
+        review.textContent = 'Review contents again';
+        reviewStatus.textContent = 'Archive contents are ready to review.';
+        submit.textContent = omitted ? 'Prepare partial encrypted file' : 'Prepare encrypted file';
+      } catch (error) {
+        if (disposed) return;
+        resetReview();
+        if (error.status === 404) {
+          // Older companions have no scope preview. Keep their original save
+          // path and explicitly report that this app cannot verify its scope.
+          reviewedScope = [];
+          scope.replaceChildren(el('h4', {}, 'Archive preview unavailable'),
+            el('p', {}, 'This older companion can prepare an encrypted workspace file. It cannot list which data will transfer before saving.'));
+          scope.hidden = next.hidden = false;
+          submit.textContent = 'Prepare encrypted file';
+          review.hidden = true;
+        } else reviewStatus.textContent = error.message;
+      } finally {
+        reviewing = false;
+        review.disabled = false;
+      }
+    }
+    const review = el('button', { type:'button', class:'secondary', onClick:reviewContents }, 'Review archive contents');
+    const next = el('button', { type:'button', class:'secondary', hidden:true, onClick:()=>{
+      if (!reviewedScope || reviewing) return;
+      fields.hidden = false;
+      next.hidden = true;
+      secret.focus();
+    } }, 'Continue to passphrase');
+    if (saving) form.append(review, reviewStatus, scope, next, fields);
+    else form.append(el('label', {}, 'Workspace archive', file), fields);
     form.onsubmit = async event => {
       event.preventDefault();
-      if (submit.disabled) return;
+      if (submit.disabled || (saving && (reviewing || !reviewedScope || fields.hidden))) return;
       clearDownload();
       if (saving && secret.value !== confirm.value) {
         status.textContent = 'The archive passphrases must match.';
         return;
       }
-      submit.disabled = true;
-      let keepPassphrase = false;
-      status.textContent = saving ? 'Checking archive contents…' : 'Restoring your workspace…';
+      submit.disabled = review.disabled = true;
+      status.textContent = saving ? 'Encrypting your workspace…' : 'Restoring your workspace…';
       try {
         if (saving) {
-          if (!reviewedScope) {
-            let preview;
-            try { preview = await api.get('/api/workspace/export-scope'); }
-            catch (error) { if (error.status !== 404) throw error; }
-            if (disposed) return;
-            reviewedScope = checkedArchiveScope(preview?.exclusions ?? []);
-            if (reviewedScope.length) {
-              scope.replaceChildren(el('p', {}, 'This partial archive includes your saved chat history and attachments. The following data stays on this Mac:'),
-                el('ul', {}, ...reviewedScope.map(key => el('li', {}, archiveExclusions[key]))));
-              scope.hidden = false;
-              submit.textContent = 'Prepare partial encrypted file';
-              status.textContent = 'Review the exclusions before preparing the file.';
-              keepPassphrase = true;
-              return;
-            }
-          }
-          status.textContent = 'Encrypting your workspace…';
           const blob = await api.exportWorkspace(secret.value, reviewedScope);
           if (disposed) return;
           downloadURL = URL.createObjectURL(blob);
@@ -94,15 +137,16 @@ function archiveControls(api, onRestored, { level = 2 } = {}) {
           file.value = '';
         }
       } catch (error) {
-        if (!disposed) status.textContent = error.message;
-      } finally {
-        if (!keepPassphrase) {
-          secret.value = confirm.value = '';
-          reviewedScope = undefined;
-          if (!downloadURL) scope.hidden = true;
-          if (saving) submit.textContent = 'Prepare encrypted file';
+        if (!disposed) {
+          status.textContent = error.message;
+          if (saving && error.status === 409) {
+            resetReview();
+            review.focus();
+          }
         }
-        submit.disabled = false;
+      } finally {
+        secret.value = confirm.value = '';
+        submit.disabled = review.disabled = false;
       }
     };
     return el('details', {}, el('summary', {}, saving ? 'Save a workspace archive' : 'Open a workspace archive'), form);

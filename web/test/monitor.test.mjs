@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {monitorView} from '../src/activity-state.js';
+import {monitorView,failedJobRecovery} from '../src/activity-state.js';
 test('only confirmed completion fills circles; failed jobs never complete result',()=>{
  const view=monitorView({jobs:[{id:'j',kind:'document',status:'failed',startedAt:1000,finishedAt:4000}]},9000);
  assert.equal(view.steps.find(s=>s.label==='Local work').state,'stopped');
@@ -21,4 +21,13 @@ test('cost uses measured input/output only for selected task and marks partial c
  const view=monitorView({jobs});assert.equal(view.cost,2.25);assert.equal(view.covered,1);assert.equal(view.total,2);
  assert.equal(monitorView({jobs},Date.now(),{input:NaN,output:2}).cost,null);
  assert.equal(monitorView({jobs:[{id:'j',status:'running'}]}).cost,null);
+});
+
+test('failed-job recovery routes only to account-visible saved work or diagnostic settings',()=>{
+  const state={tasks:[{id:'chat',kind:'conversation'},{id:'report',kind:'trend',trendResult:{}}]};
+  assert.deepEqual(failedJobRecovery({status:'failed',taskId:'chat'},state),{label:'Open chat',taskId:'chat'});
+  assert.deepEqual(failedJobRecovery({status:'interrupted',taskId:'report'},state),{label:'Open saved work',taskId:'report'});
+  assert.deepEqual(failedJobRecovery({status:'failed',taskId:'different-account'},state),{label:'Review Mac settings'});
+  assert.equal(failedJobRecovery({status:'cancelled',taskId:'chat'},state),null);
+  assert.equal(failedJobRecovery({status:'running',taskId:'chat'},state),null);
 });

@@ -5,10 +5,13 @@ import { element as el } from './dashboard.js';
 // and saved notes, an older free-text model note (only when one exists), New
 // chat with this setup, and Delete this chat. Saved notes now live in
 // Settings › Personalisation and on each model's page.
+let deleteDialogCount = 0;
+
 export function chatSettings(api, { openChat, deleted }) {
-  const heading = el('h3', { class: 'chat-settings-title' }, 'This chat');
+  const heading = el('h3', { class: 'chat-settings-title' }, 'Memory and actions');
   const body = el('div', { class: 'chat-settings-body' });
-  const element = el('section', { class: 'chat-settings', hidden: true, 'aria-label': 'This chat' }, heading, body);
+  const element = el('section', { class: 'chat-settings', hidden: true, 'aria-label': 'Memory and actions' }, heading, body);
+  let deleting = false;
   let target,
     identity,
     version = 0,
@@ -24,15 +27,20 @@ export function chatSettings(api, { openChat, deleted }) {
   const memorySave = el('button', { type: 'button', class: 'secondary' }, 'Save older note');
   const copy = el('button', { type: 'button', class: 'secondary' }, 'New chat with this setup');
   const remove = el('button', { type: 'button', class: 'text-button danger-text' }, 'Delete this chat');
-  const confirm = el('button', { type: 'button', class: 'secondary' }, 'Permanently delete chat');
-  const cancel = el('button', { type: 'button', class: 'text-button' }, 'Cancel');
-  const warning = el(
-    'div',
-    { class: 'chat-settings-confirm', hidden: true },
-    el('p', {}, 'Delete this chat and its saved turns and pictures? Model weights and saved memory are kept.'),
-    confirm,
-    cancel,
-  );
+  const confirm = el('button', { type: 'button', class: 'danger' }, 'Permanently delete chat');
+  const cancel = el('button', { type: 'button', class: 'secondary', autofocus: true }, 'Cancel');
+  const deletionError = el('p', { role: 'status' });
+  const titleId = 'chat-delete-title-' + (++deleteDialogCount);
+  const warning = el('dialog', { class: 'chat-settings-confirm', 'aria-labelledby': titleId, 'aria-describedby': titleId + '-detail' },
+    el('h3', { id: titleId }, 'Delete this chat?'),
+    el('p', { id: titleId + '-detail' }, 'The chat and its saved messages and pictures will be deleted. Model weights and saved memory are kept.'),
+    el('div', { class: 'chat-delete-actions' }, cancel, confirm), deletionError);
+  function dismissDeletion({ restore = true } = {}) {
+    if (!warning.hasAttribute('open')) return;
+    if (typeof warning.close === 'function') warning.close();
+    else warning.removeAttribute('open');
+    if (restore) remove.focus();
+  }
   const memoryStatus = el('p', { class: 'muted', hidden: true });
   const legacy = el('input', { type: 'checkbox' });
   const earlier = el('label', { class: 'checkbox-field' }, legacy, 'Include messages from before this account or from the original Mac workspace.');
@@ -101,7 +109,7 @@ export function chatSettings(api, { openChat, deleted }) {
       memoryStatus.textContent = value.useInChat === false
         ? 'This private chat neither uses nor contributes to memory.'
         : value.accountAllows === false
-          ? 'Memory across chats is off in Account & storage.'
+          ? 'Memory across chats is off in Settings, under Account.'
           : '';
       memoryStatus.hidden = !memoryStatus.textContent;
     });
@@ -128,22 +136,49 @@ export function chatSettings(api, { openChat, deleted }) {
     }),
   );
   remove.addEventListener('click', () => {
-    warning.hidden = false;
-    confirm.focus();
+    if (remove.disabled || warning.hasAttribute('open')) return;
+    deletionError.textContent = '';
+    if (typeof warning.showModal === 'function') warning.showModal();
+    else warning.setAttribute('open', '');
+    cancel.focus();
   });
-  cancel.addEventListener('click', () => {
-    warning.hidden = true;
-    remove.focus();
+  cancel.addEventListener('click', () => { if (!deleting) dismissDeletion(); });
+  warning.addEventListener('cancel', event => {
+    event.preventDefault();
+    if (!deleting) dismissDeletion();
   });
-  confirm.addEventListener('click', () =>
-    action(async (url, current) => {
-      await api.post(url + '/delete', { confirm: true });
-      if (current()) {
-        deleted();
-        await api.get('/api/state');
+  warning.addEventListener('keydown', event => {
+    if (event.key !== 'Tab') return;
+    event.preventDefault();
+    if (deleting) return;
+    (document.activeElement === cancel ? confirm : cancel).focus();
+  });
+  confirm.addEventListener('click', async () => {
+    if (!warning.hasAttribute('open') || confirm.disabled || !target) return;
+    const stamp = version;
+    deleting = busy = true;
+    cancel.disabled = true;
+    deletionError.textContent = '';
+    disabled();
+    try {
+      await api.post('/api/conversations/' + target.id + '/delete', { confirm: true });
+      if (stamp !== version) return;
+      dismissDeletion({ restore:false });
+      deleted();
+      await api.get('/api/state');
+    } catch (error) {
+      if (stamp === version) {
+        const showing = warning.hasAttribute('open');
+        (showing ? deletionError : message).textContent = error.message;
+        if (showing) { cancel.disabled = false; cancel.focus(); }
       }
-    }),
-  );
+    } finally {
+      if (stamp === version) {
+        deleting = busy = cancel.disabled = false;
+        disabled();
+      }
+    }
+  });
   function update(task, active) {
     working = active;
     const key = task && [task.id, task.model?.id, task.prepared?.binding?.fingerprint].join('/');
@@ -151,8 +186,8 @@ export function chatSettings(api, { openChat, deleted }) {
       target = task;
       identity = key;
       version++;
-      loaded = busy = false;
-      warning.hidden = true;
+      loaded = busy = deleting = cancel.disabled = false;
+      dismissDeletion({ restore:false });
       older.hidden = true;
       older.open = false;
       message.textContent = memoryStatus.textContent = notes.value = '';

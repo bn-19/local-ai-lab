@@ -74,6 +74,15 @@ export function activityView(state = {}, taskId = null) {
     device:`Device queue · ${activeCount} running · ${queuedCount} waiting`};
 }
 
+export function failedJobRecovery(job, state) {
+  if (!['failed','interrupted'].includes(job?.status)) return null;
+  const task = list(state?.tasks).find(task => task.id === job.taskId);
+  if (task?.kind === 'conversation') return { label:'Open chat', taskId:task.id };
+  if (task?.dashboard || task?.documentResult || task?.textResult || task?.trendResult || task?.toolResult)
+    return { label:'Open saved work', taskId:task.id };
+  return { label:'Review Mac settings' };
+}
+
 export function monitorView(state, now=Date.now(), rates={input:0.25,output:2}) {
   const jobs=[...(state.jobs||[])].sort((a,b)=>(b.createdAt||0)-(a.createdAt||0));
   const job=jobs.find(j=>j.status==='running')||jobs.find(j=>j.status==='queued')||jobs[0];

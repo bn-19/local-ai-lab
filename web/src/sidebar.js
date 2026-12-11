@@ -31,8 +31,9 @@ const modelIcon = kind => (kind === 'report' ? icons.report : kind === 'tool' ? 
  */
 export function chatSidebar({ onOpenChat = () => {}, onNewChat = () => {}, onOpenModel = () => {}, onNewModel = null, now = () => Date.now() } = {}) {
   const newChat = el('button', {type:'button', class:'sidebar-item new-chat', id:'new-chat', onClick:() => onNewChat()}, icons.compose(), el('span', {}, 'New chat'));
-  const search = el('input', {type:'search', id:'sidebar-search', placeholder:'Search', 'aria-label':'Search chats', autocomplete:'off', spellcheck:'false'});
+  const search = el('input', {type:'search', id:'sidebar-search', placeholder:'Search chats', 'aria-label':'Search chats', autocomplete:'off', spellcheck:'false'});
   const searchBox = el('div', {class:'sidebar-search'}, icons.search(), search);
+  const savedWork = el('button', {type:'button', class:'sidebar-item', 'data-view':'saved-work'}, icons.report(), el('span', {}, 'Saved work'));
   const modelsList = el('ul', {class:'sidebar-models', role:'list'});
   const newModel = onNewModel ? el('button', {type:'button', class:'sidebar-item sidebar-new-model', onClick:() => onNewModel()}, icons.plus(), el('span', {}, 'New model')) : null;
   const modelsHeading = el('button', {type:'button', class:'sidebar-heading', 'data-view':'models'}, 'Models');
@@ -45,7 +46,7 @@ export function chatSidebar({ onOpenChat = () => {}, onNewChat = () => {}, onOpe
   // announcement); empty text collapses it.
   const empty = el('p', {class:'sidebar-empty', role:'status'});
   const nav = el('nav', {class:'sidebar-nav', 'aria-label':'Models and chats'}, modelsSection, recentSection, empty);
-  const element = el('div', {class:'sidebar-chats'}, newChat, el('label', {class:'sr-only', for:'sidebar-search'}, 'Search chats'), searchBox, nav);
+  const element = el('div', {class:'sidebar-chats'}, newChat, el('label', {class:'sr-only', for:'sidebar-search'}, 'Search chats'), searchBox, savedWork, nav);
   const chatNodes = new Map(), modelNodes = new Map(), groupNodes = new Map();
   const expanded = new Set();
   let snapshot = {}, submissions = [], current = null, currentModel = null, autoExpanded = null, index = {models:[], recent:[]}, modelListSeq = 0;
@@ -125,15 +126,17 @@ export function chatSidebar({ onOpenChat = () => {}, onNewChat = () => {}, onOpe
     const query = search.value.trim();
     const searching = Boolean(query);
     const visible = filterModelsIndex(index, query);
-    const shown = new Set([...visible.recent.map(row => 'recent:' + row.id), ...visible.models.flatMap(model => model.chats.map(row => 'model:' + row.id))]);
+    const matchedInModels = searching ? new Set(visible.models.flatMap(model => model.chats.map(row => row.id))) : new Set();
+    const recent = visible.recent.filter(row => !matchedInModels.has(row.id));
+    const shown = new Set([...recent.map(row => 'recent:' + row.id), ...visible.models.flatMap(model => model.chats.map(row => 'model:' + row.id))]);
     for (const [key, node] of chatNodes) if (!shown.has(key)) { node.remove(); chatNodes.delete(key); }
     const liveModels = new Set(index.models.map(model => model.key));
     for (const [key, node] of modelNodes) if (!liveModels.has(key)) { node.item.remove(); modelNodes.delete(key); }
     place(modelsList, visible.models.map(model => modelNode(model, searching)));
     modelsSection.hidden = searching && !visible.models.length;
     if (newModel) newModel.hidden = searching;
-    place(recentGroups, groupByDate(visible.recent, now()).map(groupNode));
-    recentSection.hidden = !visible.recent.length;
+    place(recentGroups, groupByDate(recent, now()).map(groupNode));
+    recentSection.hidden = !recent.length;
     const nothing = !visible.recent.length && (searching ? !visible.models.length : true);
     const message = !nothing ? '' : searching ? 'No chats match your search.' : 'Your chats will appear here.';
     if (empty.textContent !== message) empty.textContent = message;

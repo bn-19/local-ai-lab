@@ -1,3 +1,4 @@
+import {failedJobRecovery} from './activity-state.js';
 import {restoreAccount} from './account-return.js';
 import {conversationTitle,conversationWorkspace} from './conversation.js';
 import {trendWorkspace,trendResultView} from './trends.js';
@@ -375,8 +376,8 @@ function mountAccounts(target) {
   if (accounts.element.parentElement !== target) target.append(accounts.element);
 }
 mountAccounts($('account-view'));
-const views=['workspace','activity','connection','report','conversation','account','models','model'];
-const pageNames={workspace:'One-time tasks',activity:'Activity',report:'Report',conversation:'Conversation',account:'Account & storage',models:'Models',model:'Model'};
+const views=['workspace','activity','connection','report','conversation','account','models','saved-work','model'];
+const pageNames={workspace:'One-time tasks',activity:'Activity',report:'Report',conversation:'Conversation',account:'Account & storage',models:'Models','saved-work':'Saved work',model:'Model'};
 // #notice is a live region: it stays rendered and is-idle hides it visually.
 function notify(message, error=false) { $('notice').textContent=message; $('notice').className=error?'error':''; }
 function hideNotice() { $('notice').textContent=''; $('notice').className='is-idle'; }
@@ -398,14 +399,21 @@ function redirectRetired(name) {
 }
 function view(name, {focus = true} = {}) {
   if (name !== 'workspace' && redirectRetired(name)) return;
+  if (name === 'saved-work' && !api.connected) name = 'connection';
   if (api.needsSignIn && name !== 'connection') name = 'account';
   if (name === 'account') { settings.close({returnFocus:false}); mountAccounts($('account-view')); }
+  if (name === 'saved-work') models.setFilter(null);
+  models.setWorkView(name === 'saved-work' ? $('saved-work-view') : null);
   currentView = name;
   views.forEach(v=>$(v+'-view').hidden=v!==name);
   const showingTool = name === 'workspace' && !$('dashboard').hidden && $('dashboard').querySelector('.saved-tool');
   markCurrent();
   layout.closeOverlay(); mac.close();
-  if (focus) $('main').focus({preventScroll:true});
+  if (name === 'saved-work') {
+    const heading=$('saved-work-heading');
+    heading.scrollIntoView({block:'start'});
+    if(focus)heading.focus({preventScroll:true});
+  } else if (focus) $('main').focus({preventScroll:true});
   $('page-name').textContent=showingTool?'Saved tool':name==='connection'?$('connection-heading').textContent:pageNames[name];
   if (name === 'models') { models.setFilter(null); renderModels(); void loadModelList(); }
 }
@@ -452,7 +460,10 @@ function updateConnection() {
   $('connect-local-note').hidden=api.connected || !api.sameOrigin || reconnecting;
   $('connection-heading').textContent=reconnecting?'Reconnect to your Mac':offerDownload?'Get Local Lab for Mac':api.connected?'Connected to your Mac':'Connect to Local Lab on this Mac';
   $('pair-options').hidden=api.connected;
-  if(!api.connected)$('pair-options').open=api.sameOrigin||reconnecting;
+  if(!api.connected){
+    $('pair-options').open=api.sameOrigin||reconnecting;
+    if(reconnecting)$('manual-pair').open=true;
+  }
   $('connection-actions').hidden=!api.connected;
   $('pair-form').hidden=api.connected;
   $('readiness').hidden=true;
@@ -672,7 +683,7 @@ async function loadTask(id, openWorkspace=false) {
   }
   if(task.textResult){renderDocument({...task,documentResult:{...task.textResult,name:'Answer',parts:[],model:task.model}});return;}
   if(task.documentResult){renderDocument(task);return;}
-  if(task.dashboard)renderDashboard(task.dashboard,'',task.fineTune,task.liveReport);else notify(task.error||`Saved task is ${task.status}.`);
+  if(task.dashboard)renderDashboard(task.dashboard,task.fineTune,task.liveReport);else notify(task.error||`Saved task is ${task.status}.`);
 }
 function renderDocument(task) {
   const panel=$('dashboard');panel.hidden=false;$('setup-workbench').hidden=true;$('workspace-heading').hidden=true;$('edit-setup').hidden=false;
@@ -685,32 +696,65 @@ function renderDocument(task) {
   form.addEventListener('submit',event=>{event.preventDefault();run(async()=>{const result=await api.post(`/api/tasks/${encodeURIComponent(task.id)}/followup`,{request:form.querySelector('input').value.trim()});currentTask=result.taskId;taskLoad++;selectActivityTask(currentTask);await watchJob(result.jobId);});});
   panel.append(form,el('details',{class:'source-note'},el('summary',{},'Source'),el('p',{},`${result.model?.id||result.model||task.model?.id} · ${result.synthesis?.status==='complete'?'Document synthesis complete':task.textResult?'Local answer':'Excerpt evidence'}${result.characters?' · '+result.characters+' characters':''}`)));
 }
-function renderDashboard(data,filterValue='',fineTune=null,liveReport=null) {
+function renderDashboard(data,fineTune=null,liveReport=null) {
   const focusResult=$('setup-workbench').contains(document.activeElement);
   $('setup-workbench').hidden=true;$('workspace-heading').hidden=true;$('edit-setup').hidden=false;
   const panel=$('dashboard');
-  panel.hidden=false;panel.replaceChildren();
   const tools=el('div',{class:'dashboard-tools'});
+  const summary=el('p',{class:'dashboard-summary'});
+  const status=el('p',{class:'sr-only','role':'status','aria-live':'polite','aria-atomic':'true'});
+  const title=el('h2',{id:'dashboard-title',tabindex:'-1'},'Understand your data');
+  const results=el('div',{class:'dashboard-results'});
+  const heading=el('div',{class:'dashboard-heading'},el('div',{},title,summary),tools);
+  panel.hidden=false;
+  panel.replaceChildren(heading,status,results);
   const filter=data.filters?.[0];
-  if(filter){const select=el('select',{id:'dashboard-filter','aria-label':`Filter by ${filter.column}`},el('option',{value:''},'All groups'),filter.values.map(v=>el('option',{value:v},v)));select.value=filterValue;
-    select.addEventListener('change',()=>run(async()=>{const value=select.value;const generation=epoch,load=taskLoad,id=currentTask;select.disabled=true;try {const updated=await api.post(`/api/tasks/${encodeURIComponent(id)}/dashboard`,{filter:value?{column:filter.column,value}:null});if(generation!==epoch||load!==taskLoad||id!==currentTask)return;renderDashboard(updated,value,fineTune,liveReport);}finally{if(generation===epoch&&load===taskLoad&&id===currentTask)select.disabled=false;}}));tools.append(el('label',{for:'dashboard-filter'},filter.column),select);}
-  const source=data.source||{};
-  const measure=typeof source.measure==='string'?source.measure:source.measure?`${{sum:'Sum of',mean:'Average of',count:'Count of rows',product_sum:'Sum of'}[source.measure.operation]||source.measure.operation} ${source.measure.operation==='count'?'':source.measure.column||''}${source.measure.column2?' × '+source.measure.column2:''}`:'Measure not reported';
-  const rowsUsed=source.filteredRows??source.rows;
-  panel.append(el('div',{class:'dashboard-heading'},el('div',{},el('h2',{id:'dashboard-title',tabindex:'-1'},'Understand your data'),el('p',{class:'dashboard-summary'},[measure.trim(),Number.isFinite(rowsUsed)?`${number(rowsUsed)}${Number.isFinite(source.rows)&&source.rows!==rowsUsed?' of '+number(source.rows):''} entries`:null,filterValue?`${filter.column}: ${filterValue}`:null].filter(Boolean).join(' · '))),tools));
-  if(focusResult)$('dashboard-title').focus({preventScroll:true});
-  panel.append(el('div',{class:'kpis'},(data.kpis||[]).map((k,i)=>el('div',{class:i===0?'kpi kpi--lead':'kpi'},el('small',{},k.label==='Included rows'?'Entries analyzed':k.label),el('strong',{},number(k.value))))));
-  panel.append(statisticalInsightsView(data));
-  panel.append(el('div',{class:'charts'},(data.charts||[]).map(chartView)));
-  if(fineTune)panel.append(el('details',{class:'workflow-disclosure','data-workflow':'training-results'},el('summary',{},'Reporting model · measured tuning'),tuningResultView(fineTune)));
-  panel.append(el('details',{class:'source-note'},el('summary',{},'Source and measure'),el('p',{},`${number(source.filteredRows??source.rows)} of ${number(source.rows)} rows · ${measure} · Negative values: ${source.negativePolicy||'as supplied'}. Model: ${data.model?.id||'not reported'} · Configuration: ${data.configuration||'not reported'}.`)));
-  const followup=el('form',{class:'followup'},el('label',{class:'sr-only',for:'followup'},'Ask a follow-up'),el('input',{id:'followup',required:true,maxlength:2000,placeholder:'What else would you like to understand?'}),el('button',{class:'primary',type:'submit',disabled:busy},'Ask'));
-  followup.addEventListener('submit',event=>{event.preventDefault();run(async()=>{const result=await api.post(`/api/tasks/${encodeURIComponent(currentTask)}/followup`,{request:$('followup').value.trim()});currentTask=result.taskId;taskLoad++;selectActivityTask(currentTask);await watchJob(result.jobId);});});panel.append(followup);
-  if (liveReport) panel.append(el('details', {class:'source-note'},
-    el('summary', {}, 'Saved reporting result'), el('pre', {}, JSON.stringify(liveReport, null, 2))));
+  let applied='', sequence=0;
+  if (filter) {
+    const select=el('select',{id:'dashboard-filter','aria-label':`Filter by ${filter.column}`},
+      el('option',{value:''},'All groups'),filter.values.map(value=>el('option',{value},value)));
+    tools.append(el('label',{for:select.id},filter.column),select);
+    select.addEventListener('change',async()=>{
+      const value=select.value, generation=epoch, load=taskLoad, id=currentTask, request=++sequence;
+      const current=()=>request===sequence && generation===epoch && load===taskLoad && id===currentTask &&
+        currentView==='workspace' && panel.contains(select);
+      try {
+        const updated=await api.post(`/api/tasks/${encodeURIComponent(id)}/dashboard`,{filter:value?{column:filter.column,value}:null});
+        if(!current())return;
+        applied=value;
+        const {lead, rowsUsed}=renderResults(updated);
+        const leadLabel=lead?.label==='Included rows'?'Entries analyzed':lead?.label;
+        status.textContent=[`Dashboard updated for ${value || 'all groups'}.`,
+          lead ? `${leadLabel}: ${number(lead.value)}.` : Number.isFinite(rowsUsed) ? `${number(rowsUsed)} entries.` : ''].filter(Boolean).join(' ');
+      } catch(error) {
+        if(!current())return;
+        select.value=applied;
+        notify(error.message,true);
+      }
+    });
+  }
+  renderResults(data);
+  if(focusResult)title.focus({preventScroll:true});
+  function renderResults(data) {
+    const source=data.source||{};
+    const measure=typeof source.measure==='string'?source.measure:source.measure?`${{sum:'Sum of',mean:'Average of',count:'Count of rows',product_sum:'Sum of'}[source.measure.operation]||source.measure.operation} ${source.measure.operation==='count'?'':source.measure.column||''}${source.measure.column2?' × '+source.measure.column2:''}`:'Measure not reported';
+    const rowsUsed=source.filteredRows??source.rows;
+    summary.textContent=[measure.trim(),Number.isFinite(rowsUsed)?`${number(rowsUsed)}${Number.isFinite(source.rows)&&source.rows!==rowsUsed?' of '+number(source.rows):''} entries`:null,applied?`${filter.column}: ${applied}`:null].filter(Boolean).join(' · ');
+    results.replaceChildren();
+    results.append(el('div',{class:'kpis'},(data.kpis||[]).map((k,i)=>el('div',{class:i===0?'kpi kpi--lead':'kpi'},el('small',{},k.label==='Included rows'?'Entries analyzed':k.label),el('strong',{},number(k.value))))));
+    results.append(statisticalInsightsView(data));
+    results.append(el('div',{class:'charts'},(data.charts||[]).map(chartView)));
+    if(fineTune)results.append(el('details',{class:'workflow-disclosure','data-workflow':'training-results'},el('summary',{},'Reporting model · measured tuning'),tuningResultView(fineTune)));
+    results.append(el('details',{class:'source-note'},el('summary',{},'Source and measure'),el('p',{},`${number(source.filteredRows??source.rows)} of ${number(source.rows)} rows · ${measure} · Negative values: ${source.negativePolicy||'as supplied'}. Model: ${data.model?.id||'not reported'} · Configuration: ${data.configuration||'not reported'}.`)));
+    const followup=el('form',{class:'followup'},el('label',{class:'sr-only',for:'followup'},'Ask a follow-up'),el('input',{id:'followup',required:true,maxlength:2000,placeholder:'What else would you like to understand?'}),el('button',{class:'primary',type:'submit',disabled:busy},'Ask'));
+    followup.addEventListener('submit',event=>{event.preventDefault();run(async()=>{const result=await api.post(`/api/tasks/${encodeURIComponent(currentTask)}/followup`,{request:$('followup').value.trim()});currentTask=result.taskId;taskLoad++;selectActivityTask(currentTask);await watchJob(result.jobId);});});results.append(followup);
+    if (liveReport) results.append(el('details', {class:'source-note'},
+      el('summary', {}, 'Saved reporting result'), el('pre', {}, JSON.stringify(liveReport, null, 2))));
+    return {lead:data.kpis?.[0],rowsUsed};
+  }
 }
 function updateSaved(state) {
-  const workChanged = workSignature(latestState) !== workSignature(state);
+  const workChanged = !latestState || workSignature(latestState) !== workSignature(state);
   latestState = state; if (workChanged) renderModels(); mac.update({connected:api.connected, machine:health?.machine?.chip || '', state});
   // Sizes and the unsaved reminder come from GET /api/models; reload it when the models change.
   const signature = Array.isArray(state.models) ? JSON.stringify(state.models.map(model => [model.id, model.status, model.chatIds?.length, model.idle])) : '';
@@ -816,10 +860,19 @@ function otherWork() {
     return {id: task.id, title: task.request || task.trendResult?.definition?.metricLabel || kind, detail: kind + ' · ' + statusLabel(task.status), kind, icon};
   });
 }
+$('monitor-panel').addEventListener('review-failed-job',event=>{
+  if(!api.connected || api.needsSignIn || currentView!=='activity' || holdActiveBuild())return;
+  const job=latestState?.jobs?.find(job=>job.id===event.detail);
+  const recovery=failedJobRecovery(job,latestState);
+  if(!recovery)return;
+  if(recovery.taskId)void run(()=>openSavedTask(recovery.taskId));
+  else openSettings('mac',document.activeElement);
+});
 document.querySelectorAll('[data-view]').forEach(button=>button.addEventListener('click',()=>{
   $('more-menu').open=false;
   // One-time task: the CSV dashboard, text and document tasks that are not chats.
   if(button.dataset.view==='workspace'){newTool();return;}
+  if(button.dataset.view==='saved-work' && holdActiveBuild())return;
   view(button.dataset.view);
 }));
 // While a model is being made, its chat card stays open until it finishes or stops.
@@ -869,7 +922,7 @@ $('retry-connection').addEventListener('click',async()=>{
 $('disconnect').addEventListener('click',event=>{disconnect(event);if(!api.connected){rememberPaired(false);updateConnection();}});
 window.addEventListener('pagehide',()=>{trends.dispose();disconnect();});
 updateConnection();
-if(!api.sameOrigin)view('connection');
+view('connection');
 // Both hosted and same-origin pages require explicit token pairing.
 
 // Native hosts wait for this event before submitting the in-memory pairing token.
