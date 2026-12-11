@@ -1153,6 +1153,7 @@ main:has(> #conversation-view:not([hidden])) { display: flex; flex-direction: co
 .chat-bubble { max-width: 75%; margin: 0; padding: 10px 16px; border-radius: 20px; background: var(--selected-fill); color: var(--ink); font-size: 15px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
 .chat-tail > .chat-bubble { width: fit-content; margin: 28px 0 14px auto; }
 .chat-turns:empty + .chat-tail > .chat-bubble { margin-top: 0; }
+.chat-tail > .chat-reply-live { margin-bottom: 14px; }
 .chat-mark { width: 24px; height: 24px; margin-top: 2px; border-radius: 7px; background: url("../favicon.svg") center / cover; }
 .chat-reply { display: grid; grid-template-columns: 24px minmax(0, 1fr); column-gap: 14px; min-width: 0; }
 .chat-reply-body { min-width: 0; font-size: 16px; line-height: 1.65; }
