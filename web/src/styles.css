@@ -468,6 +468,9 @@ main:focus { outline:none; }
 .email-draft-form textarea,.tool-answer textarea { width:100%; resize:vertical; min-height:110px; line-height:1.6; font-size:14px; }
 .email-draft-form button { justify-self:start; }
 .tool-answer textarea { margin:8px 0 14px; }
+.example-draft { margin:0 0 14px; padding:10px 12px; border:1px dashed var(--line); border-radius:8px; }
+.example-draft p { margin:0 0 6px; font-size:13px; }
+.example-draft textarea { min-height:64px; font-size:14px; padding:10px; margin:0 0 6px; }
 
 /* Monthly reporting uses the same controls throughout import, review and reuse. */
 .trend-workspace { max-width:960px; min-width:0; margin-inline:auto; }

@@ -16,7 +16,7 @@ mock.module('../../lib/actors.mjs',{namedExports:{state:async()=>store,save:asyn
   return JSON.stringify(job);
 }}}});
 mock.module('../../lib/quarter-sales.mjs',{namedExports:{salesColumns:()=>{},salesPeriods:()=>{}}});
-mock.module('../../lib/tool-artifacts.mjs',{namedExports:{trainingModel:{repository:starter.id,revision:starter.revision}}});
+mock.module('../../lib/tool-artifacts.mjs',{namedExports:{trainingModel:{repository:starter.id,revision:starter.revision},writeTrainingModelRecord:async()=>{}}});
 mock.module('../../lib/general-conversation.mjs',{namedExports:{
   generalSetup: async (request,bound) => {if(unreadableModel)throw Object.assign(Error("Model-file read failed"),{code:"EIO"});assert.match(request,/Python|first hint|this CSV/);const exact = bound ? { ...bound, context: 8192 } : selection;
     return {model:exact,downloadGB:cached?0:1,modelCached:cached,runtimeReady:true};},
@@ -208,3 +208,80 @@ assert.equal(count,beforeCsv);
   await assert.rejects(conversationPlan({ request, modelId: oldModel }), /exact setup/);
 }
 console.log('model chat admission ok');
+
+
+// Prior unfinished drafts are rechecked in both ordinary admission and the
+// eventual worker. Both final cases still run in the stubbed positive lane.
+const { tuneConversation } = await import('../../lib/task-tuning.mjs');
+const { recordDraftExposure } = await import('../../lib/draft-exposure.mjs');
+const tuningId = crypto.randomUUID(), draftId = crypto.randomUUID();
+const tuning = { id:tuningId, kind:'conversation', recipeKind:'general', status:'ready', turns:[],
+  model:starter, taskPlan:{key:'local-tuning'}, prepared:{binding:{base:{fingerprint:'fixture'}}} };
+store['task:' + tuningId] = tuning;
+const independent = Array.from({length:6}, (_, i) => ({request:'Ordinary independent example ' + i,response:'Expected ' + i}));
+const attempted = { id:draftId, taskId:tuningId, kind:'draft-examples', status:'failed',
+  payload:{avoid:[independent[5].request]}, draftExposure:recordDraftExposure([independent[5].request]) };
+store['job:' + draftId] = attempted;
+const tuneInput = {kind:'general',mode:'tune',allowSetup:false,request:'Tune with the examples.',turnId:crypto.randomUUID(),parent:null,examples:independent};
+const noSignal = new AbortController().signal;
+tuning.request = independent[5].request;
+store['job:' + draftId] = { ...attempted, draftExposure:undefined, payload:{avoid:[]} };
+await assert.rejects(queueConversation(tuningId, tuneInput, enqueue), /Draft history is incomplete/);
+await assert.rejects(tuneConversation({payload:tuneInput}, tuning, tuning.prepared, 'Synthetic instructions', noSignal, async()=>{}), /Draft history is incomplete/);
+store['job:' + draftId] = attempted;
+await assert.rejects(queueConversation(tuningId, tuneInput, enqueue), /may have been sent/);
+await assert.rejects(tuneConversation({payload:tuneInput}, tuning, tuning.prepared, 'Synthetic instructions', noSignal, async()=>{}), /may have been sent/);
+const separate = [...independent.slice(0,5), {request:'New independent final question',response:'Expected independently'}];
+const admitted = await queueConversation(tuningId, {...tuneInput,examples:separate}, enqueue);
+mock.module('../../lib/health.mjs', {namedExports:{health:async()=>({machine:{platform:'darwin',arch:'arm64',memoryGB:32,availableMemoryGB:16,freeDiskGB:40}})}});
+let finalCases = 0;
+mock.module('../../lib/finetune.mjs', {namedExports:{runFineTune:async(_job,_signal,_progress,options)=>{
+  finalCases = options.data.final.length;
+  assert.deepEqual(options.exampleSources.final.map(item=>item.source), ['user-written','user-written']);
+  assert.doesNotMatch(JSON.stringify(options.data), /Ordinary independent example 5/);
+  return {selected:'baseline',baseline:{score:2}};
+}}});
+const kept = await tuneConversation(admitted, tuning, tuning.prepared, 'Synthetic instructions', noSignal, async()=>{});
+assert.equal(finalCases, 2);
+assert.equal(kept.prepared.tuning.promoted, false);
+
+// A failed drafter still saw the standalone question embedded in its task.
+const { queueDraftExamples, runDraftExamples } = await import('../../lib/example-drafts.mjs');
+const embedded = {request:'Could you print the opening roster for the west station?',response:'Use the west station roster.'};
+const embeddedTaskId = crypto.randomUUID();
+const embeddedTask = {...tuning,id:embeddedTaskId,request:'Draft scenario notes for the reception. Include this example question: '+embedded.request+' Add the corresponding answer afterwards.'};
+store['task:'+embeddedTaskId] = embeddedTask;
+const draft = await queueDraftExamples(embeddedTaskId, {}, {read:async()=>store, enqueue});
+const receiptKey = 'job:'+draft.id;
+await assert.rejects(runDraftExamples(draft, noSignal, async()=>{}, {
+  read:async()=>store,
+  recordExposure:async receipt=>{store[receiptKey]={...draft,status:'running',draftExposure:receipt};},
+  generate:async(_task,messages)=>{
+    assert.ok(JSON.parse(messages[1].content).task.includes(embedded.request));
+    assert.ok(!JSON.stringify(store[receiptKey].draftExposure).includes(embedded.request));
+    throw Error('Synthetic drafting failed after generation started');
+  },
+}), /Synthetic drafting failed/);
+store[receiptKey].status = 'failed';
+const embeddedInput = {...tuneInput,turnId:crypto.randomUUID(),examples:[...independent.slice(0,5),embedded]};
+const results = await Promise.allSettled([
+  queueConversation(embeddedTaskId, embeddedInput, enqueue),
+  tuneConversation({payload:embeddedInput}, embeddedTask, embeddedTask.prepared, 'Synthetic instructions', noSignal, async()=>{}),
+]);
+assert.deepEqual(results.map(result=>result.status), ['rejected','rejected'],
+  'both admission and worker must reject the question embedded in a failed draft prompt');
+for (const result of results) assert.match(result.reason.message, /may have been sent/);
+
+const independentInput = {...tuneInput,turnId:crypto.randomUUID(),examples:separate};
+const sameChat = await queueConversation(embeddedTaskId, independentInput, enqueue);
+finalCases = 0;
+assert.equal((await tuneConversation(sameChat, embeddedTask, embeddedTask.prepared, 'Synthetic instructions', noSignal, async()=>{})).prepared.tuning.promoted, false);
+assert.equal(finalCases, 2, 'independent cases still reach the stubbed worker in the affected chat');
+
+const freshId = crypto.randomUUID(), fresh = {...tuning,id:freshId,request:'Describe a separate synthetic task.'};
+store['task:'+freshId] = fresh;
+const freshJob = await queueConversation(freshId, {...independentInput,turnId:crypto.randomUUID()}, enqueue);
+finalCases = 0;
+assert.equal((await tuneConversation(freshJob, fresh, fresh.prepared, 'Synthetic instructions', noSignal, async()=>{})).prepared.tuning.promoted, false);
+assert.equal(finalCases, 2, 'fresh chat keeps its own exposure scope');
+console.log('Embedded draft holdout rejected at admission and worker; separate final cases accepted');

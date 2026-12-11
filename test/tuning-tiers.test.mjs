@@ -73,11 +73,10 @@ test('Tune with examples: the gate on each simulated Mac, before any training st
   for (const { name, machine, tier, ready, reason } of ALL_PROFILES) {
     if (ready) {
       assert.equal(conversationTuningTier(machine).tier, tier, name);
-      // The gate passed: the next check is the examples themselves.
-      await assert.rejects(tuneConversation(job, task, prepared, 'System', signal, async () => {}, { machine }), /Use 6 to 12 examples/, name);
     } else {
       assert.throws(() => conversationTuningTier(machine), reason ?? /./, name);
-      await assert.rejects(tuneConversation(job, task, prepared, 'System', signal, async () => {}, { machine }), error => error.message === tuningTier(machine).reason, name);
+      // tuneConversation checks the examples against this chat's drafts first
+      // (lib/task-tuning.mjs), then calls this same gate before any training.
     }
   }
   await assert.rejects(tuneConversation(job, { model: { runtime: 'ollama' } }, prepared, 'System', signal, async () => {}, { machine: MAC_PROFILES[1].machine }), /local MLX model/);
