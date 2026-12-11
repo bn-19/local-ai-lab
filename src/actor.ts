@@ -355,11 +355,6 @@ export class Project extends Actor {
       if (typeof change.paused !== 'boolean') throw Error('Choose on or off.');
       record.paused = change.paused;
       record.release = { items, done };
-    } else if (change.action === 'offer') {
-      if (change.answer !== 'not-now' || !Number.isFinite(change.at)) throw Error('Choose Not now here.');
-      if (record.offer?.answer === 'not-now') return JSON.stringify({ record });
-      record.offer = { answer: change.answer, at: change.at };
-      record.release = { items, done };
     } else if (typeof change.action === 'string' && change.action.startsWith('preferences-')) {
       // Learned preferences (lib/learned-preferences.mjs): a short guide per
       // model, versioned. The text was checked there and is bounded again here.
@@ -404,6 +399,11 @@ export class Project extends Actor {
         preferences.off = change.off;
       } else throw Error('Invalid improvement change.');
       record.preferences = preferences;
+      record.release = { items, done };
+    } else if (change.action === 'offer') {
+      if (change.answer !== 'not-now' || !Number.isFinite(change.at)) throw Error('Choose Not now here.');
+      if (record.offer?.answer === 'not-now') return JSON.stringify({ record });
+      record.offer = { answer: change.answer, at: change.at };
       record.release = { items, done };
     } else throw Error('Invalid improvement change.');
     records[key] = record;
