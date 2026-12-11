@@ -121,7 +121,7 @@ export function modelPage(api, { onOpenChat = () => {}, onNewChat = () => {}, on
   // model's writing style, which lives in its chats' settings.
   memorySettings = () => null, onWritingStyle = null,
   // Background improvement (features.modelImprovement).
-  improvementAvailable = () => false, onImprovementChanged = () => {} } = {}) {
+  improvementAvailable = () => false, onImprovementChanged = () => {}, onReviewImprovement = () => {} } = {}) {
   const back = el('button', { type: 'button', class: 'text-button model-page-back', onClick: () => onBack() }, '← Models');
   const heading = el('h1', { id: 'model-page-title', tabindex: '-1' });
   const purpose = el('p', { class: 'model-page-purpose' });
@@ -157,7 +157,7 @@ export function modelPage(api, { onOpenChat = () => {}, onNewChat = () => {}, on
     el('h2', { id: 'model-page-personal-title' }, 'Personalisation'),
     el('label', { class: 'memory-switch', for: aboutYou.id }, aboutYou, el('span', {}, el('strong', {}, 'Use About you'), aboutYouNote)),
     el('p', { class: 'muted' }, 'Writing style is saved in this model’s chats. Open one to see or change it.'), styleButton);
-  const improvement = improvementSection(api, { onChanged: status => { render(); onImprovementChanged(model, status); } });
+  const improvement = improvementSection(api, { onReviewSettings: onReviewImprovement, onChanged: status => { render(); onImprovementChanged(model, status); } });
   const actions = el('div', { class: 'model-page-actions' }, newChat, openTool, save, remove, resume);
   const chatsSection = el('section', { class: 'model-page-section', 'aria-labelledby': 'model-page-chats-title' }, el('h2', { id: 'model-page-chats-title' }, 'Chats'), chats, noChats);
   const body = el('div', { class: 'model-page-body' }, actions, deletingNote, confirmSlot, runSlot, facts, personal, improvement.element, chatsSection);

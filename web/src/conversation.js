@@ -629,7 +629,9 @@ export function conversationWorkspace(
     try {
       const made = await api.post('/api/models', { chatId: task.id });
       snapshot = { ...snapshot, models: [...(records() || []).filter(model => model.id !== made.id), made] };
-      setStatus(made.name + ' is now a model. It is in Models, ready for new chats.');
+      // With improvement already on for this account, say so; otherwise the chat offers it once.
+      const improving = made.improvement?.offer === 'on' ? ' Improvement is on: mark replies Good or Needs work to teach it.' : '';
+      setStatus(made.name + ' is now a model. It is in Models, ready for new chats.' + improving);
       onModelsChanged(made);
     } catch (error) { setStatus(error.message, 'error'); }
     finally { makingModel = false; controls(); }
