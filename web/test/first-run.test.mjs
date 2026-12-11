@@ -32,7 +32,7 @@ test('first run: the welcome shows only on a fresh, connected workspace that has
 test('first run: Mac checks are the actual readings, and say when something is not reported', () => {
   const checks = macChecks({ machine: { memoryGB: 16, availableMemoryGB: 6.4, freeDiskGB: 182 }, runtimes: { terse: { ready: true } } });
   assert.deepEqual(checks.map(check => [check.label, check.value, check.ok]), [
-    ['Memory', '16 GB · 6.4 GB free now', true], ['Free disk', '182 GB free', true], ['Local engine', 'Ready', true]]);
+    ['Memory', '16 GB · 6.4 GB free now', true], ['Disk space', '182 GB free', true], ['Local engine', 'Ready', true]]);
   const missing = macChecks({ machine: {}, runtimes: { terse: { ready: false, error: 'Start the Terse local engine.' } } });
   assert.deepEqual(missing.map(check => [check.value, check.ok]), [['Not reported yet', false], ['Not reported yet', false], ['Start the Terse local engine.', false]]);
 });
@@ -53,8 +53,9 @@ test('first run: the first download starts only from its button, with its size, 
   const download = panel.element.querySelector('.welcome-download');
   assert.equal(download.hidden, false);
   assert.equal(download.textContent, 'Download · 2.31 GB');
-  assert.match(panel.element.textContent, /one-time download: Qwen3-4B-4bit, 2\.31 GB/);
-  assert.match(panel.element.textContent, /Nothing is downloaded until you choose Download/);
+  assert.match(panel.element.textContent, /Qwen3-4B-4bit runs offline on this Mac after download/);
+  assert.match(panel.element.textContent, /Local Lab asks before downloading/);
+  assert.equal(panel.element.textContent.match(/2\.31 GB/g).length, 1, 'the size appears at the approval action');
 
   download.click(); await flush();
   assert.deepEqual(calls, [['download', 'rev-1']]);
@@ -73,7 +74,7 @@ test('first run: the first download starts only from its button, with its size, 
 
   panel.update({ setupJob: { id: 'job-1', kind: 'chat-setup', status: 'cancelled' } });
   assert.equal(download.textContent, 'Try download again · 2.31 GB');
-  assert.match(panel.element.textContent, /You stopped the download/);
+  assert.match(panel.element.textContent, /Download stopped/);
 
   panel.update({ offer: null, setupJob: null });
   assert.equal(download.hidden, true, 'nothing to download once the model is on this Mac');

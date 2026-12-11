@@ -1018,7 +1018,6 @@ body:has(> .shell) { overflow: hidden; }
 .settings-note { margin: 4px 0 0; font-size: 13px; color: var(--muted); }
 .appearance-choice { display: block; }
 .appearance-choice .segmented { float: right; }
-.appearance-choice .settings-note { clear: both; padding-top: 8px; }
 .segmented { display: inline-flex; gap: 2px; padding: 3px; border-radius: 10px; background: var(--item-fill); }
 .segmented label { position: relative; }
 .segmented input { position: absolute; opacity: 0; inset: 0; margin: 0; min-height: 0; cursor: pointer; }
@@ -1058,7 +1057,7 @@ button.secondary.danger:hover { border-color: color-mix(in srgb, var(--error) 45
   .settings-dialog { width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh; border-radius: 0; border: 0; }
   .settings-frame { max-height: 100dvh; }
   .settings-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); min-height: 0; }
-  .settings-tabs { flex-direction: row; overflow-x: auto; padding: 8px 12px; border-right: 0; border-bottom: 1px solid var(--line); }
+  .settings-tabs { flex-flow: row wrap; padding: 8px 12px; border-right: 0; border-bottom: 1px solid var(--line); }
   .settings-tabs [role=tab] { flex: none; }
   .settings-facts { grid-template-columns: minmax(0, 1fr); gap: 2px; }
   .settings-facts dd { margin-bottom: 10px; }
@@ -1347,13 +1346,17 @@ main:has(> #conversation-view:not([hidden])) { display: flex; flex-direction: co
 .other-work[hidden] { display: none; }
 .other-work h2 { margin: 0 0 8px; font-size: 13px; font-weight: 600; color: var(--muted); }
 .other-work-list { margin: 0; padding: 0; list-style: none; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); }
-.other-work-row { display: flex; align-items: center; gap: 14px; padding: 12px 16px; border-top: 1px solid var(--line); }
+.other-work-row { position: relative; display: flex; align-items: center; gap: 14px; padding: 12px 16px; border-top: 1px solid var(--line); }
 .other-work-row:first-child { border-top: 0; }
 .other-work-row > div { flex: 1 1 auto; min-width: 0; }
 .other-work-row h3 { margin: 0; font-size: 14px; font-weight: 550; overflow-wrap: anywhere; }
 .other-work-row p { margin: 2px 0 0; color: var(--muted); font-size: 12px; }
-.other-work-row button { flex: none; }
+.other-work-open { padding: 0; color: inherit; font: inherit; text-align: start; overflow-wrap: anywhere; }
+.other-work-open::after { content: ''; position: absolute; inset: 0; }
+.other-work-row:hover .other-work-open { text-decoration: underline; }
+.other-work-row > .sidebar-icon { flex: none; color: var(--muted); }
 #report-view .report-back { margin-bottom: 16px; }
+@media (max-width: 800px) { #report-view .report-back { margin-inline-start: 36px; } }
 
 /* A monthly report still running after the person moved on (phase 4 fix). */
 .chat-running-notice { display: flex; align-items: center; gap: 6px; margin: 0 0 12px; padding: 8px 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); color: var(--muted); font-size: 13px; }
@@ -1445,7 +1448,6 @@ form[data-offline=true] textarea { opacity: .7; }
 /* First run (welcome.js), shown above the main composer. */
 .chat-welcome-slot { width: 100%; max-width: 720px; margin: 0 auto 16px; }
 .welcome { display: grid; gap: 16px; }
-.welcome-promise { margin: 0; color: var(--muted); font-size: 15px; text-align: center; }
 .welcome-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
 .welcome-checks-box, .welcome-download-box { display: grid; align-content: start; gap: 8px; padding: 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); }
 .welcome-subtitle { margin: 0; font-size: 13px; font-weight: 600; }
@@ -1463,7 +1465,6 @@ form[data-offline=true] textarea { opacity: .7; }
 /* Connect view for a browser that is not paired yet. */
 .connect-view { max-width: 720px; margin: 0 auto; }
 .connect-welcome { display: grid; justify-items: center; gap: 10px; padding: 32px 0 16px; text-align: center; }
-.connect-promise { margin: 0; color: var(--muted); font-size: 15px; max-width: 48ch; }
 .connect-download { display: grid; justify-items: center; gap: 6px; margin-top: 8px; }
 .connect-note { margin: 0; color: var(--muted); font-size: 12px; }
 .connect-pair { margin-top: 16px; border-top: 1px solid var(--line); padding-top: 12px; }
@@ -1475,12 +1476,9 @@ form[data-offline=true] textarea { opacity: .7; }
 .settings-section-title { margin: 0 0 4px; font-size: 13px; font-weight: 600; }
 .settings-row-text { flex: 1 1 260px; min-width: 0; }
 .settings-row-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-/* Your data rows: label on one line, muted description below, button right. */
-.data-row { flex-wrap: nowrap; align-items: center; }
-.data-row .settings-row-text { display: grid; gap: 2px; }
-.data-row .settings-row-text > strong, .data-row .settings-row-text > small { display: block; }
-.data-row .settings-row-text > small { color: var(--muted); font-size: 13px; line-height: 1.4; }
-.data-row > .settings-row-actions { flex: 0 0 auto; }
+/* Each action names its destination. Keep requirements and scope beside it. */
+.data-row { justify-content: flex-start; align-items: center; gap: 8px 16px; }
+.data-row > small { flex: 1 1 200px; color: var(--muted); font-size: 13px; line-height: 1.4; }
 .danger-text { color: var(--error); }
 
 /* Keyboard focus is always visible, including on glass and custom controls. */
@@ -1493,8 +1491,6 @@ form[data-offline=true] textarea { opacity: .7; }
   .connect-welcome { padding-top: 20px; }
   .settings-panel { padding: 16px 14px 32px; }
   .settings-row-actions { width: 100%; }
-  .data-row { flex-wrap: wrap; align-items: stretch; }
-  .data-row > .settings-row-actions { flex: 1 1 100%; }
   .state-actions button { flex: 1 1 auto; }
 }
 

@@ -359,7 +359,9 @@ test('Models lists Other saved work, and a model with no files reads plainly', t
   const rows = [...root.querySelectorAll('#other-work-list .other-work-row')];
   assert.deepEqual(rows.map(row => row.querySelector('h3').textContent), ['Hours by month', '<b>Sales</b>'], 'titles are text');
   assert.equal(rows[1].querySelector('b'), null);
-  button(rows[0], 'Open').click();
+  const open = button(rows[0], 'Hours by month');
+  assert.equal(open.getAttribute('aria-label'), 'Open Hours by month');
+  open.click();
   assert.deepEqual(opened, ['trend-1']);
   page.setFilter('unsaved');
   assert.equal(work.hidden, true, 'the unsaved review lists models only');

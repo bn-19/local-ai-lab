@@ -44,7 +44,7 @@ function archiveControls(api, onRestored, { level = 2 } = {}) {
     const fields = el('div', { class: 'archive-passphrases', hidden: saving },
       el('label', {}, 'Archive passphrase (12 or more characters)', secret),
       saving ? el('label', {}, 'Confirm passphrase', confirm) :
-        el('p', {}, 'Restore adds supported saved work and applies the archive’s account and model memory settings. Open a restored chat to review any required model download.'),
+        el('p', {}, 'Restore adds saved work and applies compatible memory settings from the archive. Review any required download in the restored chat.'),
       submit);
     function resetReview() {
       reviewedScope = undefined;
@@ -152,7 +152,7 @@ function archiveControls(api, onRestored, { level = 2 } = {}) {
     return el('details', {}, el('summary', {}, saving ? 'Save a workspace archive' : 'Open a workspace archive'), form);
   }
   section.append(el('h' + level, { class: 'account-group-title' }, 'Encrypted workspace'),
-    el('p', { class: 'settings-note' }, 'Back up saved chats, including private chats, and supported attachments and settings. Local Lab lists any exclusions before you create a partial archive. The file limit is 1 GiB. Keep your passphrase to open the file again.'),
+    el('p', { class: 'settings-note' }, 'Keep your passphrase to reopen the archive. Maximum file size: 1 GiB.'),
     action(true), action(false), status);
   return { element: section, dispose() { disposed = true; host?.removeEventListener('local-lab-workspace-file', nativeSave); clearDownload(); } };
 }

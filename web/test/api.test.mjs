@@ -76,7 +76,7 @@ test('companion setup opts in to the hosted origin documented in the README', as
   assert.ok(commands.includes('npm run dev'));
   assert.equal(setup.querySelector('a').getAttribute('href'), LOOPBACK + '/app/');
   const guided = document.querySelector('#pair-options .boundary');
-  assert.match(guided.textContent, /workspace that opens inside the app/);
+  assert.match(guided.textContent, /Continue in the in-app workspace/);
   assert.equal(guided.querySelector('code, input'), null, 'the app path does not ask for a token or command');
   const manual = document.querySelector('#manual-pair');
   assert.match(manual.textContent, /Finder/);

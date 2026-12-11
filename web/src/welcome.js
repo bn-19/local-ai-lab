@@ -1,6 +1,5 @@
 // First run (redesign phase 7): a calm welcome on the new-chat landing for
-// someone who just installed Local Lab. No account and no cloud: the promise
-// in one line, what Local Lab checks about this Mac (its actual readings from
+// someone who just installed Local Lab: what it checks about this Mac (readings from
 // /api/health), and the first download explained with its size and an
 // explicit Download button. Nothing downloads on its own. The main composer
 // sits right under it, so the first action is just asking.
@@ -47,7 +46,7 @@ export function macChecks(health) {
   const ready = runtimes.terse?.ready === true;
   return [
     { key: 'memory', label: 'Memory', value: memory ? memory + (Number.isFinite(machine.availableMemoryGB) ? ' · ' + gb(machine.availableMemoryGB) + ' free now' : '') : 'Not reported yet', ok: Boolean(memory) },
-    { key: 'disk', label: 'Free disk', value: disk ? disk + ' free' : 'Not reported yet', ok: Boolean(disk) },
+    { key: 'disk', label: 'Disk space', value: disk ? disk + ' free' : 'Not reported yet', ok: Boolean(disk) },
     // The job queue that runs every model on this Mac. Its own error says what to start.
     { key: 'runtime', label: 'Local engine', value: ready ? 'Ready' : (runtimes.terse?.error || 'Not ready yet'), ok: ready },
   ];
@@ -61,8 +60,7 @@ export function macChecks(health) {
  * onSkip() dismisses the welcome.
  */
 export function welcomePanel({ onDownload = async () => {}, onStop = async () => {}, onSkip = () => {} } = {}) {
-  const promise = el('p', { class: 'welcome-promise' }, 'Private, free, no usage limits. Local Lab runs on this Mac: no account and no cloud needed.');
-  const checksTitle = el('h2', { class: 'welcome-subtitle', id: 'welcome-checks-title' }, 'Checked on this Mac');
+  const checksTitle = el('h2', { class: 'welcome-subtitle', id: 'welcome-checks-title' }, 'This Mac');
   const checks = el('ul', { class: 'welcome-checks', role: 'list', 'aria-labelledby': checksTitle.id });
   const downloadText = el('p', { class: 'welcome-download-text' });
   const downloadNote = el('p', { class: 'welcome-download-note muted' });
@@ -74,7 +72,7 @@ export function welcomePanel({ onDownload = async () => {}, onStop = async () =>
     el('div', { class: 'welcome-actions' }, download, stop), status);
   const skip = el('button', { type: 'button', class: 'text-button welcome-skip' }, 'Skip intro');
   const element = el('section', { class: 'welcome', 'aria-label': 'Welcome to Local Lab' },
-    promise, el('div', { class: 'welcome-grid' }, el('section', { class: 'welcome-checks-box', 'aria-labelledby': checksTitle.id }, checksTitle, checks), downloadBox), skip);
+    el('div', { class: 'welcome-grid' }, el('section', { class: 'welcome-checks-box', 'aria-labelledby': checksTitle.id }, checksTitle, checks), downloadBox), skip);
   let current = { health: null, offer: null, setupJob: null }, busy = false;
   function render() {
     const { health, offer, setupJob } = current;
@@ -86,17 +84,17 @@ export function welcomePanel({ onDownload = async () => {}, onStop = async () =>
     const size = Number.isFinite(offer?.downloadGB) ? offer.downloadGB.toFixed(2) + ' GB' : null;
     const name = String(offer?.modelId || '').split('/').pop() || 'the text model';
     if (running) {
-      downloadText.textContent = 'Downloading ' + name + (size ? ' (' + size + ')' : '') + '. You can start writing now.';
+      downloadText.textContent = 'Downloading ' + name + (size ? ' (' + size + ')' : '') + '.';
       downloadNote.textContent = progressText(setupJob);
     } else if (offer) {
-      downloadText.textContent = 'Your first answer needs a one-time download: ' + name + (size ? ', ' + size : '') + '. It stays on this Mac and works offline after that.';
-      downloadNote.textContent = failed ? 'The last download stopped: ' + (setupJob.error || 'no details were reported.') + ' Nothing is downloaded until you choose Download.'
-        : cancelled ? 'You stopped the download. Nothing is downloaded until you choose Download.'
-        : 'Nothing is downloaded until you choose Download. You can also just ask below; Local Lab will ask first.';
+      downloadText.textContent = name + ' runs offline on this Mac after download.';
+      downloadNote.textContent = failed ? 'Download stopped: ' + (setupJob.error || 'no details were reported.')
+        : cancelled ? 'Download stopped.' : 'Local Lab asks before downloading.';
     } else {
-      downloadText.textContent = 'The text model is ready on this Mac. Ask anything below.';
-      downloadNote.textContent = 'Local Lab asks before any other download, with its size.';
+      downloadText.textContent = 'The text model is ready on this Mac.';
+      downloadNote.textContent = '';
     }
+    downloadNote.hidden = !downloadNote.textContent;
     download.hidden = running || !offer;
     download.textContent = failed || cancelled ? 'Try download again' + (size ? ' · ' + size : '') : 'Download' + (size ? ' · ' + size : '');
     download.disabled = busy;

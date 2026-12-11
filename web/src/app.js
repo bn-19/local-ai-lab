@@ -857,7 +857,8 @@ function otherWork() {
     const kind = task.kind === 'trend' ? 'Monthly report' : task.kind === 'tool' ? 'Unfinished model' : task.dashboard ? 'Dashboard' :
       task.documentResult ? 'Document' : task.textResult ? 'Local answer' : 'Saved task';
     const icon = task.kind === 'trend' ? 'trend' : task.kind === 'tool' ? 'tool' : task.dashboard ? 'dashboard' : 'document';
-    return {id: task.id, title: task.request || task.trendResult?.definition?.metricLabel || kind, detail: kind + ' · ' + statusLabel(task.status), kind, icon};
+    const detail = task.status === 'ready' ? kind : kind + ' · ' + statusLabel(task.status);
+    return {id: task.id, title: task.request || task.trendResult?.definition?.metricLabel || kind, detail, kind, icon};
   });
 }
 $('monitor-panel').addEventListener('review-failed-job',event=>{

@@ -40,38 +40,38 @@ test('Your data: each way out says whether it can be used now and why not', t =>
   document.body.append(panel.element);
   const button = label => [...panel.element.querySelectorAll('button')].find(node => node.textContent.startsWith(label));
   assert.equal(panel.element.querySelector('h4').textContent, 'Your data');
-  assert.equal(button('Export').disabled, true, 'nothing works before connecting');
+  assert.equal(button('Back up workspace').disabled, true, 'nothing works before connecting');
   assert.equal(button('Delete account').disabled, true);
-  assert.equal(button('Memory').disabled, true);
+  assert.equal(button('Manage memory').disabled, true);
   assert.match(panel.element.textContent, /Connect your Mac first/);
 
   panel.update({ connected: true, sameOrigin: false, signedIn: true, accounts: true });
-  assert.equal(button('Export').disabled, true, 'the archive is only made by the local workspace');
+  assert.equal(button('Back up workspace').disabled, true, 'the archive is only made by the local workspace');
   assert.match(panel.element.textContent, /Open the local workspace on your Mac/);
   assert.equal(button('Delete account').disabled, false);
   assert.match(panel.element.textContent, /Relay \(optional coordination\) is off/);
 
   panel.update({ connected: true, sameOrigin: true, signedIn: false, accounts: false });
-  assert.equal(button('Export').disabled, true);
+  assert.equal(button('Back up workspace').disabled, true);
   assert.equal(button('Delete account').disabled, true, 'no account: nothing to delete in one go');
   assert.match(panel.element.textContent, /delete chats one by one/);
 
   panel.update({ connected: true, sameOrigin: true, signedIn: true, accounts: true });
-  assert.equal(button('Export').disabled, false);
-  assert.match(panel.element.textContent, /You choose where it goes/);
-  button('Export').click(); button('Delete account').click(); button('Memory').click(); button('Models').click();
-  assert.deepEqual(opened, [['account', 'Export…'], ['account', 'Delete account and its data…'], ['memory'], ['models']], 'each routes to the existing place that does it');
+  assert.equal(button('Back up workspace').disabled, false);
+  assert.match(panel.element.textContent, /encrypted archive to a location you choose/);
+  button('Back up workspace').click(); button('Delete account').click(); button('Manage memory').click(); button('Models').click();
+  assert.deepEqual(opened, [['account', 'Back up workspace'], ['account', 'Delete account and its data…'], ['memory'], ['models']], 'each routes to the existing place that does it');
   // Plain claims: what is not sent, where models come from, what stays.
-  assert.match(panel.element.textContent, /Your chats, files and memory are not sent to a cloud service/);
-  assert.match(panel.element.textContent, /downloaded from their publisher/);
+  assert.match(panel.element.textContent, /Chats, files, models and memory stay in Local Lab’s folder on your Mac/);
+  assert.match(panel.element.textContent, /You approve downloads from model publishers/);
   assert.doesNotMatch(panel.element.textContent, /Nothing is sent/);
   assert.match(panel.element.textContent, /Downloaded models stay on this Mac/);
-  // Each row: label and its description are separate blocks, button apart.
-  for (const row of panel.element.querySelectorAll('.data-row')) {
-    const text = row.querySelector('.settings-row-text');
-    assert.equal(text.children.length, 2, 'a label and a description');
-    assert.equal(text.children[0].tagName, 'STRONG');
-    assert.equal(text.children[1].tagName, 'SMALL');
-    assert.ok(row.querySelector('.settings-row-actions button'));
+  const rows = [...panel.element.querySelectorAll('.data-row')];
+  assert.deepEqual(rows.map(row => row.firstElementChild.tagName), Array(4).fill('BUTTON'));
+  assert.equal(rows[1].children.length, 1, 'Manage memory is self-describing');
+  assert.equal(rows[2].children.length, 1, 'Models and storage is self-describing');
+  for (const row of [rows[0], rows[3]]) {
+    assert.equal(row.firstElementChild.getAttribute('aria-describedby'), row.lastElementChild.id);
+    assert.equal(row.lastElementChild.tagName, 'SMALL', 'backup requirements and deletion scope stay by their buttons');
   }
 });

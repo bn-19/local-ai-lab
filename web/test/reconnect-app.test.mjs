@@ -33,7 +33,9 @@ test('reload after pairing: the token is not stored; the connect page explains r
   // A reloaded hosted page that was paired: explain, do not offer the download.
   assert.equal($('connection-heading').textContent, 'Reconnect to your Mac');
   assert.equal($('reconnect-note').hidden, false);
-  assert.match($('reconnect-note').textContent, /kept only in this page’s memory/);
+  assert.match($('reconnect-note').textContent, /pair this browser below/);
+  assert.match($('manual-pair').textContent, /this page’s memory until you disconnect, reload or close it/);
+  assert.equal($('manual-pair').open, true, 'the token handling notice is next to the form');
   assert.equal($('mac-download').hidden, true);
   assert.equal($('pair-options').open, true, 'the token field is open');
 

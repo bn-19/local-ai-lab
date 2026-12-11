@@ -51,8 +51,10 @@ test('retired pages redirect to the chat, and a saved report reopens as a result
   document.querySelector('.sidebar-heading[data-view=models]').click(); await flush();
   const row = $('other-work-list').querySelector('.other-work-row');
   assert.equal(row.querySelector('h3').textContent, 'Total hours by month');
-  assert.equal(row.querySelector('p').textContent, 'Monthly report · Ready');
-  button(row, 'Open').click(); await flush();
+  assert.equal(row.querySelector('p').textContent, 'Monthly report');
+  const open = button(row, 'Total hours by month');
+  assert.equal(open.getAttribute('aria-label'), 'Open Total hours by month');
+  open.click(); await flush();
   // It reopens in the chat as a result card, without running a model.
   assert.equal($('conversation-view').hidden, false);
   const flow = $('conversation-view').querySelector('.chat-flow');

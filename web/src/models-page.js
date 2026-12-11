@@ -31,7 +31,7 @@ export function modelsPage({ api = null, onOpenModel = () => {}, onNewChat = () 
   const empty = el('section', {class:'models-empty', hidden:true, 'aria-labelledby':'models-empty-title'},
     el('span', {class:'models-empty-icon', 'aria-hidden':'true'}, icons.model()),
     el('h2', {id:'models-empty-title'}, 'No models yet'),
-    el('p', {}, 'A model is made for one job, like drafting email replies or a monthly sales report. Describe the job in a chat, attach a file if it needs one, and Local Lab makes the model on this Mac.'),
+    el('p', {}, 'Describe a recurring job in a chat to make a model for it.'),
     el('div', {class:'models-actions'}, startChat));
   const workList = el('ul', {class:'other-work-list', id:'other-work-list', role:'list'});
   const workTitle = el('h2', {id:'other-work-title'}, 'Other saved work');
@@ -44,8 +44,7 @@ export function modelsPage({ api = null, onOpenModel = () => {}, onNewChat = () 
   // Storage figures that failed to load: the real error and Try again.
   const storageError = el('div', {class:'models-storage-error', hidden:true});
   const element = el('div', {class:'models-page'},
-    el('header', {class:'models-header'}, el('div', {}, el('h1', {id:'models-heading'}, 'Models'),
-      el('p', {class:'heading-note'}, 'Models made for your work. They run on this Mac.'))),
+    el('header', {class:'models-header'}, el('h1', {id:'models-heading'}, 'Models')),
     storageBar, storageError, filterNote, status, loading, grid, empty, work);
   let signature = '', latest = new Map(), shown = [], options = {}, filter = null;
   const confirming = new Map();
@@ -68,6 +67,8 @@ export function modelsPage({ api = null, onOpenModel = () => {}, onNewChat = () 
       sizeOnMac(record.sizeBytes)].filter(Boolean);
     const buttons = [];
     const deleting = record.status === 'deleting';
+    const status = statusLabel(record.status);
+    const kindAndStatus = !deleting && model.kind !== 'chat' ? model.kindLabel + ' · ' + status : status;
     if (!deleting && canStartChat(record)) buttons.push(el('button', {type:'button', class:'secondary', 'aria-label':'New chat in ' + model.name, onClick:() => onNewChat(record)}, 'New chat'));
     else if (!deleting && recordOpenLabel(record)) buttons.push(el('button', {type:'button', class:'secondary', 'aria-label':recordOpenLabel(record) + ' · ' + model.name, onClick:() => onOpenModel(latest.get(model.key) || model)}, recordOpenLabel(record)));
     if (!deleting && record.status === 'in-use') buttons.push(el('button', {type:'button', class:'secondary', 'aria-label':'Save ' + model.name, onClick:event => save(record, event.currentTarget)}, 'Save'));
@@ -79,7 +80,7 @@ export function modelsPage({ api = null, onOpenModel = () => {}, onNewChat = () 
     const card = el('li', {class:'model-card', 'data-model-key':model.key, 'data-model-id':record.id, 'data-kind':model.kind, 'data-status':record.status},
       el('div', {class:'model-card-head'},
         el('span', {class:'model-card-icon', 'aria-hidden':'true'}, iconFor(model.kind)),
-        el('div', {}, el('h2', {}, open), el('p', {class:'model-card-kind'}, deleting ? statusLabel(record.status) : model.kindLabel + ' · ' + statusLabel(record.status)))),
+        el('div', {}, el('h2', {}, open), el('p', {class:'model-card-kind'}, kindAndStatus))),
       record.purpose ? el('p', {class:'model-card-description'}, record.purpose) : null,
       el('p', {class:'model-card-meta'}, ...meta.flatMap((item, index) => index ? [el('span', {'aria-hidden':'true'}, '·'), el('span', {}, item)] : [el('span', {}, item)])),
       el('div', {class:'model-card-actions'}, ...buttons), slot);
@@ -143,8 +144,9 @@ export function modelsPage({ api = null, onOpenModel = () => {}, onNewChat = () 
   function workRow(item) {
     return el('li', {class:'other-work-row', 'data-task-id':item.id, 'data-kind':item.kind},
       el('span', {class:'task-icon', 'data-kind':item.icon || item.kind, 'aria-hidden':'true'}),
-      el('div', {}, el('h3', {}, item.title), el('p', {}, item.detail)),
-      el('button', {type:'button', class:'secondary', 'aria-label':'Open ' + item.title, onClick:() => onOpenWork(item)}, 'Open'));
+      el('div', {}, el('h3', {}, el('button', {type:'button', class:'text-button other-work-open',
+        'aria-label':'Open ' + item.title, onClick:() => onOpenWork(item)}, item.title)), el('p', {}, item.detail)),
+      icons.chevron());
   }
   /**
    * @param models index models (from buildModelsIndex / indexFromRecords)
