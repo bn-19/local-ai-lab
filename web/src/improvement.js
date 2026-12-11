@@ -22,7 +22,7 @@ export function improvementLine(status) {
 /** What the person taught it, counted. */
 export function examplesText(status) {
   const sources = status?.sources || {};
-  const parts = [[sources.good, 'marked Good'], [sources.corrected, 'corrected'], [sources.pinned, 'pinned']]
+  const parts = [[sources.edited, 'edited by you'], [sources.good, 'marked Good'], [sources.corrected, 'corrected'], [sources.pinned, 'pinned']]
     .filter(([count]) => count > 0).map(([count, label]) => `${count} ${label}`);
   return `Learning from ${plural(status?.examples || 0, 'example')}` + (parts.length ? ' · ' + parts.join(' · ') : '');
 }
@@ -151,7 +151,7 @@ export function improvementNotice(api, model, { storage = globalThis.localStorag
   const measured = Number.isFinite(notice.right) && Number.isFinite(notice.total)
     ? `On checks it never trained on, v${notice.number} got ${notice.right} of ${notice.total} right; v${notice.previousNumber} got ${notice.previousRight}.`
     : `v${notice.number} did better on checks it never trained on.`;
-  body.append(el('p', {}, measured + ' It learned from replies you marked Good, corrected or pinned.'), el('div', { class: 'improvement-notice-actions' }, back, open, status));
+  body.append(el('p', {}, measured + ' It learned from replies you edited, marked Good, corrected or pinned.'), el('div', { class: 'improvement-notice-actions' }, back, open, status));
   const element = el('aside', { class: 'chat-improvement-notice', 'aria-label': 'Model update', 'data-version': String(notice.number) },
     el('p', { class: 'improvement-notice-line' }, el('span', {}, 'This model improved · v' + notice.number + ' · '), what, dismiss), body);
   what.addEventListener('click', () => { body.hidden = !body.hidden; what.setAttribute('aria-expanded', String(!body.hidden)); });
@@ -179,7 +179,7 @@ export function improvementSettingsPanel(api, { available = () => true } = {}) {
     const small = el('small', {}, note);
     return { input, small, row: el('label', { class: 'memory-switch', for: id }, input, el('span', {}, el('strong', {}, title), small)) };
   };
-  const on = make('improvement-on', 'Improve models in the background', 'Turn on scheduled local training for this account on this Mac. It uses replies you mark Good, correct, or pin and stops when your work needs the model.');
+  const on = make('improvement-on', 'Improve models in the background', 'Turn on scheduled local training for this account on this Mac. It uses replies you edit, mark Good, correct, or pin and stops when your work needs the model.');
   const power = make('improvement-power', 'Only when on power', '');
   const unknown = make('improvement-power-unknown', 'Also when the power source is unknown', 'Some Macs and setups can’t report it. Off means it waits.');
   const idle = make('improvement-idle', 'Only when this Mac is idle', 'Waits 10 minutes after your last chat or task.');

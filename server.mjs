@@ -286,7 +286,7 @@ const server = createServer(async (req, res) => {
         const bytes=await savedImage((await state())['task:'+picture[1]],picture[2]);
         return send(200,{preview:'data:image/png;base64,'+bytes.toString('base64')});
       }
-      if(req.method==='POST' && /\/feedback$/.test(pathname)){
+      if(req.method==='POST' && /\/(?:feedback|edit)$/.test(pathname)){
         const {feedbackRoute}=await import('./lib/turn-feedback.mjs');
         const answer=await feedbackRoute(req.method,pathname,req);
         if(answer)return send(answer.status,answer.body);

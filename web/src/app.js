@@ -211,7 +211,7 @@ const conversation=conversationWorkspace(api,{
   canChat:()=>supports('generalConversations'), canPlanTasks:()=>supports('taskPlanning'), canUseSalesCsv:()=>supports('salesConversations'),
   canReviewCsv:()=>supports('csvTrends'), canPlanTrip:()=>supports('tripConversations'),
   canResearch:()=>supports('researchConversations'), canFactCheck:()=>supports('chatFactChecks'), canMakeImage:()=>supports('imageConversations'),
-  canDraftEmail:()=>supports('emailConversations'), canGiveFeedback:()=>supports('turnFeedback'),
+  canDraftEmail:()=>supports('emailConversations'), canGiveFeedback:()=>supports('turnFeedback'), canEditReplies:()=>supports('editedReplies'),
   onModelsChanged:()=>modelsChanged(), onOpenModel:model=>showModelPage(model.id), onHistory:history=>{sidebar.update(history);renderModels();},
   // Files in chat: a monthly question reviews the report in a chat card; a
   // repeatable one offers Make this a reusable model. Both return the card.

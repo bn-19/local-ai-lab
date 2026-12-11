@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Edit a chat reply to rewrite it: the chat shows your version (marked "Edited by you", with the original a click away and Restore original), uses it as history, and background improvement, when you turn it on, learns from it as an "edited" example that takes precedence over a Good rating for the same reply.
 - Keep requested names and exact sentence counts in short drafts, and run installed-model comparisons only when requested.
 - Show download approval and progress during first model setup.
 - Return plain source without a single wrapping Markdown fence when explicitly requested, preserving the enclosed code.

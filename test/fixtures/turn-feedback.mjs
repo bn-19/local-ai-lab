@@ -13,11 +13,11 @@ const { outputText } = ts.transpileModule(shimmed, { compilerOptions: { target: 
 const { Project } = await import('data:text/javascript;base64,' + Buffer.from(outputText).toString('base64'));
 const actor = new Project();
 mock.module('../../lib/actors.mjs', { namedExports: {
-  project: { turnFeedback: (...args) => actor.turnFeedback(...args), put: (...args) => actor.put(...args) },
+  project: { turnFeedback: (...args) => actor.turnFeedback(...args), put: (...args) => actor.put(...args), read: () => actor.read() },
   state: async () => JSON.parse(await actor.read()),
   save: (key, value) => actor.put(key, JSON.stringify(value)),
 } });
-const { setTurnFeedback, checkFeedback } = await import('../../lib/turn-feedback.mjs');
+const { setTurnFeedback, checkFeedback, setTurnEdit, checkEdit, EDIT_CHARS } = await import('../../lib/turn-feedback.mjs');
 
 const chat = crypto.randomUUID(), first = crypto.randomUUID(), second = crypto.randomUUID();
 const task = { id: chat, kind: 'conversation', recipeKind: 'general', request: 'Hello', turns: [
@@ -130,3 +130,95 @@ console.log('turn feedback ok');
   assert.deepEqual((await setTurnFeedback(open, privateTurn, { rating: 'needs-work' }, 11)).feedback, { rating: 'needs-work', at: 11, excludedFromTuning: true });
 }
 console.log('turn feedback route ok');
+
+// Edited replies: the person's rewrite is validated, kept apart from the
+// rating, survives a stale save and an archive restore, and can be restored.
+{
+  const { Readable } = await import('node:stream');
+  const { feedbackRoute } = await import('../../lib/turn-feedback.mjs');
+  const chatId = crypto.randomUUID(), reply = crypto.randomUUID(), other = crypto.randomUUID(), style = crypto.randomUUID();
+  await actor.put('task:' + chatId, JSON.stringify({ id: chatId, kind: 'conversation', recipeKind: 'general', request: 'Plan',
+    turns: [{ id: reply, request: 'Plan a day', answer: { kind: 'text', text: 'Morning: museum.' } },
+      { id: style, request: 'Save style', action: 'save-style', answer: { kind: 'text', text: 'Short.' } },
+      { id: other, request: 'Again', answer: { kind: 'text', text: 'Again.' } }] }));
+  const read = async id => JSON.parse(await actor.read())['task:' + chatId].turns.find(item => item.id === id);
+
+  // Validation before the actor: shape, type, emptiness, length and control characters.
+  for (const body of [null, [], {}, { text: 5 }, { text: 'x', rating: 'good' }, { text: '   ' }, { text: 'x'.repeat(EDIT_CHARS + 1) },
+    { text: 'bell\u0007' }, { text: 'nul\u0000' }])
+    assert.throws(() => checkEdit(chatId, reply, body), /edited reply|Send the edited reply/);
+  assert.throws(() => checkEdit('x', reply, { text: 'ok' }), /Invalid conversation/);
+  assert.equal(checkEdit(chatId, reply, { text: ' line one\r\nline\ttwo ' }), 'line one\nline\ttwo', 'newlines and tabs are plain text');
+  assert.equal(checkEdit(chatId, reply, { text: null }), null);
+
+  // Save, repeat (keeps the first time), then rate: the rating and the edit stay apart.
+  let answer = await setTurnEdit(chatId, reply, { text: 'Morning: the science museum, then lunch.' }, 100);
+  assert.deepEqual(answer, { turnId: reply, edited: { text: 'Morning: the science museum, then lunch.', at: 100 },
+    feedback: { edited: { text: 'Morning: the science museum, then lunch.', at: 100 } } });
+  assert.deepEqual((await setTurnEdit(chatId, reply, { text: 'Morning: the science museum, then lunch.' }, 200)).edited.at, 100);
+  assert.equal((await read(reply)).answer.text, 'Morning: museum.', 'the model reply itself is kept');
+  assert.deepEqual((await setTurnFeedback(chatId, reply, { rating: 'good' }, 300)).feedback,
+    { edited: { text: 'Morning: the science museum, then lunch.', at: 100 }, rating: 'good', at: 300 });
+  assert.deepEqual((await setTurnFeedback(chatId, reply, { rating: null }, 400)).feedback,
+    { edited: { text: 'Morning: the science museum, then lunch.', at: 100 } }, 'clearing the rating keeps the edit');
+  await setTurnFeedback(chatId, reply, { rating: 'needs-work' }, 500);
+  answer = await setTurnEdit(chatId, reply, { text: 'Morning: museum, then a long lunch.' }, 600);
+  assert.deepEqual(answer.feedback, { rating: 'needs-work', at: 500, edited: { text: 'Morning: museum, then a long lunch.', at: 600 } });
+
+  // A stale save of the chat cannot erase or invent an edit.
+  const stale = JSON.parse(await actor.read())['task:' + chatId];
+  await actor.put('task:' + chatId, JSON.stringify({ ...stale, turns: stale.turns.map(item => ({ ...item, feedback: { edited: { text: 'forged', at: 1 } } })) }));
+  assert.equal((await read(reply)).feedback.edited.text, 'Morning: museum, then a long lunch.');
+  assert.equal((await read(other)).feedback, undefined, 'a save cannot carry an edit in');
+
+  // The actor checks again: wrong replies and bad text are refused.
+  await assert.rejects(setTurnEdit(chatId, style, { text: 'A different guide.' }), /Only a text reply/);
+  await assert.rejects(setTurnEdit(chatId, crypto.randomUUID(), { text: 'x' }), /Message not found/);
+  await assert.rejects(actor.turnFeedback(chatId, reply, JSON.stringify({ edited: { text: 'a\u0001b', at: 1 } })), /Invalid edited reply/);
+  await assert.rejects(actor.turnFeedback(chatId, reply, JSON.stringify({ edited: { text: 'x'.repeat(EDIT_CHARS + 1), at: 1 } })), /Invalid edited reply/);
+  await assert.rejects(actor.turnFeedback(chatId, reply, JSON.stringify({ edited: { text: 'x' } })), /Invalid feedback/);
+  const email = crypto.randomUUID(), draft = crypto.randomUUID();
+  await actor.put('task:' + email, JSON.stringify({ id: email, kind: 'conversation', recipeKind: 'email', request: 'Reply',
+    turns: [{ id: draft, request: 'Reply', answer: { kind: 'draft', text: 'Dear Sam' } }] }));
+  await assert.rejects(setTurnEdit(email, draft, { text: 'Hi Sam' }), /Only a text reply/);
+
+  // Saving the original text, or null, restores the original; a rating stays.
+  answer = await setTurnEdit(chatId, reply, { text: '  Morning: museum.  ' }, 700);
+  assert.deepEqual(answer, { turnId: reply, edited: null, feedback: { rating: 'needs-work', at: 500 } });
+  await setTurnEdit(chatId, other, { text: 'Again, but shorter.' }, 800);
+  answer = await setTurnEdit(chatId, other, { text: null }, 900);
+  assert.deepEqual(answer, { turnId: other, edited: null, feedback: null });
+  assert.equal(Object.hasOwn(await read(other), 'feedback'), false, 'nothing left means no feedback at all');
+
+  // Private chats keep the edit, marked for exclusion from tuning.
+  const secret = crypto.randomUUID(), secretTurn = crypto.randomUUID();
+  await actor.put('task:' + secret, JSON.stringify({ id: secret, kind: 'conversation', recipeKind: 'general', request: 'Hi', useModelMemory: false,
+    turns: [{ id: secretTurn, request: 'Hi', answer: { kind: 'text', text: 'Hello.' } }] }));
+  assert.deepEqual((await setTurnEdit(secret, secretTurn, { text: 'Hey.' }, 10)).feedback, { edited: { text: 'Hey.', at: 10 }, excludedFromTuning: true });
+
+  // An archive restore keeps a valid edit and drops a malformed one.
+  const restored = crypto.randomUUID(), ticket = crypto.randomUUID(), receipt = crypto.randomUUID();
+  const [one, two, three] = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()];
+  await actor.workspaceRestore('begin', ticket, receipt, '{}');
+  await actor.workspaceRestore('commit', ticket, receipt, JSON.stringify({ ['task:' + restored]: { id: restored, kind: 'conversation', recipeKind: 'general', request: 'Hi', turns: [
+    { id: one, request: 'Hi', answer: { kind: 'text', text: 'Hello.' }, feedback: { edited: { text: 'Hi there.', at: 5, note: 'extra' } } },
+    { id: two, request: 'Hi', answer: { kind: 'text', text: 'Hello.' }, feedback: { rating: 'good', at: 6, edited: { text: 'bad\u0002', at: 6 } } },
+    { id: three, request: 'Hi', answer: { kind: 'text', text: 'Hello.' }, feedback: { edited: { text: 'x'.repeat(EDIT_CHARS + 1), at: 7 } } }] } }));
+  const turnsAfter = JSON.parse(await actor.read())['task:' + restored].turns;
+  assert.deepEqual(turnsAfter[0].feedback, { edited: { text: 'Hi there.', at: 5 } });
+  assert.deepEqual(turnsAfter[1].feedback, { rating: 'good', at: 6 }, 'a malformed edit is dropped, the rating kept');
+  assert.equal(Object.hasOwn(turnsAfter[2], 'feedback'), false);
+
+  // The HTTP route.
+  const request = body => Readable.from([Buffer.from(body)]);
+  const path = `/api/conversations/${chatId}/turns/${reply}/edit`;
+  assert.equal(await feedbackRoute('GET', path, request('')), null);
+  assert.deepEqual(await feedbackRoute('POST', path, request('{"text":')), { status: 400, body: { error: 'The request body is not valid JSON.' } });
+  assert.equal((await feedbackRoute('POST', path, request(JSON.stringify({ text: 'x'.repeat(40000) })))).status, 400);
+  assert.equal((await feedbackRoute('POST', path, request(JSON.stringify({ text: '<b>bold</b>', extra: 1 })))).status, 400);
+  assert.equal((await feedbackRoute('POST', `/api/conversations/${chatId}/turns/${crypto.randomUUID()}/edit`, request('{"text":"x"}'))).status, 404);
+  answer = await feedbackRoute('POST', path, request(JSON.stringify({ text: '<b>Plain</b> text is stored as text.' })), 1000);
+  assert.equal(answer.status, 200);
+  assert.deepEqual(answer.body.edited, { text: '<b>Plain</b> text is stored as text.', at: 1000 });
+}
+console.log('edited replies ok');

@@ -191,6 +191,95 @@ test('feedback follows the companion capability, including when it arrives after
   assert.equal(chat.element.querySelector('.chat-feedback'), null);
 });
 
+test('Edit reply: the person rewrites a reply, sees their version marked Edited by you, and can restore the original', async t => {
+  const { window } = dom(t);
+  const posts = [];
+  let fail = false;
+  const api = {
+    get: async () => ({ tasks: [], jobs: [] }),
+    post: async (url, body) => {
+      posts.push({ url, body });
+      if (fail) throw new Error('The companion could not save this.');
+      const edited = body.text ? { text: body.text, at: 1 } : null;
+      return { turnId: TURN, edited, feedback: edited ? { edited } : null };
+    },
+  };
+  let supported = false;
+  const chat = conversationWorkspace(api, { canChat: () => true, canEditReplies: () => supported });
+  document.body.append(chat.element);
+  const root = chat.element;
+  const record = { id: CHAT, kind: 'conversation', recipeKind: 'general', request: 'Plan', model: { id: 'local' },
+    turns: [{ id: TURN, request: 'Plan a day', answer: { kind: 'text', text: 'Morning: museum.' } }] };
+  chat.open(record);
+  const edit = root.querySelector('.chat-edit');
+  assert.equal(edit.hidden, true, 'no Edit before the companion reports it');
+  supported = true; chat.refreshCapabilities();
+  assert.equal(edit.hidden, false);
+  assert.equal(edit.textContent, 'Edit');
+  assert.equal(edit.getAttribute('aria-label'), 'Edit reply');
+  const answer = root.querySelector('.chat-answer');
+  const note = root.querySelector('.chat-actions .chat-actions-note');
+  assert.equal(root.querySelector('.chat-edited'), null, 'no edited note before an edit');
+  const submit = form => form.dispatchEvent(new window.Event('submit', { cancelable: true }));
+  // Open the editor: it holds the reply as text; an empty version is not sent.
+  edit.click();
+  let form = root.querySelector('.chat-edit-form');
+  const field = form.querySelector('textarea');
+  assert.equal(field.value, 'Morning: museum.');
+  assert.equal(answer.hidden, true);
+  field.value = '   ';
+  submit(form); await flush();
+  assert.equal(posts.length, 0, 'an empty version is not sent');
+  assert.match(note.textContent, /Write your version/);
+  // Save: the chat shows their version, as text, marked Edited by you.
+  field.value = 'Morning: the <b>science</b> museum.\r\nLunch nearby.';
+  submit(form); await flush();
+  assert.deepEqual(posts.at(-1), { url: `/api/conversations/${CHAT}/turns/${TURN}/edit`, body: { text: 'Morning: the <b>science</b> museum.\nLunch nearby.' } });
+  assert.equal(root.querySelector('.chat-edit-form'), null, 'the editor closes after saving');
+  assert.equal(answer.hidden, false);
+  assert.equal(answer.textContent, 'Morning: the <b>science</b> museum.\nLunch nearby.');
+  assert.equal(answer.querySelector('b'), null, 'their version is shown as text');
+  const marker = root.querySelector('.chat-edited');
+  assert.ok(marker && answer.nextElementSibling === marker, 'the note follows their version');
+  assert.match(marker.textContent, /Edited by you/);
+  assert.equal(marker.querySelector('summary').textContent, 'Show original');
+  assert.equal(marker.querySelector('.chat-original').textContent, 'Morning: museum.');
+  assert.equal(note.textContent, 'Saved your version on this Mac.');
+  // Copy copies what is shown.
+  let copied = null;
+  document.execCommand = command => { copied = command === 'copy' ? document.querySelector('textarea.sr-only')?.value : null; return true; };
+  button(root.querySelector('.chat-actions'), 'Copy').click(); await flush();
+  assert.equal(copied, 'Morning: the <b>science</b> museum.\nLunch nearby.');
+  // A failed save keeps the editor open with the error; Cancel leaves the reply as it was.
+  fail = true;
+  edit.click();
+  form = root.querySelector('.chat-edit-form');
+  assert.equal(form.querySelector('textarea').value, 'Morning: the <b>science</b> museum.\nLunch nearby.', 'editing again starts from their version');
+  form.querySelector('textarea').value = 'Something else';
+  submit(form); await flush();
+  assert.ok(root.querySelector('.chat-edit-form'), 'a failed save keeps the editor');
+  assert.equal(note.textContent, 'The companion could not save this.');
+  button(form, 'Cancel').click();
+  assert.equal(root.querySelector('.chat-edit-form'), null);
+  assert.equal(answer.textContent, 'Morning: the <b>science</b> museum.\nLunch nearby.');
+  fail = false;
+  // Restore original.
+  button(marker, 'Restore original').click(); await flush();
+  assert.deepEqual(posts.at(-1).body, { text: null });
+  assert.equal(answer.textContent, 'Morning: museum.');
+  assert.equal(root.querySelector('.chat-edited'), null);
+  assert.equal(note.textContent, 'Restored the original reply.');
+  // A saved edit is shown when the chat is reopened.
+  const TURN2 = '9c3e1d2a-7b6f-4e5d-8a9b-0c1d2e3f4a5b';
+  chat.open({ ...record, turns: [{ ...record.turns[0], id: TURN2, feedback: { edited: { text: 'Saved version', at: 1 } } }] });
+  assert.equal(root.querySelector('.chat-answer').textContent, 'Saved version');
+  assert.ok(root.querySelector('.chat-edited'));
+  // A saved writing style is not a reply to edit.
+  const TURN3 = '1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d';
+  chat.open({ ...record, turns: [{ id: TURN3, request: 'Save my style', action: 'save-style', answer: { kind: 'text', text: 'Short.' } }] });
+  assert.equal(root.querySelector('.chat-edit'), null);
+});
+
 test('copyToClipboard prefers the async clipboard and reports when neither path works', async t => {
   const { document } = dom(t);
   const original = Object.getOwnPropertyDescriptor(globalThis, 'navigator');

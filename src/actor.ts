@@ -13,19 +13,47 @@ function withoutFeedback(record: any): any {
   }) };
 }
 
-// A restored rating keeps only its rating and time; the tuning exclusion is
-// worked out again from the restored chat, never taken from the archive.
-// Malformed ratings are dropped.
+// A restored rating keeps only its rating and time, and a restored edited
+// reply only its text and time (validated like a new edit); the tuning
+// exclusion is worked out again from the restored chat, never taken from the
+// archive. Malformed ratings and edits are dropped.
 function archivedFeedback(record: any): any {
   if (record?.kind !== 'conversation' || !Array.isArray(record.turns)) return record;
   const chatExcluded = record.useModelMemory === false || Boolean(record.personalProfile);
   return { ...record, turns: record.turns.map((turn: any) => {
     if (!turn || typeof turn !== 'object' || !('feedback' in turn)) return turn;
     const { feedback, ...rest } = turn;
-    if (!feedback || !['good', 'needs-work'].includes(feedback.rating) || !Number.isFinite(feedback.at)) return rest;
+    const rated = feedback && ['good', 'needs-work'].includes(feedback.rating) && Number.isFinite(feedback.at);
+    const edited = editableTurn(record, turn) ? validEdit(feedback?.edited, turn.answer.text) : null;
+    if (!rated && !edited) return rest;
     const excluded = chatExcluded || turn.privateTurn === true;
-    return { ...rest, feedback: { rating: feedback.rating, at: feedback.at, ...(excluded ? { excludedFromTuning: true } : {}) } };
+    return { ...rest, feedback: { ...(rated ? { rating: feedback.rating, at: feedback.at } : {}), ...(edited ? { edited } : {}),
+      ...(excluded ? { excludedFromTuning: true } : {}) } };
   }) };
+}
+
+// An edited reply (the person's own rewrite of a model reply). Plain text
+// only: no control characters but newlines and tabs, at most EDIT_CHARS.
+// Only text replies in general chats can be edited, not a saved style or
+// a tuning step.
+const EDIT_CHARS = 8000;
+function editableTurn(task: any, turn: any): boolean {
+  return task?.recipeKind === 'general' && turn?.answer?.kind === 'text' && typeof turn.answer.text === 'string' &&
+    typeof turn.request === 'string' && !['save-style', 'tune', 'restore-base'].includes(turn.action);
+}
+function validEdit(value: any, original: string): { text: string, at: number } | null {
+  if (!value || typeof value !== 'object' || typeof value.text !== 'string' || !Number.isFinite(value.at)) return null;
+  const text = value.text.replace(/\r\n?/g, '\n').trim();
+  if (!text || text.length > EDIT_CHARS || /[\u0000-\u0008\u000b-\u001f\u007f]/.test(text) || text === String(original).trim()) return null;
+  return { text, at: value.at };
+}
+// The feedback object after a change: rating and edit are independent; the
+// exclusion is recomputed; nothing left means no feedback at all.
+function settledFeedback(task: any, turn: any, feedback: any): any {
+  const { excludedFromTuning: _old, ...rest } = feedback ?? {};
+  if (!rest.rating && !rest.edited) return null;
+  const excluded = task.useModelMemory === false || turn.privateTurn === true || Boolean(task.personalProfile);
+  return { ...rest, ...(excluded ? { excludedFromTuning: true } : {}) };
 }
 
 // Pins and summaries belong to chatPins and chatSummary alone (redesign
@@ -86,30 +114,53 @@ export class Project extends Actor {
     return this.state;
   }
   // Good / Needs work on one saved reply, in one persisted assignment. The same
-  // rating again is a no-op (it keeps its first time); null clears it.
+  // rating again is a no-op (it keeps its first time); null clears it. An
+  // input with `edited` instead sets ({text, at}) or clears (null) the
+  // person's rewrite of the reply; a rating and an edit are kept apart, so
+  // changing one never drops the other. Saving the original text clears it.
   async turnFeedback(id: string, turnId: string, input: string): Promise<string> {
     const records = JSON.parse(this.state), key = 'task:' + id, task = records[key];
-    const { rating, at } = JSON.parse(input);
-    if (!['good', 'needs-work', null].includes(rating) || (rating !== null && !Number.isFinite(at)))
+    const parsed = JSON.parse(input);
+    const editing = parsed && typeof parsed === 'object' && Object.hasOwn(parsed, 'edited');
+    const { rating, at } = parsed ?? {};
+    if (!editing && (!['good', 'needs-work', null].includes(rating) || (rating !== null && !Number.isFinite(at))))
+      throw Error('Invalid feedback.');
+    if (editing && parsed.edited !== null && (typeof parsed.edited?.text !== 'string' || !Number.isFinite(parsed.edited?.at)))
       throw Error('Invalid feedback.');
     if (records['forgottenChat:' + id] || task?.kind !== 'conversation') throw Error('Conversation not found.');
     const index = (task.turns ?? []).findIndex((turn: any) => turn?.id === turnId);
     if (index < 0) throw Error('Message not found.');
     const turn = task.turns[index];
-    if (rating === null) {
-      if (!turn.feedback) return 'null';
-      const { feedback: _cleared, ...rest } = turn;
-      task.turns[index] = rest;
+    let next: any;
+    if (editing) {
+      if (!editableTurn(task, turn)) throw Error('Only a text reply in a chat can be edited.');
+      const { edited: _previous, ...rest } = turn.feedback ?? {};
+      if (parsed.edited === null || parsed.edited.text.replace(/\r\n?/g, '\n').trim() === turn.answer.text.trim()) {
+        if (!turn.feedback?.edited) return JSON.stringify(turn.feedback ?? null);
+        next = rest;
+      } else {
+        const edited = validEdit(parsed.edited, turn.answer.text);
+        if (!edited) throw Error('Invalid edited reply.');
+        // The same text again keeps its first time.
+        if (turn.feedback?.edited?.text === edited.text) return JSON.stringify(turn.feedback);
+        next = { ...rest, edited };
+      }
+    } else if (rating === null) {
+      if (!turn.feedback?.rating) return JSON.stringify(turn.feedback ?? null);
+      const { rating: _rating, at: _at, ...rest } = turn.feedback;
+      next = rest;
     } else if (turn.feedback?.rating === rating) {
       return JSON.stringify(turn.feedback);
     } else {
       // Private chats and private turns never feed tuning (redesign phase 6);
       // the mark is stored with the rating so later readers need not re-derive it.
-      const excluded = task.useModelMemory === false || turn.privateTurn === true || Boolean(task.personalProfile);
-      task.turns[index] = { ...turn, feedback: { rating, at, ...(excluded ? { excludedFromTuning: true } : {}) } };
+      next = { ...turn.feedback, rating, at };
     }
+    const feedback = settledFeedback(task, turn, next);
+    if (feedback) task.turns[index] = { ...turn, feedback };
+    else { const { feedback: _cleared, ...rest } = turn; task.turns[index] = rest; }
     this.state = JSON.stringify(records);
-    return JSON.stringify(task.turns[index].feedback ?? null);
+    return JSON.stringify(feedback);
   }
   // A restore publishes every record and its receipt in one persisted assignment.
   // Clearing the ticket also fences a delayed commit after rollback or restart.

@@ -29,7 +29,7 @@ const memoryStore = () => { const data = new Map(); return { getItem: key => dat
 
 const status = (overrides = {}) => ({
   modelId: MODEL, supported: true, state: 'up-to-date', label: 'Up to date · v3 (better than v2 on 7 of 9 checks)', reason: 'Up to date',
-  examples: 24, newExamples: 2, minExamples: 10, minNewExamples: 8, sources: { good: 18, corrected: 4, pinned: 2 },
+  examples: 24, newExamples: 2, minExamples: 10, minNewExamples: 8, sources: { edited: 3, good: 15, corrected: 4, pinned: 2 },
   current: { number: 3, label: 'v3', score: { right: 7, previousRight: 5, total: 9 }, createdAt: NOW - 86400000 },
   versions: [
     { number: 3, label: 'v3', status: 'current', createdAt: NOW - 86400000, exampleCount: 24, score: { right: 7, previousRight: 5, total: 9 }, previousNumber: 2, canUse: false },
@@ -90,7 +90,7 @@ test('model page: quiet status line, versions with scores, Use this version, Pau
   const section = page.element.querySelector('.model-page-improvement');
   assert.equal(section.hidden, false);
   assert.equal(section.querySelector('.improvement-line').textContent, 'Up to date · v3 (better than v2 on 7 of 9 checks)');
-  assert.equal(section.querySelector('.improvement-examples').textContent, 'Learning from 24 examples · 18 marked Good · 4 corrected · 2 pinned');
+  assert.equal(section.querySelector('.improvement-examples').textContent, 'Learning from 24 examples · 3 edited by you · 15 marked Good · 4 corrected · 2 pinned');
   const rows = [...section.querySelectorAll('.improvement-versions li')];
   assert.deepEqual(rows.map(row => row.dataset.status), ['current', 'kept', 'kept']);
   assert.match(rows[0].textContent, /v3Current.*7 of 9 checks right \(v2 had 5\)/);
@@ -136,6 +136,7 @@ test('model page: unsupported models show only the reason; without the feature n
   assert.equal(plain.calls.some(call => call[1].endsWith('/improvement')), false);
   assert.equal(page.element.querySelector('.model-page-improvement').hidden, true);
   assert.equal(examplesText({ examples: 1, sources: {} }), 'Learning from 1 example');
+  assert.equal(examplesText({ examples: 2, sources: { edited: 2, good: 0 } }), 'Learning from 2 examples · 2 edited by you', 'a status from an older companion without edits still reads');
 });
 
 test('chat notice: once per version, What changed shows the measured checks, Go back uses the previous version', async t => {

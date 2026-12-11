@@ -93,6 +93,49 @@ test('examples: Good replies, corrections and pins; never private chats, private
   for (const example of examples) assert.ok(example.chatId && example.turnId && example.id.length === 32, 'provenance kept');
 });
 
+test('examples: an edited reply teaches the rewrite, takes precedence for its turn and counts as its own source', () => {
+  const edited = chat(0);
+  const edit = (text, at = 50) => ({ edited: { text, at } });
+  edited.turns = [
+    // Edited and marked Good: one example, the rewrite.
+    { id: id(), at: 1, request: 'Draft the agenda', answer: { kind: 'text', text: 'Model agenda' }, feedback: { rating: 'good', at: 5, ...edit('My agenda', 60) } },
+    // Edited after Needs work: the rewrite, and no correction for the same request.
+    { id: id(), at: 2, request: 'Write the intro', answer: { kind: 'text', text: 'Weak intro' }, feedback: { rating: 'needs-work', at: 6, ...edit('My intro') } },
+    { id: id(), at: 3, request: 'Try again', answer: { kind: 'text', text: 'Better intro' }, feedback: { rating: 'good', at: 7 } },
+    // Edited and pinned: the pin of the model's text is not used.
+    { id: id(), at: 4, request: 'List the steps', answer: { kind: 'text', text: 'Model steps' }, feedback: edit('My steps') },
+    // A correction whose follow-up the person rewrote teaches their text.
+    { id: id(), at: 5, request: 'Summarize it', answer: { kind: 'text', text: 'Too long' }, feedback: { rating: 'needs-work', at: 8 } },
+    { id: id(), at: 6, request: 'Shorter', answer: { kind: 'text', text: 'Short-ish' }, feedback: { rating: 'good', at: 9, ...edit('Short') } },
+    // Exclusions still hold for edits.
+    { id: id(), at: 7, request: 'Secret', answer: { kind: 'text', text: 'x' }, privateTurn: true, feedback: edit('Private edit') },
+    { id: id(), at: 8, request: 'Excluded', answer: { kind: 'text', text: 'x' }, feedback: { ...edit('Excluded edit'), excludedFromTuning: true } },
+    { id: id(), at: 9, request: 'Save my style', action: 'save-style', answer: { kind: 'text', text: 'x' }, feedback: edit('Style edit') },
+    { id: id(), at: 10, request: 'Blank', answer: { kind: 'text', text: 'Kept' }, feedback: { rating: 'good', at: 10, edited: { text: '   ', at: 1 } } },
+  ];
+  edited.pins = [{ id: id(), text: 'Model steps', source: { role: 'assistant', turnId: edited.turns[3].id } }];
+  const privateChat = chat(0, { useModelMemory: false });
+  privateChat.turns = [{ id: id(), at: 1, request: 'Hidden', answer: { kind: 'text', text: 'x' }, feedback: edit('Hidden edit') }];
+  const { records, model } = world({ good: 0, extraChats: [edited, privateChat] });
+  const examples = collectExamples(records, model.chatIds);
+  const pairs = examples.map(example => [example.source, example.request, example.response]);
+  assert.deepEqual(pairs.filter(([source]) => source === 'edited').map(([, request, response]) => [request, response]).sort(),
+    [['Draft the agenda', 'My agenda'], ['List the steps', 'My steps'], ['Shorter', 'Short'], ['Write the intro', 'My intro']].sort());
+  for (const hidden of ['Model agenda', 'Weak intro', 'Model steps', 'Short-ish', 'Private edit', 'Excluded edit', 'Style edit', 'Hidden edit'])
+    assert.equal(pairs.some(([, , response]) => response === hidden), false, hidden + ' is never an example');
+  assert.equal(pairs.filter(([, request]) => request === 'Write the intro').length, 1, 'one example per request: the edit wins over the correction');
+  assert.equal(pairs.filter(([, request]) => request === 'Draft the agenda').length, 1, 'the edit wins over Good');
+  assert.deepEqual(pairs.find(([source]) => source === 'corrected'), ['corrected', 'Summarize it', 'Short'], 'a rewritten correction teaches the rewrite');
+  assert.deepEqual(pairs.find(([, request]) => request === 'Blank'), ['good', 'Blank', 'Kept'], 'an empty edit is ignored');
+  assert.equal(examples.find(example => example.response === 'My agenda').at, 60, 'an edit is dated when it was made');
+  const counts = improvementStatus({ records, model, machine: idleMachine, now: NOW }).sources;
+  assert.deepEqual(counts, { edited: 4, good: 2, corrected: 1, pinned: 0 });
+  // A changed rewrite is a new example (so a finished run's examples are not reused).
+  const before = new Set(examples.map(example => example.id));
+  edited.turns[0].feedback.edited = { text: 'My agenda, revised', at: 70 };
+  assert.equal(collectExamples(records, model.chatIds).filter(example => !before.has(example.id)).length, 1);
+});
+
 test('split keeps held-out examples apart from training and always adds the fixed checks', () => {
   const { records, model } = world({ good: 20 });
   const examples = collectExamples(records, model.chatIds);

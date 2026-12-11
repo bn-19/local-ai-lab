@@ -271,6 +271,7 @@ const chatIcons = {
   more: () => icon(['M5 8.7a1.3 1.3 0 1 1 0 2.6a1.3 1.3 0 1 1 0-2.6z', 'M10 8.7a1.3 1.3 0 1 1 0 2.6a1.3 1.3 0 1 1 0-2.6z', 'M15 8.7a1.3 1.3 0 1 1 0 2.6a1.3 1.3 0 1 1 0-2.6z'], { fill: true }),
   close: () => icon(['M5.5 5.5l9 9M14.5 5.5l-9 9']),
   check: () => icon(['M4.5 10.5l3.5 3.5 7.5-8']),
+  edit: () => icon(['M12.8 4.2l3 3-8.3 8.3-3.6.6.6-3.6z', 'M11.2 5.8l3 3']),
   file: () => icon(['M11.5 3.5H6.3c-.7 0-1.3.6-1.3 1.3v10.4c0 .7.6 1.3 1.3 1.3h7.4c.7 0 1.3-.6 1.3-1.3V7z', 'M11.5 3.5V7H15', 'M7.5 10.5h5M7.5 13h3.5']),
 };
 // A repeatable reporting job: the request explicitly asks for something to
@@ -377,6 +378,9 @@ export function conversationWorkspace(
     canPlanTrip = () => false,
     canPlanTasks = () => false,
     canGiveFeedback = () => false,
+    // Edited replies (features.editedReplies): the person rewrites a reply,
+    // the chat shows their version and background improvement learns from it.
+    canEditReplies = () => false,
     chatSetupOffer = () => null,
     personalChats = () => false,
     onChatSelected = () => {},
@@ -729,7 +733,7 @@ export function conversationWorkspace(
   // first file input a script or assistive tool finds here (the drawer holds
   // others). Its change event, from a click or set in code, makes the chip.
   const element = el('section', {class:'conversation-workspace', 'data-new':'true'}, file, content, dock, starters, dropOverlay);
-  const drafts = new Map(), submissions = new Map(), ratings = new Map();
+  const drafts = new Map(), submissions = new Map(), ratings = new Map(), edits = new Map();
   let workspaceEpoch = 0;
   let id,
     task,
@@ -1033,6 +1037,8 @@ export function conversationWorkspace(
     send.setAttribute('aria-label', sendLabel.textContent);
     const feedback = canGiveFeedback();
     for (const node of turns.querySelectorAll('.chat-feedback')) if (node.hidden === feedback) node.hidden = !feedback;
+    const editing = canEditReplies();
+    for (const node of turns.querySelectorAll('.chat-edit')) if (node.hidden === editing) node.hidden = !editing;
     renderTail(working);
   }
   function reset() {
@@ -1069,8 +1075,16 @@ export function conversationWorkspace(
     controls();
     fit();
   }
+  // The person's own version of a reply: one saved this session (null when
+  // they restored the original) or the saved record's.
+  const editedOf = turn => {
+    const text = edits.has(turn.id) ? edits.get(turn.id) : turn.feedback?.edited?.text;
+    return typeof text === 'string' && text.trim() ? text : null;
+  };
+  const shownText = turn => editedOf(turn) ?? turn.answer?.text;
   function copyText(turn, body) {
     const answer = turn.answer || {};
+    if (editedOf(turn)) return editedOf(turn);
     if (answer.kind === 'research' && answer.claims?.length) return answer.claims.map(claim => claim.text).join('\n');
     if (typeof answer.text === 'string' && answer.text.trim()) return answer.text;
     return (body.innerText || body.textContent || '').trim();
@@ -1086,13 +1100,82 @@ export function conversationWorkspace(
       const selection = globalThis.getSelection?.();
       const picked = selection && !selection.isCollapsed && container.contains(selection.anchorNode) && container.contains(selection.focusNode)
         ? String(selection).trim() : '';
-      const text = picked || (role === 'user' ? turn.request : turn.answer?.text);
+      const text = picked || (role === 'user' ? turn.request : shownText(turn));
       button.disabled = true;
       try {
         if (task?.id !== record.id) return;
         note.textContent = await contextPanel.pin(text, { turnId: turn.id, role });
       } finally { button.disabled = false; }
     });
+    return button;
+  }
+  // Edit reply: the person rewrites a text reply in a chat. Their version is
+  // shown in place of the reply, marked "Edited by you", with the original
+  // a click away and a way to restore it. Saved on this Mac as plain text.
+  const EDIT_CHARS = 8000;
+  const editableReply = (record, turn) => record.recipeKind === 'general' && turn.answer?.kind === 'text' &&
+    typeof turn.answer.text === 'string' && !['save-style', 'tune', 'restore-base'].includes(turn.action) &&
+    uuidPattern.test(String(record.id)) && uuidPattern.test(String(turn.id));
+  function editControl(record, turn, answerElement, note) {
+    const button = el('button', { type: 'button', class: 'chat-action chat-edit', 'aria-label': 'Edit reply', hidden: !canEditReplies() }, chatIcons.edit(), el('span', {}, 'Edit'));
+    const original = el('p', { class: 'chat-original' }, turn.answer.text);
+    const restore = el('button', { type: 'button', class: 'text-button chat-edit-restore' }, 'Restore original');
+    // The note is in the reply only while it shows the person's version.
+    const marker = el('div', { class: 'chat-edited' }, el('small', { class: 'muted' }, 'Edited by you'),
+      el('details', { class: 'chat-original-details' }, el('summary', {}, 'Show original'), original, restore));
+    let form = null, saving = false;
+    const render = () => {
+      const edited = editedOf(turn);
+      answerElement.textContent = edited ?? turn.answer.text;
+      if (!edited) marker.remove();
+      else if (!marker.parentNode && !form) answerElement.after(marker);
+    };
+    const close = () => { form?.remove(); form = null; answerElement.hidden = false; button.disabled = false; render(); };
+    const save = async (text, status) => {
+      if (saving) return false;
+      saving = true; note.textContent = '';
+      try {
+        const saved = await api.post('/api/conversations/' + record.id + '/turns/' + turn.id + '/edit', { text });
+        edits.set(turn.id, typeof saved?.edited?.text === 'string' ? saved.edited.text : null);
+        render();
+        note.textContent = status(editedOf(turn));
+        return true;
+      } catch (error) {
+        note.textContent = error.message;
+        return false;
+      } finally { saving = false; }
+    };
+    button.addEventListener('click', () => {
+      if (form || !canEditReplies()) { form?.querySelector('textarea')?.focus(); return; }
+      const field = el('textarea', { class: 'chat-edit-text', 'aria-label': 'Your version of this reply', maxlength: String(EDIT_CHARS), rows: '6' });
+      field.value = shownText(turn);
+      const saveButton = el('button', { type: 'submit' }, 'Save');
+      const cancel = el('button', { type: 'button', class: 'secondary' }, 'Cancel');
+      form = el('form', { class: 'chat-edit-form', 'aria-label': 'Edit reply' }, field,
+        el('small', { class: 'muted chat-edit-hint' }, 'Saved on this Mac. When background improvement is on, a model made from this chat learns from your version. Private chats and messages are never used.'),
+        el('div', { class: 'chat-edit-buttons' }, saveButton, cancel));
+      form.addEventListener('submit', async event => {
+        event.preventDefault();
+        const text = field.value.replace(/\r\n?/g, '\n').trim();
+        if (!text) { note.textContent = 'Write your version, or choose Restore original.'; field.focus(); return; }
+        if (text.length > EDIT_CHARS) { note.textContent = `Keep your version under ${EDIT_CHARS} characters.`; field.focus(); return; }
+        saveButton.disabled = cancel.disabled = true;
+        const done = await save(text, edited => edited ? 'Saved your version on this Mac.' : 'Kept the original reply.');
+        saveButton.disabled = cancel.disabled = false;
+        if (done) { close(); button.focus(); }
+      });
+      cancel.addEventListener('click', () => { close(); button.focus(); });
+      form.addEventListener('keydown', event => { if (event.key === 'Escape') { event.preventDefault(); close(); button.focus(); } });
+      answerElement.hidden = true; marker.remove(); button.disabled = true;
+      answerElement.after(form);
+      field.focus();
+    });
+    restore.addEventListener('click', async () => {
+      restore.disabled = true;
+      if (await save(null, () => 'Restored the original reply.')) close();
+      restore.disabled = false;
+    });
+    render();
     return button;
   }
   function actionRow(record, turn, body, answerElement, image) {
@@ -1120,6 +1203,7 @@ export function conversationWorkspace(
       // The plain copy fallback is already the Copy action.
       if (share && share.textContent !== 'Copy answer') { share.classList.add('chat-action'); row.append(share); }
     }
+    if (answerElement && editableReply(record, turn)) row.append(editControl(record, turn, answerElement, note));
     // Feedback controls are built for every saved reply and shown only while
     // the companion supports them: capabilities can arrive after the draw.
     if (uuidPattern.test(String(record.id)) && uuidPattern.test(String(turn.id))) {
@@ -1211,7 +1295,7 @@ export function conversationWorkspace(
           ] });
           body.append(card ? card.element : el('p', { class: 'chat-answer' }, turn.answer.text));
         } else {
-          answer = el('p', { class: 'chat-answer' }, turn.answer.text);
+          answer = el('p', { class: 'chat-answer' }, shownText(turn));
           body.append(answer);
         }
         if (turn.memorySources?.length) {
@@ -1238,7 +1322,7 @@ export function conversationWorkspace(
             for (const ref of sources) {
               const sourceTurn = record.turns.find(item => item.id === ref.turnId);
               if (!sourceTurn) continue;
-              for (const [label, text, range] of [['You', sourceTurn.request, ref.request], ['Local Lab', sourceTurn.answer.text, ref.response]]) {
+              for (const [label, text, range] of [['You', sourceTurn.request, ref.request], ['Local Lab', shownText(sourceTurn), ref.response]]) {
                 if (range?.[1]) contextDetails.append(el('strong', {}, label), el('p', { class: 'context-excerpt' }, excerptText(text, range)));
               }
             }
@@ -1321,10 +1405,14 @@ export function conversationWorkspace(
       button.textContent = 'Use guide · ' + record.writingStyle.text.slice(0,80);
     }
     for (const [guideId, button] of guideButtons) if (!available.has(guideId)) { button.remove(); guideButtons.delete(guideId); }
-    // A saved rating that matches the snapshot no longer needs the local copy.
+    // A saved rating or edit that matches the snapshot no longer needs the local copy.
     for (const [turnId, rating] of ratings) {
       const saved = state.tasks?.flatMap(t => t.turns || []).find(turn => turn.id === turnId);
       if (saved && (saved.feedback?.rating ?? null) === rating) ratings.delete(turnId);
+    }
+    for (const [turnId, text] of edits) {
+      const saved = state.tasks?.flatMap(t => t.turns || []).find(turn => turn.id === turnId);
+      if (saved && (saved.feedback?.edited?.text ?? null) === text) edits.delete(turnId);
     }
     controls();
     if (!id) return;
@@ -1411,7 +1499,7 @@ export function conversationWorkspace(
   }
   function resetWorkspace() {
     workspaceEpoch++; profiles.reset(true); snapshot = undefined; backgroundSetup = undefined; parked = null;
-    drafts.clear(); submissions.clear(); ratings.clear();
+    drafts.clear(); submissions.clear(); ratings.clear(); edits.clear();
     onHistory({snapshot: undefined, current: null, submissions: [], reset: true});
     for (const button of guideButtons.values()) button.remove();
     guideButtons.clear(); reset();
