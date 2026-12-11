@@ -293,6 +293,11 @@ export class Project extends Actor {
     } else if (change.action === 'promote') {
       const attempt = attemptOf(change.attempt), version = change.version;
       if (!attempt || !version || !Number.isInteger(version.number) || version.number < 2) throw Error('Invalid improvement version.');
+      // The chats the candidate learned from: a chat deleted (or gone) since
+      // the run's last check means the candidate is never kept.
+      if (!Array.isArray(change.sourceChatIds) || !change.sourceChatIds.length || change.sourceChatIds.length > 1000) throw Error('Invalid improvement sources.');
+      if (change.sourceChatIds.some((chatId: any) => typeof chatId !== 'string' || !chatId || records['forgottenChat:' + chatId] || records['task:' + chatId]?.kind !== 'conversation'))
+        return JSON.stringify({ conflict: 'sources', record: { ...record, release: { items, done } } });
       if (record.current !== change.startVersion) return JSON.stringify({ conflict: true, record: { ...record, release: { items, done } } });
       if (record.versions.some((item: any) => item?.number === version.number || (item?.jobId && item.jobId === version.jobId)))
         return JSON.stringify({ duplicate: true, record: { ...record, release: { items, done } } });

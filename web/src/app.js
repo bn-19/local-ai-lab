@@ -16,9 +16,13 @@ import { modelPage, formatBytes } from './model-page.js';
 import { personalisationPanel, modelSuggestion, suggestionCard, personalStarters, landingBanner } from './memory.js';
 import { improvementNotice, improvementSettingsPanel } from './improvement.js';
 import { welcomePanel, shouldShowWelcome, welcomeDismissed, dismissWelcome, WELCOME_GREETING } from './welcome.js';
-import { offlineBanner } from './states.js';
+import { offlineBanner, reachabilityTracker } from './states.js';
 import { dataPanel } from './data-panel.js';
 const $ = id => document.getElementById(id);
+// Non-secret: only whether this tab was paired (the token itself is never stored).
+const WAS_PAIRED='local-lab-was-paired';
+function wasPaired(){try{return globalThis.sessionStorage?.getItem(WAS_PAIRED)==='1';}catch{return false;}}
+function rememberPaired(on){try{if(on)globalThis.sessionStorage?.setItem(WAS_PAIRED,'1');else globalThis.sessionStorage?.removeItem(WAS_PAIRED);}catch{/* the explanation is optional */}}
 const api = new LocalAPI();
 applyAppearance(readAppearance());
 let latestState = null, currentView = null;
@@ -262,6 +266,17 @@ function reloadHealthAfterSetup(state) {
 // A banner with the real error and Retry, the Mac chip says so, and the
 // composer keeps the draft but does not send. Polling keeps trying.
 let reachable = true;
+const polls = reachabilityTracker({ threshold: 2 });
+// The companion answered a poll with an error: say so once (the poll repeats
+// it every few seconds) and clear it when a poll succeeds.
+let pollError = '';
+function showPollError(message) {
+  const text = message ? 'Local Lab on your Mac reported an error: ' + message : '';
+  if (text === pollError) return;
+  if (!text && $('notice').textContent === pollError) hideNotice();
+  pollError = text;
+  if (text) notify(text, true);
+}
 const offline = offlineBanner({ onRetry: async () => { await api.get('/api/state'); setReachable(true); } });
 $('notice').after(offline.element);
 function setReachable(ok, error = '') {
@@ -427,12 +442,17 @@ function updateConnection() {
   $('create-button').disabled=busy;
   $('disconnect').disabled=!api.connected;
   $('retry-connection').disabled=!api.connected;
-  const offerDownload=!api.connected && !api.sameOrigin;
+  // The pairing token is kept in memory only (never in storage), so a reload
+  // disconnects. A non-secret session flag says this tab was paired, so the
+  // connect page explains reconnecting instead of offering the download.
+  const reconnecting=!api.connected && wasPaired();
+  const offerDownload=!api.connected && !api.sameOrigin && !reconnecting;
   $('mac-download').hidden=!offerDownload;
-  $('connect-local-note').hidden=api.connected || !api.sameOrigin;
-  $('connection-heading').textContent=offerDownload?'Get Local Lab for Mac':api.connected?'Connected to your Mac':'Connect to Local Lab on this Mac';
+  $('reconnect-note').hidden=!reconnecting;
+  $('connect-local-note').hidden=api.connected || !api.sameOrigin || reconnecting;
+  $('connection-heading').textContent=reconnecting?'Reconnect to your Mac':offerDownload?'Get Local Lab for Mac':api.connected?'Connected to your Mac':'Connect to Local Lab on this Mac';
   $('pair-options').hidden=api.connected;
-  if(!api.connected)$('pair-options').open=api.sameOrigin;
+  if(!api.connected)$('pair-options').open=api.sameOrigin||reconnecting;
   $('connection-actions').hidden=!api.connected;
   $('pair-form').hidden=api.connected;
   $('readiness').hidden=true;
@@ -459,6 +479,7 @@ async function pair(token) {
   const restored=await restoreAccount(api);
   if(restored)health.accounts={hasAccounts:true,account:restored.account};
   if(generation!==epoch)return;
+  rememberPaired(true);
   $('pair-token').value='';
   accounts.render(health.accounts);
   renderCompanionCompatibility();updateConnection(); renderRuntime();
@@ -732,7 +753,7 @@ function rememberProtectDismissed(){protectDismissedInMemory=true;try{globalThis
 observeLocalActivity(event => {
   if (event.type === 'account-locked') { disconnect(true); window.location.reload(); return; }
   if (event.type === 'state') {
-    setReachable(true);
+    polls.succeeded(); setReachable(true); showPollError('');
     conversation.observe(event.state);updateSaved(event.state);
     const hasReply = event.state.tasks?.some(task => task.kind === 'conversation' && task.turns?.some(turn => turn.answer));
     if(health?.accounts && !health.accounts.hasAccounts && hasReply && !document.getElementById('protect-chats') && !protectDismissed()) {
@@ -746,8 +767,14 @@ observeLocalActivity(event => {
     }
     showSuggestion(event.state);
   }
-  if (event.type === 'error') setReachable(false, event.error);
-  if (event.type === 'disconnected') { displayedChat = null; setReachable(true); updateSaved({}); }
+  if (event.type === 'error') {
+    // Offline only after two polls in a row got no answer; an HTTP error from
+    // the companion is shown as an error and Send stays available.
+    const verdict = polls.failed(event);
+    if (verdict.offline) { showPollError(''); setReachable(false, event.error); }
+    else if (!event.network) { setReachable(true); showPollError(verdict.error); }
+  }
+  if (event.type === 'disconnected') { displayedChat = null; polls.succeeded(); setReachable(true); showPollError(''); updateSaved({}); }
 });
 async function refreshSavedCount(){const generation=epoch;const state=await api.get('/api/state');if(generation===epoch)updateSaved(state);return state;}
 // Run on a new file: on the model page when it is open, otherwise as a chat card.
@@ -837,7 +864,9 @@ $('retry-connection').addEventListener('click',async()=>{
   try { health=await api.get('/api/health');updateConnection();renderRuntime();connectionMessage('Your local companion is reachable.'); }
   catch(error){ connectionMessage(error.message,true); }
 });
-$('disconnect').addEventListener('click',disconnect);
+// Disconnect on purpose: the connect page no longer offers to reconnect. A
+// reload (pagehide) keeps the flag, so the page explains pasting the token again.
+$('disconnect').addEventListener('click',event=>{disconnect(event);if(!api.connected){rememberPaired(false);updateConnection();}});
 window.addEventListener('pagehide',()=>{trends.dispose();disconnect();});
 updateConnection();
 if(!api.sameOrigin)view('connection');

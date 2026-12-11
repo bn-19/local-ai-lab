@@ -186,3 +186,25 @@ test('an empty + menu does not open, and Thinking does not pulse', async t => {
   assert.ok(thinking.length);
   assert.ok(thinking.every(line => !/infinite/.test(line)), 'no infinite animation on the thinking line');
 });
+
+test('an approval card click while offline keeps the card pending, says why and sends after the Mac is back', async t => {
+  const { window } = dom(t);
+  const api = setupApi();
+  const chat = conversationWorkspace(api, { canChat: () => true });
+  document.body.append(chat.element);
+  const root = chat.element, form = root.querySelector('form');
+  const prompt = root.querySelector('[aria-label="Your question"]');
+  prompt.value = 'Explain tides'; prompt.dispatchEvent(new window.Event('input'));
+  form.dispatchEvent(new window.Event('submit', { cancelable: true })); await flush();
+  const card = root.querySelector('.setup-card');
+  assert.equal(card.dataset.state, 'needs-model');
+  chat.setOffline('Your Mac isn’t responding.');
+  button(card, 'Download and continue').click(); await flush();
+  assert.equal(api.posts.length, 0, 'nothing is sent offline');
+  assert.equal(card.hidden, false, 'the card still waits');
+  assert.match(root.textContent, /nothing was sent/i, 'the click is answered with a message');
+  chat.setOffline('');
+  button(card, 'Download and continue').click(); await flush();
+  assert.equal(api.posts.length, 1, 'the same card works once the Mac answers');
+  assert.equal(api.posts[0].body.allowSetup, true);
+});

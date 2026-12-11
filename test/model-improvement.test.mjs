@@ -291,7 +291,9 @@ test('a chat deleted while a run trains: the candidate is discarded and its exam
   assert.equal(record.attempts.at(-1).outcome, 'discarded');
   assert.equal(record.attempts.at(-1).exampleIds, undefined);
   assert.ok(record.release.items.some(item => item.artifactId === 'adapter:deleted-chat'));
-  assert.equal(record.lastCompletedAt, undefined, 'it may try again soon with what is left');
+  // A discarded run trained in full: it counts toward the interval like any
+  // other finished run, so training does not restart a minute later.
+  assert.equal(record.lastCompletedAt, NOW, 'a discarded run counts toward the interval');
   // A turn no longer Good (rating cleared) also counts as gone.
   const again = world({ good: 12 }), db2 = await store(again.records);
   const changed = await runModelImprovement({ id: 'cleared', payload: { modelRecordId: again.model.id } }, new AbortController().signal, async () => {}, {
@@ -303,6 +305,88 @@ test('a chat deleted while a run trains: the candidate is discarded and its exam
     } });
   assert.equal(changed.promoted, false);
   assert.equal((await db2.read())[recordKey(again.model.id)].attempts.at(-1).outcome, 'discarded');
+  const gate = improvementGate({ records: await db2.read(), model: again.model, device: emptyDevice, machine: idleMachine, now: NOW + 60000 });
+  assert.equal(gate.code, 'too-soon', 'enough examples are left, but it is not queued again a minute later');
+});
+
+test('a chat deleted after the last check but before promote: the actor refuses and the candidate is discarded', async () => {
+  const other = chat(6);
+  const { records, model } = world({ good: 8, extraChats: [other] });
+  const db = await store(records);
+  const better = async (job, signal, progress, { data }) => ({ baseline: cases(data.final, data.final.map(item => item.critical)), adapted: { ...cases(data.final, data.final.map(() => true)), nonzeroLoRABParameters: 4 } });
+  // The chat is forgotten while earlier versions' artifacts are read, after
+  // every check in the run: only the actor's own check at promote sees it.
+  let reads = 0;
+  const read = async () => {
+    const all = await db.read();
+    reads++;
+    return all;
+  };
+  const change = async (modelId, value) => {
+    if (value.action === 'promote') {
+      assert.deepEqual([...value.sourceChatIds].sort(), [...model.chatIds].sort(), 'promote names the source chats');
+      await db.put('forgottenChat:' + other.id, true);
+    }
+    return db.change(modelId, value);
+  };
+  const answer = await runModelImprovement({ id: 'late-delete', payload: { modelRecordId: model.id } }, new AbortController().signal, async () => {}, {
+    read, change, model: () => model, now: () => NOW, runArtifact: async jobId => 'adapter:' + jobId, train: better,
+    bind: async () => ({ base, adapter: { path: '/x/late' } }) });
+  assert.ok(reads >= 3, 'sources are read again right before promote');
+  assert.equal(answer.promoted, false);
+  const record = (await db.read())[recordKey(model.id)];
+  assert.equal(record.current, 1, 'never promoted');
+  assert.equal(record.versions.length, 0);
+  assert.equal(record.attempts.at(-1).outcome, 'discarded');
+  assert.equal(record.attempts.at(-1).exampleIds, undefined, 'its examples are not marked used');
+  assert.ok(record.release.items.some(item => item.artifactId === 'adapter:late-delete'));
+  // The actor refuses a promote that names a missing chat or no sources at all.
+  const refused = await db.change(model.id, { action: 'promote', startVersion: 1, sourceChatIds: [other.id], version: { number: 2, jobId: 'x', status: 'kept', binding: { base } },
+    attempt: { at: NOW, jobId: 'x', outcome: 'promoted' } });
+  assert.equal(refused.conflict, 'sources');
+  await assert.rejects(db.change(model.id, { action: 'promote', startVersion: 1, version: { number: 2, jobId: 'y' }, attempt: { at: NOW, jobId: 'y', outcome: 'promoted' } }), /Invalid improvement sources/);
+});
+
+test('account memory turned off while a run trains: the policy is read again and the run is discarded', async () => {
+  const personal = chat(12, { personalChat: true });
+  const { records, model } = world({ good: 0, extraChats: [personal] });
+  const db = await store(records);
+  let policy = { personal: true, allowed: true };
+  const answer = await runModelImprovement({ id: 'memory-off', payload: { modelRecordId: model.id } }, new AbortController().signal, async () => {}, {
+    read: db.read, change: db.change, model: () => model, now: () => NOW, runArtifact: async jobId => 'adapter:' + jobId,
+    policy, currentPolicy: async () => policy,
+    bind: async () => { throw Error('never bound'); },
+    train: async (job, signal, progress, { data }) => {
+      policy = { personal: true, allowed: false };
+      return { baseline: cases(data.final, data.final.map(item => item.critical)), adapted: { ...cases(data.final, data.final.map(() => true)), nonzeroLoRABParameters: 4 } };
+    } });
+  assert.equal(answer.promoted, false);
+  const record = (await db.read())[recordKey(model.id)];
+  assert.equal(record.current, 1);
+  assert.equal(record.attempts.at(-1).outcome, 'discarded');
+  // The companion wires the live account policy into each run.
+  const runtime = await readFile(new URL('../lib/improvement-runtime.mjs', import.meta.url), 'utf8');
+  assert.match(runtime, /currentPolicy: memoryPolicy/);
+});
+
+test('a stop that lands after bind, right before promote, keeps the current version', async () => {
+  const { records, model } = world({ good: 12 });
+  const db = await store(records);
+  const controller = new AbortController();
+  const better = async (job, signal, progress, { data }) => ({ baseline: cases(data.final, data.final.map(item => item.critical)), adapted: { ...cases(data.final, data.final.map(() => true)), nonzeroLoRABParameters: 4 } });
+  const promotes = [];
+  let bound = false;
+  await assert.rejects(runModelImprovement({ id: 'late-stop', payload: { modelRecordId: model.id } }, controller.signal, async () => {}, {
+    model: () => model, now: () => NOW, train: better, runArtifact: async jobId => 'adapter:' + jobId,
+    bind: async () => { bound = true; return { base, adapter: { path: '/x/s' } }; },
+    // A forget, rating change or memory-off stop arriving during the last read.
+    read: async () => { const all = await db.read(); if (bound) controller.abort(); return all; },
+    change: async (modelId, value) => { if (value.action === 'promote') promotes.push(value); return db.change(modelId, value); },
+  }));
+  assert.equal(promotes.length, 0, 'never promoted after the stop');
+  const record = (await db.read())[recordKey(model.id)];
+  assert.equal(record.current, 1);
+  assert.equal(record.attempts.at(-1).outcome, 'stopped');
 });
 
 test('stopping runs for a chat matches only the models that chat belongs to', () => {
@@ -556,4 +640,10 @@ test('Forget that I…: Undo lasts a day, and a dismissed chip can’t restore',
   await change({ action: 'dismiss-forgotten', ids: [c.id] });
   assert.deepEqual((await change({ action: 'restore', ids: [c.id], at: NOW + 1 })).restored, []);
   assert.equal(JSON.parse(await project.read()).memory.recentlyForgotten.length, 0);
+});
+
+test('deleting a chat never fails because an improvement run is slow to stop', () => {
+  const fixture = new URL('./fixtures/forget-chat-slow-stop.mjs', import.meta.url).pathname;
+  const result = spawnSync(process.execPath, ['--experimental-test-module-mocks', fixture], { encoding: 'utf8', timeout: 15000 });
+  assert.equal(result.status, 0, result.stdout + result.stderr);
 });

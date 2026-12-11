@@ -114,10 +114,13 @@ export function modelsPage({ api = null, onOpenModel = () => {}, onNewChat = () 
     const storage = options.storage;
     storageBar.hidden = !lifecycle || !storage || !Number.isFinite(storage.usedBytes);
     if (!storageBar.hidden) {
-      storageText.textContent = formatBytes(storage.usedBytes) + ' used by Local Lab' +
+      const used = storage.usedBytes > 0;
+      storageText.textContent = (used ? formatBytes(storage.usedBytes) + ' used by Local Lab' : 'Nothing stored yet') +
         (Number.isFinite(storage.freeBytes) ? ' · ' + formatBytes(storage.freeBytes) + ' free on this Mac' : '');
       const total = storage.usedBytes + (Number.isFinite(storage.freeBytes) ? storage.freeBytes : 0);
-      storageFill.style.width = total > 0 ? Math.max(1, Math.round(storage.usedBytes / total * 100)) + '%' : '0%';
+      // A tiny use still shows a sliver; nothing stored shows no dot at all.
+      storageFill.style.width = used && total > 0 ? Math.max(1, Math.round(storage.usedBytes / total * 100)) + '%' : '0%';
+      storageFill.hidden = !used;
     }
     filterNote.hidden = filter !== 'unsaved';
     grid.replaceChildren(...visible.map(model => lifecycle && model.record ? recordCard(model) : legacyCard(model)));

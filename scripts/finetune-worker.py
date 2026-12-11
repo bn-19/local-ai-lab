@@ -31,8 +31,16 @@ def _normalise_text(value):
     return ' '.join(text.split())
 
 
+# Both texts are capped before comparing. SequenceMatcher is much worse than
+# quadratic on repetitive text (two 4000-character texts can take seconds),
+# so its character comparison uses only the first MATCHER_CHARS; the token
+# overlap uses up to SIMILARITY_CHARS.
+SIMILARITY_CHARS = 8000
+MATCHER_CHARS = 2000
+
+
 def text_similarity(candidate, expected):
-    a, b = _normalise_text(candidate), _normalise_text(expected)
+    a, b = _normalise_text(str(candidate)[:SIMILARITY_CHARS * 2])[:SIMILARITY_CHARS], _normalise_text(str(expected)[:SIMILARITY_CHARS * 2])[:SIMILARITY_CHARS]
     if a == b:
         return 1.0
     if not a or not b:
@@ -40,7 +48,7 @@ def text_similarity(candidate, expected):
     ta, tb = a.split(), b.split()
     common = sum((collections.Counter(ta) & collections.Counter(tb)).values())
     f1 = 0.0 if not common else 2 * common / (len(ta) + len(tb))
-    return max(f1, difflib.SequenceMatcher(None, a, b, autojunk=False).ratio())
+    return max(f1, difflib.SequenceMatcher(None, a[:MATCHER_CHARS], b[:MATCHER_CHARS], autojunk=False).ratio())
 
 
 def case_passes(case, plan):
@@ -276,14 +284,66 @@ def _run(run, manifest):
     _announce('Training review complete; '+('candidate promoted' if gate['promoted'] else 'base model retained'))
 
 
+SCORE_INPUT_BYTES = 256 * 1024
+GATE_INPUT_BYTES = 16 * 1024 * 1024
+
+
+class InputError(ValueError):
+    pass
+
+
+def _read_json_input(limit):
+    data = sys.stdin.buffer.read(limit + 1)
+    if len(data) > limit:
+        raise InputError(f'Input is larger than {limit} bytes.')
+    try:
+        payload = json.loads(data.decode('utf-8'), parse_constant=_reject_constant)
+    except (UnicodeDecodeError, ValueError) as error:
+        raise InputError(f'Input is not valid JSON: {error}') from None
+    if not isinstance(payload, dict):
+        raise InputError('Input must be a JSON object.')
+    return payload
+
+
+def _text_of(value, label):
+    # A plan or expected answer: absent/null, or an object whose optional text is a string.
+    if value is None:
+        return ''
+    if not isinstance(value, dict):
+        raise InputError(f'{label} must be an object.')
+    text = value.get('text', '')
+    if not isinstance(text, str):
+        raise InputError(f'{label}.text must be a string.')
+    return text
+
+
+def _score(payload):
+    case = payload.get('case')
+    if not isinstance(case, dict):
+        raise InputError('case must be an object.')
+    plan = payload.get('plan')
+    plan_text = _text_of(plan, 'plan')
+    expected_text = _text_of(case.get('expected'), 'case.expected')
+    if 'match' in case and not isinstance(case['match'], str):
+        raise InputError('case.match must be a string.')
+    return {'passed': case_passes(case, plan), 'similarity': round(text_similarity(plan_text, expected_text), 4)}
+
+
 def _dispatch(argv):
     if len(argv) >= 2 and argv[1] == 'score':
-        payload = json.loads(sys.stdin.read(), parse_constant=_reject_constant)
-        print(json.dumps({'passed': case_passes(payload['case'], payload.get('plan')),
-                          'similarity': round(text_similarity((payload.get('plan') or {}).get('text', ''), (payload['case'].get('expected') or {}).get('text', '')), 4)}))
+        try:
+            print(json.dumps(_score(_read_json_input(SCORE_INPUT_BYTES))))
+        except InputError as error:
+            print(f'score: {error}', file=sys.stderr)
+            sys.exit(2)
         return
     if len(argv) >= 2 and argv[1] == 'gate':
-        payload = json.loads(sys.stdin.read(), parse_constant=_reject_constant)
+        payload = _read_json_input(GATE_INPUT_BYTES)
+        for key in ('baseline', 'adapted'):
+            if not isinstance(payload.get(key), dict):
+                raise InputError(f'{key} must be an object.')
+        if not isinstance(payload.get('final'), list):
+            raise InputError('final must be a list.')
         result = evaluate_promotion_gate(payload['baseline'], payload['adapted'], payload['final'], payload.get('requireCriticalGate', False))
         print(json.dumps(result, allow_nan=False))
         return

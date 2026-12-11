@@ -129,3 +129,34 @@ test('states: empty, loading, error with retry, cancelled and the offline banner
   banner.hide();
   assert.equal(banner.shown(), false);
 });
+
+test('offline banner: a repeated poll error does not rewrite the alert, and the composer note is not a second live region', async t => {
+  const { document } = dom(t);
+  const banner = offlineBanner();
+  document.body.append(banner.element);
+  banner.show('Cannot reach the local companion.');
+  const detail = banner.element.querySelector('.offline-detail');
+  const node = detail.firstChild;
+  banner.show('Cannot reach the local companion.');
+  assert.equal(detail.firstChild, node, 'the same error leaves the alert text untouched');
+  banner.show('The local request stopped or timed out.');
+  assert.notEqual(detail.firstChild, node, 'a different error is announced');
+  assert.equal(banner.element.getAttribute('role'), 'alert');
+  const { conversationWorkspace } = await import('../src/conversation.js');
+  const chat = conversationWorkspace({ get: async () => ({ tasks: [], jobs: [] }), post: async () => ({}) }, {});
+  const note = chat.element.querySelector('.chat-offline-note');
+  assert.equal(note.getAttribute('role'), null, 'the banner is the one live region for offline');
+  assert.equal(note.getAttribute('aria-live'), null);
+});
+
+test('reachability: only consecutive network failures are offline; an HTTP error is an error', async () => {
+  const { reachabilityTracker } = await import('../src/states.js');
+  const polls = reachabilityTracker({ threshold: 2 });
+  assert.deepEqual(polls.failed({ network: true, error: 'timed out' }), { offline: false, error: '' }, 'one timeout is not offline');
+  assert.deepEqual(polls.failed({ network: false, status: 500, error: 'Busy' }), { offline: false, error: 'Busy' }, 'HTTP 500 is shown as an error');
+  assert.equal(polls.failed({ network: true }).offline, false, 'an answered poll resets the count');
+  assert.equal(polls.failed({ network: true }).offline, true, 'two in a row are offline');
+  assert.equal(polls.failed({ network: true }).offline, true);
+  polls.succeeded();
+  assert.equal(polls.failed({ network: true }).offline, false, 'a successful poll resets the count');
+});

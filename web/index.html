@@ -76,6 +76,7 @@
             <p class="connect-note">Apple Silicon and macOS 14 or later. No account, no cloud.</p>
             <p class="connect-note">Mac download: 0.7.0.0. This hosted workspace is newer; it does not update the Mac app. <a href="https://github.com/bn-19/local-ai-lab#try-csv-analysis-on-your-mac">First-open instructions</a></p>
           </div>
+          <p id="reconnect-note" class="connect-note" hidden>This page was reloaded, so it disconnected. For safety, the pairing token is kept only in this page’s memory and never saved. Paste it again below to reconnect; your chats and models are still on your Mac.</p>
           <p id="connect-local-note" class="connect-note" hidden>Local Lab is waiting for its pairing token. Open the Local Lab app on this Mac and it connects on its own, or paste the token below.</p>
         </div>
         <details id="pair-options" class="connect-pair"><summary>Already installed? Connect</summary>
@@ -85,13 +86,13 @@
             <ol class="connect-steps">
               <li>Start Local Lab on your Mac (the app, or <code>npm run dev</code> in the project folder).</li>
               <li>Copy its pairing token: <code>cat .local-lab/pairing-token</code></li>
-              <li>Paste it here. It stays in this tab until you disconnect.</li>
+              <li>Paste it here. It is kept only in this page’s memory: after a reload or a new tab, paste it again to reconnect.</li>
             </ol>
             <form id="pair-form"><label for="pair-token">Pairing token</label><input id="pair-token" type="password" autocomplete="off" spellcheck="false" required><button class="primary" type="submit">Connect to my Mac</button></form>
           </section>
           <section class="instructions">
             <details><summary>Companion setup</summary><ol><li>Project dependencies<code>npm install</code></li><li>Start the companion for the public workspace<code>LOCAL_LAB_ORIGIN=https://local-lab-ivory.vercel.app npm run dev</code><p>For a preview or another hosted workspace, replace the URL with that page’s exact origin, including any port. For the local workspace, run <code>npm run dev</code>.</p></li><li>Pairing token<code>cat .local-lab/pairing-token</code></li></ol><a class="text-button" href="http://127.0.0.1:4173/app/">Open local workspace ↗</a></details>
-            <details class="data-access"><summary>Where your data lives</summary><dl><dt>Files, chats, models and their output</dt><dd>Your Mac</dd><dt>Coordination</dt><dd>Local by default; Relay is optional and off</dd><dt>Pairing token</dt><dd>This tab, until you disconnect</dd></dl></details>
+            <details class="data-access"><summary>Where your data lives</summary><dl><dt>Files, chats, models and their output</dt><dd>Your Mac</dd><dt>Coordination</dt><dd>Local by default; Relay is optional and off unless you turn it on</dd><dt>Pairing token</dt><dd>This page’s memory only, until you disconnect, reload or close it</dd></dl></details>
           </section>
         </div>
         </details>

@@ -165,6 +165,13 @@ test('Models page cards offer New chat, Save and Delete, show storage and filter
   const root = page.element;
   assert.equal(root.querySelector('.models-storage').hidden, false);
   assert.equal(root.querySelector('.models-storage-text').textContent, '4.2 GB used by Local Lab · 120 GB free on this Mac');
+  assert.equal(root.querySelector('.models-storage-fill').hidden, false);
+  // Nothing stored: say so plainly and show no dot in the empty bar.
+  page.update([], { lifecycle: true, storage: { usedBytes: 0, freeBytes: 182_000_000_000 } });
+  assert.equal(root.querySelector('.models-storage-text').textContent, 'Nothing stored yet · 182 GB free on this Mac');
+  assert.equal(root.querySelector('.models-storage-fill').hidden, true);
+  assert.equal(root.querySelector('.models-storage-fill').style.width, '0%');
+  page.update(models, { lifecycle: true, storage: { usedBytes: 4_200_000_000, freeBytes: 120_000_000_000 } });
   const cards = [...root.querySelectorAll('.model-card')];
   assert.deepEqual(cards.map(card => card.dataset.status), ['in-use', 'saved', 'in-use']);
   assert.deepEqual([...cards[0].querySelectorAll('.model-card-actions button')].map(node => node.textContent), ['New chat', 'Save', 'Delete']);

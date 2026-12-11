@@ -458,7 +458,8 @@ export function conversationWorkspace(
   const banners = el('div', { class: 'chat-banners' });
   // Offline (the companion stopped answering): Send waits, with the reason.
   let offline = '', welcoming = false;
-  const offlineNote = el('p', { class: 'chat-offline-note', role: 'status', hidden: true });
+  // Not a live region: the offline banner (role=alert) announces it once.
+  const offlineNote = el('p', { class: 'chat-offline-note', hidden: true });
   const dock = el('div', { class: 'chat-dock' }, banners, setupBar, source, offlineNote, form);
   // Do not turn the send shortcut into approval for a model download.
   prompt.addEventListener('keydown', (event) => {
@@ -1624,6 +1625,14 @@ export function conversationWorkspace(
   });
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
+    // Nothing is sent while the Mac isn't answering. Checked before the
+    // one-time consent and tuning action are taken, so the approval or tuning
+    // card stays pending and works once the Mac is back; the draft stays.
+    if (offline) {
+      consent = null; tuningAction = null;
+      setStatus('Your Mac isn’t responding, so nothing was sent. Try again when it is back.', 'error');
+      controls(); return;
+    }
     // Only the card buttons grant consent, and only for this one submission.
     const granted = consent;
     consent = null;
@@ -1631,8 +1640,6 @@ export function conversationWorkspace(
     tuningAction = null;
     if (!tuning && ['tune','restore-base'].includes(replay?.mode)) replay = null;
     if (submitting || active(job) || (!tuning && !prompt.value.trim())) return;
-    // Nothing is sent while the Mac isn't answering; the draft stays.
-    if (offline) { controls(); return; }
     // A message sent from under an inline card starts a new chat; the card stays
     // reachable from Models. A running tool build keeps its card.
     if (flow) {

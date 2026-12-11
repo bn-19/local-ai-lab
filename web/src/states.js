@@ -75,8 +75,35 @@ export function offlineBanner({ onRetry = async () => {} } = {}) {
   });
   return {
     element,
-    show(error) { detail.textContent = error ? messageOf(error) : ''; element.hidden = false; },
+    // Polls repeat the same error every few seconds: rewrite the alert only
+    // when its text changes so screen readers do not announce it again.
+    show(error) {
+      const text = error ? messageOf(error) : '';
+      if (detail.textContent !== text) detail.textContent = text;
+      if (element.hidden) element.hidden = false;
+    },
     hide() { element.hidden = true; detail.textContent = ''; },
     shown: () => !element.hidden,
+  };
+}
+
+/**
+ * Decides from background polls whether the paired Mac is offline. Only
+ * failures where the companion did not answer (network/timeout) count, and
+ * only `threshold` in a row: one slow poll while the Mac is busy is not
+ * offline. An HTTP error means the companion answered: it is an error to
+ * show, not offline. Returns { offline, error } where error is the HTTP
+ * error message to show ('' when none).
+ */
+export function reachabilityTracker({ threshold = 2 } = {}) {
+  let failures = 0;
+  return {
+    succeeded() { failures = 0; return { offline: false, error: '' }; },
+    failed(event = {}) {
+      if (event.network) { failures++; return { offline: failures >= threshold, error: '' }; }
+      failures = 0;
+      return { offline: false, error: messageOf(event.error) };
+    },
+    get failures() { return failures; },
   };
 }

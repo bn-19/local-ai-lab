@@ -1475,6 +1475,12 @@ form[data-offline=true] textarea { opacity: .7; }
 .settings-section-title { margin: 0 0 4px; font-size: 13px; font-weight: 600; }
 .settings-row-text { flex: 1 1 260px; min-width: 0; }
 .settings-row-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+/* Your data rows: label on one line, muted description below, button right. */
+.data-row { flex-wrap: nowrap; align-items: center; }
+.data-row .settings-row-text { display: grid; gap: 2px; }
+.data-row .settings-row-text > strong, .data-row .settings-row-text > small { display: block; }
+.data-row .settings-row-text > small { color: var(--muted); font-size: 13px; line-height: 1.4; }
+.data-row > .settings-row-actions { flex: 0 0 auto; }
 .danger-text { color: var(--error); }
 
 /* Keyboard focus is always visible, including on glass and custom controls. */
@@ -1487,5 +1493,7 @@ form[data-offline=true] textarea { opacity: .7; }
   .connect-welcome { padding-top: 20px; }
   .settings-panel { padding: 16px 14px 32px; }
   .settings-row-actions { width: 100%; }
+  .data-row { flex-wrap: wrap; align-items: stretch; }
+  .data-row > .settings-row-actions { flex: 1 1 100%; }
   .state-actions button { flex: 1 1 auto; }
 }

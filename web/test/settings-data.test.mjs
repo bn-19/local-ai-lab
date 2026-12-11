@@ -41,24 +41,37 @@ test('Your data: each way out says whether it can be used now and why not', t =>
   const button = label => [...panel.element.querySelectorAll('button')].find(node => node.textContent.startsWith(label));
   assert.equal(panel.element.querySelector('h4').textContent, 'Your data');
   assert.equal(button('Export').disabled, true, 'nothing works before connecting');
-  assert.equal(button('Delete all').disabled, true);
+  assert.equal(button('Delete account').disabled, true);
   assert.equal(button('Memory').disabled, true);
   assert.match(panel.element.textContent, /Connect your Mac first/);
 
   panel.update({ connected: true, sameOrigin: false, signedIn: true, accounts: true });
   assert.equal(button('Export').disabled, true, 'the archive is only made by the local workspace');
   assert.match(panel.element.textContent, /Open the local workspace on your Mac/);
-  assert.equal(button('Delete all').disabled, false);
+  assert.equal(button('Delete account').disabled, false);
   assert.match(panel.element.textContent, /Relay \(optional coordination\) is off/);
 
   panel.update({ connected: true, sameOrigin: true, signedIn: false, accounts: false });
   assert.equal(button('Export').disabled, true);
-  assert.equal(button('Delete all').disabled, true, 'no account: nothing to delete in one go');
+  assert.equal(button('Delete account').disabled, true, 'no account: nothing to delete in one go');
   assert.match(panel.element.textContent, /delete chats one by one/);
 
   panel.update({ connected: true, sameOrigin: true, signedIn: true, accounts: true });
   assert.equal(button('Export').disabled, false);
   assert.match(panel.element.textContent, /You choose where it goes/);
-  button('Export').click(); button('Delete all').click(); button('Memory').click(); button('Models').click();
-  assert.deepEqual(opened, [['account', 'Export…'], ['account', 'Delete all data…'], ['memory'], ['models']], 'each routes to the existing place that does it');
+  button('Export').click(); button('Delete account').click(); button('Memory').click(); button('Models').click();
+  assert.deepEqual(opened, [['account', 'Export…'], ['account', 'Delete account and its data…'], ['memory'], ['models']], 'each routes to the existing place that does it');
+  // Plain claims: what is not sent, where models come from, what stays.
+  assert.match(panel.element.textContent, /Your chats, files and memory are not sent to a cloud service/);
+  assert.match(panel.element.textContent, /downloaded from their publisher/);
+  assert.doesNotMatch(panel.element.textContent, /Nothing is sent/);
+  assert.match(panel.element.textContent, /Downloaded models stay on this Mac/);
+  // Each row: label and its description are separate blocks, button apart.
+  for (const row of panel.element.querySelectorAll('.data-row')) {
+    const text = row.querySelector('.settings-row-text');
+    assert.equal(text.children.length, 2, 'a label and a description');
+    assert.equal(text.children[0].tagName, 'STRONG');
+    assert.equal(text.children[1].tagName, 'SMALL');
+    assert.ok(row.querySelector('.settings-row-actions button'));
+  }
 });

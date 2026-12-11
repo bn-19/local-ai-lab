@@ -98,7 +98,10 @@ export class LocalAPI {
       }
       return state;
     } catch (error) {
-      if (generation === this.activityGeneration) publishActivity({ type: 'error', error: error?.message || String(error) });
+      if (generation === this.activityGeneration) publishActivity({ type: 'error', error: error?.message || String(error),
+        // network: the companion did not answer (unreachable, timed out or not the
+        // companion); otherwise it answered with an error (status is the HTTP code).
+        network: error?.network === true, status: error?.status ?? null });
       throw error;
     } finally {
       if (generation === this.activityGeneration && this.connected && activityListeners.size) {
@@ -120,7 +123,7 @@ export class LocalAPI {
       });
       if (archive && response.ok && response.headers.get('content-type') === 'application/vnd.local-lab.workspace')
         return await response.blob();
-      if (!response.headers.get('content-type')?.includes('application/json')) throw new Error('Local companion API is unavailable. Start it and try connecting again.');
+      if (!response.headers.get('content-type')?.includes('application/json')) throw Object.assign(new Error('Local companion API is unavailable. Start it and try connecting again.'), {network:true, status:response.status});
       const result = await response.json();
       if (response.status === 401 && this.connected && !this.needsSignIn && !path.startsWith('/api/accounts/') && path !== '/api/health') {
         this.stopActivity();
@@ -131,8 +134,8 @@ export class LocalAPI {
       if (!response.ok) throw Object.assign(new Error(result.error || `Local request failed (${response.status}).`), {status:response.status});
       return result;
     } catch (error) {
-      if (error.name === 'AbortError') throw new Error('The local request stopped or timed out. Check the companion before retrying.');
-      if (error instanceof TypeError) throw new Error('Cannot reach the local companion. Check that it is running, this site is allowed, and browser local-network permission is granted.');
+      if (error.name === 'AbortError') throw Object.assign(new Error('The local request stopped or timed out. Check the companion before retrying.'), {network:true});
+      if (error instanceof TypeError) throw Object.assign(new Error('Cannot reach the local companion. Check that it is running, this site is allowed, and browser local-network permission is granted.'), {network:true});
       throw error;
     } finally { clearTimeout(timer); this.controllers.delete(controller); }
   }
