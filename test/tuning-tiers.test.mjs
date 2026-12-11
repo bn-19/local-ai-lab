@@ -8,7 +8,7 @@ import { TUNING_RECIPES, TUNING_REQUIREMENTS, publicTuningTier, recipeFor, tunin
 import { conversationTuningTier, tuneConversation } from '../lib/task-tuning.mjs';
 import { selectTextSetup } from '../lib/conversation-model.mjs';
 import { improvementTuningTier } from '../lib/improvement-runtime.mjs';
-import { ALL_PROFILES, EDGE_PROFILES, MAC_PROFILES } from './fixtures/mac-profiles.mjs';
+import { ALL_PROFILES, EDGE_PROFILES, MAC_PROFILES, macFacts } from './fixtures/mac-profiles.mjs';
 
 test('each simulated Mac gets the expected tier, recipe and requirements', () => {
   for (const { name, machine, tier, ready, reason } of ALL_PROFILES) {
@@ -24,7 +24,6 @@ test('each simulated Mac gets the expected tier, recipe and requirements', () =>
       assert.equal(result.recipe, TUNING_RECIPES[tier], name);
       assert.equal(result.requirements, TUNING_REQUIREMENTS[tier], name);
       assert.match(result.summary, new RegExp('^Your ' + machine.memoryGB + ' GB Mac uses ' + (tier === 'compact' ? 'a lighter' : 'the full') + ' tuning recipe'), name);
-      // The lighter recipe's memory figures are unmeasured: never say it fits, say it's an estimate.
       assert.doesNotMatch(result.summary, /\bfits?\b|will (finish|succeed|work)|measured on/i, name);
       if (tier === 'compact') assert.match(result.summary, /an estimate; it hasn’t been measured yet/, name);
     }
@@ -43,7 +42,7 @@ test('the compact recipe is strictly lighter than the standard one and asks less
   for (const key of ['batchSize', 'scale', 'dropout', 'learningRate']) assert.equal(compact[key], standard[key], key);
   assert.ok(TUNING_REQUIREMENTS.compact.availableMemoryGB < TUNING_REQUIREMENTS.standard.availableMemoryGB);
   assert.ok(TUNING_REQUIREMENTS.compact.memoryGB < TUNING_REQUIREMENTS.standard.memoryGB);
-  // The MLX cap never exceeds the free memory a tier asks for.
+  // The MLX allocator setting never exceeds the free memory a tier asks for.
   for (const tier of ['standard', 'compact']) assert.ok(TUNING_RECIPES[tier].mlxMemoryLimitGB <= TUNING_REQUIREMENTS[tier].availableMemoryGB, tier);
   // The standard recipe is the one the app ran before tiers existed.
   assert.deepEqual({ ...standard, tier: undefined, label: undefined },
@@ -54,14 +53,14 @@ test('the compact recipe is strictly lighter than the standard one and asks less
 });
 
 test('tier boundaries: 15, 16, 23 and 24 GB; missing or odd readings never tune', () => {
-  const mac = memoryGB => ({ platform: 'darwin', arch: 'arm64', memoryGB, availableMemoryGB: 12, freeDiskGB: 50 });
+  const mac = memoryGB => macFacts(memoryGB, 12, 50);
   assert.equal(tuningTier(mac(15)).tier, 'none');
   assert.equal(tuningTier(mac(16)).tier, 'compact');
   assert.equal(tuningTier(mac(23)).tier, 'compact');
   assert.equal(tuningTier(mac(24)).tier, 'standard');
-  for (const machine of [undefined, null, {}, { platform: 'darwin', arch: 'arm64' }, { ...mac(32), memoryGB: NaN }, { ...mac(32), memoryGB: '32' }])
+  for (const machine of [undefined, null, {}, { platform: 'darwin', arch: 'arm64' }, { ...mac(32), memoryBytes: NaN }, { ...mac(32), memoryBytes: '34359738368' }])
     assert.equal(tuningTier(machine).ready, false);
-  assert.match(tuningTier({ ...mac(24), freeDiskGB: null }).reason, /didn’t report its free disk/);
+  assert.match(tuningTier({ ...mac(24), freeDiskBytes: null }).reason, /didn’t report its free disk/);
   assert.deepEqual(Object.keys(publicTuningTier(mac(16))).sort(), ['ready', 'reason', 'requirements', 'summary', 'tier']);
 });
 
@@ -73,10 +72,10 @@ test('Tune with examples: the gate on each simulated Mac, before any training st
   for (const { name, machine, tier, ready, reason } of ALL_PROFILES) {
     if (ready) {
       assert.equal(conversationTuningTier(machine).tier, tier, name);
+      // The hardware-probe fixture exercises ready runs with a stubbed account and trainer.
     } else {
       assert.throws(() => conversationTuningTier(machine), reason ?? /./, name);
-      // tuneConversation checks the examples against this chat's drafts first
-      // (lib/task-tuning.mjs), then calls this same gate before any training.
+      await assert.rejects(tuneConversation(job, task, prepared, 'System', signal, async () => {}, { machine }), error => error.message === tuningTier(machine).reason, name);
     }
   }
   await assert.rejects(tuneConversation(job, { model: { runtime: 'ollama' } }, prepared, 'System', signal, async () => {}, { machine: MAC_PROFILES[1].machine }), /local MLX model/);
@@ -118,7 +117,7 @@ test('finetune hands the worker the tier’s LoRA settings and records the tier'
   assert.equal(result.status, 0, result.stdout + result.stderr);
 });
 
-test('the training worker caps MLX memory at the tier’s limit and refuses unreviewed limits', () => {
+test('the training worker reads the tier’s MLX allocator setting and refuses unreviewed limits', () => {
   const script = [
     'import importlib.util, json, sys',
     'spec = importlib.util.spec_from_file_location("worker", "scripts/finetune-worker.py")',
@@ -141,4 +140,10 @@ test('the training worker caps MLX memory at the tier’s limit and refuses unre
   const result = spawnSync('python3', ['-I', '-c', script], { encoding: 'utf8', input: JSON.stringify(manifests) });
   assert.equal(result.status, 0, result.stderr);
   assert.deepEqual(JSON.parse(result.stdout), [8, 6, 8, 16, 'Unreviewed tuning memory limit', 'Unreviewed tuning memory limit', 'Unreviewed tuning memory limit']);
+});
+
+test('raw hardware bytes reach setup, manual tuning and the offline runner', () => {
+  const result = spawnSync(process.execPath, ['--experimental-test-module-mocks', 'test/fixtures/tuning-hardware-probe.mjs'], { encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.match(result.stdout, /raw tuning boundaries passed/);
 });

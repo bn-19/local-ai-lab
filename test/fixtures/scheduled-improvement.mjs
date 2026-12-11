@@ -1,3 +1,4 @@
+import { macFacts } from './mac-profiles.mjs';
 import assert from 'node:assert/strict';
 import { mock } from 'node:test';
 
@@ -11,11 +12,13 @@ const accounts = {
   first: {
     ['model:' + modelId]: { id: modelId, name: 'Synthetic model', kind: 'chat', baseModel: model, recipeKind: 'general', chatIds: [chatId] },
     ['task:' + chatId]: { id: chatId, kind: 'conversation', recipeKind: 'general', personalChat: true, model, turns,
-      createdAt: 1, prepared: { binding: { base: { fingerprint: 'fixture' } } } },
+      createdAt: 1, prepared: { binding: { base: { fingerprint: 'fixture', path: 'fixture' } } } },
   },
 };
 accounts.other = structuredClone(accounts.first);
-let current = 'first', probes = 0, launched = 0;
+let current = 'first', probes = 0, launched = 0, cacheChecks = 0;
+const changes = [];
+let machine = { power: { source: 'ac' }, ...macFacts(32, 24, 40) };
 const records = () => accounts[current];
 mock.module('../../lib/personal-accounts.mjs', { namedExports: {
   accountMemoryPolicy: () => ({ personal: true, allowed: true }), reserveConversation: assert.fail,
@@ -24,11 +27,11 @@ mock.module('../../lib/personal-accounts.mjs', { namedExports: {
 mock.module('../../lib/actors.mjs', { namedExports: {
   state: async () => structuredClone(records()),
   save: async (key, value) => { records()[key] = value; },
-  project: {}, device: { read: async () => JSON.stringify({ queue: [], history: [] }) },
+  project: { improvementChange: async (_id, input) => { changes.push(JSON.parse(input)); return '{}'; } }, device: { read: async () => JSON.stringify({ queue: [], history: [] }) },
 }});
 mock.module('../../lib/health.mjs', { namedExports: {
-  machineFacts: async () => { probes++; return { power: { source: 'ac' }, platform: 'darwin', arch: 'arm64', memoryGB: 32, availableMemoryGB: 24, freeDiskGB: 40 }; },
-  health: async () => { launched++; throw Error('Stubbed training precheck'); },
+  machineFacts: async () => { probes++; return machine; },
+  health: async () => { launched++; return { machine }; },
 }});
 mock.module('../../lib/jobs.mjs', { namedExports: {
   stopBackgroundJobs: async match => {
@@ -36,7 +39,11 @@ mock.module('../../lib/jobs.mjs', { namedExports: {
       if (item.kind === 'model-improve' && match(item)) item.status = 'cancelled';
   },
 }});
-const { changeImprovementSettings, improvementPassFor, improvementJob } = await import('../../lib/improvement-runtime.mjs');
+const setupModule = await import('../../lib/tool-setup.mjs');
+mock.module('../../lib/tool-setup.mjs', { namedExports: { ...setupModule,
+  setupAvailability: async () => { cacheChecks++; return { modelCached: true, runtimeReady: false }; },
+} });
+const { changeImprovementSettings, improveNow, improvementPassFor, improvementJob } = await import('../../lib/improvement-runtime.mjs');
 const { scheduledImprovementAllowed } = await import('../../lib/model-improvement.mjs');
 const enqueue = async (kind, taskId, payload) => {
   const job = { id: crypto.randomUUID(), kind, taskId, payload, status: 'queued' };
@@ -71,3 +78,27 @@ await changeImprovementSettings({ scheduleEnabled: true });
 assert.equal(scheduledImprovementAllowed(records(), queued), false, 'old queued work cannot inherit a later opt-in');
 assert.equal((await improvementJob(queued, new AbortController().signal, assert.fail)).skipped, true);
 assert.equal(launched, 0, 'rejected attempts never reach training');
+
+// A legacy reading while opted in must not queue weights. Guides still obey
+// the power setting for scheduled work and can run when explicitly requested.
+await changeImprovementSettings({ onlyOnPower: true });
+machine = { ...machine, memoryBytes: undefined };
+machine.power = { source: 'battery' };
+assert.equal(await improvementPassFor(enqueue), null, 'scheduled work waits on battery');
+const light = await improveNow(modelId, enqueue);
+assert.equal(records()['job:' + light.jobId].payload.mode, 'preferences');
+records()['job:' + light.jobId].status = 'cancelled';
+machine.power = { source: 'ac' };
+const scheduledGuide = await improvementPassFor(enqueue);
+assert.equal(scheduledGuide.payload.mode, 'preferences');
+assert.equal(scheduledImprovementAllowed(records(), scheduledGuide), true);
+scheduledGuide.status = 'cancelled';
+machine = { ...machine, ...macFacts(16, 6, 8) };
+const compact = await improveNow(modelId, enqueue);
+assert.equal(records()['job:' + compact.jobId].payload.mode, undefined, 'known eligible MLX uses weights');
+const compactJob = records()['job:' + compact.jobId];
+await assert.rejects(improvementJob(compactJob, new AbortController().signal, assert.fail),
+  /The local MLX model and runtime must already be installed. Nothing was downloaded/);
+assert.equal(launched, 1);
+assert.equal(cacheChecks, 1, 'missing runtime fails at the existing worker prerequisite');
+assert.equal(changes.at(-1).attempt.outcome, 'failed');

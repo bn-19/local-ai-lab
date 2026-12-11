@@ -1,3 +1,4 @@
+import { macFacts } from './mac-profiles.mjs';
 // Learned preferences through the live wiring: the opt-in, the scheduler
 // pass on an 8 GB Mac with an Ollama model, the job in its reservation, the
 // model page status and changes, and a reply in the model's chat that gets
@@ -33,7 +34,7 @@ mock.module('../../lib/personal-accounts.mjs', { namedExports: {
 } });
 let trained = 0;
 mock.module('../../lib/health.mjs', { namedExports: {
-  machineFacts: async () => ({ power: { source: 'ac' }, platform: 'darwin', arch: 'arm64', memoryGB, availableMemoryGB: memoryGB >= 24 ? 12 : 3, freeDiskGB: 30 }),
+  machineFacts: async () => ({ power: { source: 'ac' }, ...macFacts(memoryGB, memoryGB >= 24 ? 12 : 3, 30) }),
   powerSource: async () => ({ source: 'ac' }),
   health: async () => { trained++; throw Error('weight tuning must not start'); },
 } });
@@ -237,7 +238,7 @@ account = 'analytics';
 await runtime.changeImprovementSettings({ scheduleEnabled: true });
 const records = await read();
 const { byId } = deriveModels(records, { artifactsOf: () => [] });
-const machine = { power: { source: 'ac' }, platform: 'darwin', arch: 'arm64', memoryGB: 32, availableMemoryGB: 12, freeDiskGB: 30 };
+const machine = { power: { source: 'ac' }, ...macFacts(32, 12, 30) };
 const mixed = byId.get(weightedId);
 assert.ok(mixed.chatIds.includes(textId));
 assert.ok(mixed.chatIds.includes(fileId));

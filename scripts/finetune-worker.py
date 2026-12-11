@@ -191,9 +191,9 @@ def _configure_mlx(limit_gb=16):
 
 
 def _memory_limit_gb(manifest):
-    # The tuning tier (lib/tuning-tiers.mjs) sets the MLX limit for
-    # conversation recipes: 8 GB for the standard recipe, 6 GB for the lighter
-    # recipe on 16 GB Macs. Runs without a tier keep the earlier limits.
+    # Conversation recipes set an MLX allocator guideline of 8 GiB or 6 GiB.
+    # This does not cap process memory or change MLX-LM's wired-memory setting.
+    # Runs without a tier keep the earlier setting.
     tuning = manifest.get('tuning')
     if tuning is not None:
         limit = tuning.get('mlxMemoryLimitGB') if isinstance(tuning, dict) else None

@@ -15,14 +15,14 @@ import {
   MIN_TOTAL_EXAMPLES, MIN_INTERVAL_MS, IDLE_MS, sourceOf, settingsOf, scheduledImprovementAllowed, saveImprovementSettings, answerOffer,
   improvementOffer,
 } from '../lib/model-improvement.mjs';
-import { powerSource, reclaimableMemoryGB } from '../lib/health.mjs';
+import { powerSource, reclaimableMemoryBytes } from '../lib/health.mjs';
 import { deriveModels } from '../lib/model-records.mjs';
 import { recordArtifacts, releaseStorage, storageReferenceUpdates } from '../lib/personal-storage.mjs';
 import { memoryKey } from '../lib/chat-settings.mjs';
 import { modelIdsForChat, improvementLock } from '../lib/improvement-runtime.mjs';
 import { reportSlotJob } from '../lib/jobs.mjs';
 import { tuningTier } from '../lib/tuning-tiers.mjs';
-import { ALL_PROFILES } from './fixtures/mac-profiles.mjs';
+import { ALL_PROFILES, macFacts } from './fixtures/mac-profiles.mjs';
 
 async function actors() {
   const source = await readFile(new URL('../src/actor.ts', import.meta.url), 'utf8');
@@ -65,7 +65,7 @@ function world({ good = 12, extraChats = [], settings = {}, improvement = null }
   if (improvement) records[recordKey(model.id)] = { modelId: model.id, ...improvement };
   return { records, model, main };
 }
-const idleMachine = { power: { source: 'ac' }, platform: 'darwin', arch: 'arm64', memoryGB: 32, availableMemoryGB: 16, freeDiskGB: 100 };
+const idleMachine = { power: { source: 'ac' }, ...macFacts(32, 16, 100) };
 const emptyDevice = { queue: [], active: null, history: [] };
 const cases = (final, passed) => ({ score: passed.filter(Boolean).length, cases: final.map((item, index) => ({ id: item.id, passed: Boolean(passed[index]) })) });
 
@@ -158,8 +158,8 @@ test('gating: pause, examples, interval, idle, power (unknown waits unless allow
   assert.equal(gate({ records: { ...base.records, improvementSettings: { ...base.records.improvementSettings, onlyOnPower: false } }, machine: { ...idleMachine, power: { source: 'battery' } } }).code, 'ready');
   assert.equal(gate({ records: { ...base.records, improvementSettings: { ...defaultImprovementSettings(), paused: true } } }).code, 'paused');
   assert.equal(gate({ records: { ...base.records, [recordKey(base.model.id)]: { paused: true } } }).code, 'model-paused');
-  assert.equal(gate({ machine: { ...idleMachine, memoryGB: 8 } }).code, 'resources');
-  assert.equal(gate({ machine: { ...idleMachine, memoryGB: 16 } }).code, 'ready', 'a 16 GB Mac improves with the lighter recipe');
+  assert.equal(gate({ machine: { ...idleMachine, ...macFacts(8, 4, 100) } }).code, 'resources');
+  assert.equal(gate({ machine: { ...idleMachine, ...macFacts(16, 16, 100) } }).code, 'ready', 'a 16 GB Mac improves with the lighter recipe');
   // Interactive work recently or waiting: not idle. Background jobs never count.
   const reply = { id: id(), kind: 'conversation-turn', status: 'ready', finishedAt: NOW - IDLE_MS / 2 };
   assert.equal(gate({ device: { ...emptyDevice, history: [reply] } }).code, 'busy');
@@ -259,8 +259,13 @@ test('scheduling gate on simulated Macs: 16 GB and up can improve, smaller or bu
     assert.deepEqual(status.tuning, { tier, summary: expected.summary }, name);
     if (!ready) assert.equal(status.reason, expected.reason, name + ' shows the full reason on the model page');
   }
-  // Without a machine reading the gate does not block (the run checks again).
-  assert.equal(improvementGate({ records, model, device: emptyDevice, machine: null, now: NOW, manual: true }).code, 'ready');
+  const legacy = { platform: 'darwin', arch: 'arm64', memoryGB: 32, availableMemoryGB: 16, freeDiskGB: 100, power: { source: 'ac' } };
+  for (const manual of [false, true]) {
+    const gate = improvementGate({ records, model, device: emptyDevice, machine: legacy, now: NOW, manual });
+    assert.equal(gate.code, 'resources');
+    assert.match(gate.detail, /didn’t report its memory/);
+  }
+  assert.equal(improvementGate({ records, model, device: emptyDevice, machine: null, now: NOW, manual: true }).code, 'resources');
 });
 
 test('a version made with the lighter recipe says so', async () => {
@@ -724,10 +729,10 @@ test('machine probes time out and callers at the same moment share one', async (
   const [a, b] = await Promise.all([powerSource({ platform: 'darwin', now, run }), powerSource({ platform: 'darwin', now, run })]);
   assert.equal(calls, 1); assert.equal(a, b); assert.equal(options.timeout, 2000);
   let vm = 0;
-  const vmRun = async (command, args, given) => { vm++; assert.equal(given.timeout, 2000); return { stdout: 'Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free: 65536.\n' }; };
-  const [x, y] = await Promise.all([reclaimableMemoryGB({ platform: 'darwin', run: vmRun }), reclaimableMemoryGB({ platform: 'darwin', run: vmRun })]);
-  assert.equal(vm, 1); assert.equal(x, 1); assert.equal(y, 1);
-  assert.equal(await reclaimableMemoryGB({ platform: 'darwin', run: async () => { throw Error('timed out'); } }), null);
+  const vmRun = async (command, args, given) => { vm++; assert.equal(given.timeout, 2000); return { stdout: 'Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free: 65536.\nPages inactive: 0.\nPages speculative: 0.\n' }; };
+  const [x, y] = await Promise.all([reclaimableMemoryBytes({ platform: 'darwin', run: vmRun }), reclaimableMemoryBytes({ platform: 'darwin', run: vmRun })]);
+  assert.equal(vm, 1); assert.equal(x, 2 ** 30); assert.equal(y, 2 ** 30);
+  assert.equal(await reclaimableMemoryBytes({ platform: 'darwin', run: async () => { throw Error('timed out'); } }), null);
 });
 
 test('Forget that I…: Undo lasts a day, and a dismissed chip can’t restore', async () => {
@@ -816,7 +821,7 @@ test('progress: plain text for every state, from the record and the gate', () =>
     device: { ...emptyDevice, history: [{ id: id(), kind: 'conversation-turn', status: 'ready', finishedAt: NOW - 1 }] }
   }).text, 'Ready to learn from 12 replies');
   // A 16 GB Mac tunes with the lighter recipe here, so the smallest that waits is 8 GB.
-  assert.equal(progress(ready, { machine: { ...idleMachine, memoryGB: 8 } }).text, 'Needs at least 16 GB of memory');
+  assert.equal(progress(ready, { machine: { ...idleMachine, ...macFacts(8, 4, 100) } }).text, 'Needs at least 16 GB of memory');
   assert.equal(progress(world({ improvement: { lastCompletedAt: NOW - 1 } })).text, 'Waiting a few hours since the last run');
   assert.equal(progress(world({ improvement: { paused: true } })).text, 'Paused');
   assert.equal(progress(world({ settings: { paused: true, scheduleConsent: undefined } })).text, 'Background improvement is off');

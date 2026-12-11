@@ -272,6 +272,7 @@ test('guide-only progress and account opt-in make the two improvement paths clea
   dom(t);
   const api = fakeApi(status({
     weightsSupported: false,
+    tuning: {tier: 'compact', summary: 'Lighter weight recipe'},
     label: 'Learned from 4 replies marked Good',
     progress: {text:'Learned preferences · Learned from 4 replies marked Good',lastRun:''},
     preferences: {supported:true,on:true,label:'Learned from 4 replies marked Good',
@@ -281,6 +282,7 @@ test('guide-only progress and account opt-in make the two improvement paths clea
   await section.show(model);
   assert.match(section.element.querySelector('.improvement-line').textContent, /^Learned preferences · Learned from 4/);
   assert.equal(section.element.querySelector('.improvement-versions').hidden, true);
+  assert.equal(section.element.querySelector('.improvement-recipe').hidden, true);
   assert.equal(section.element.querySelector('.improvement-preferences-guide').textContent, 'Lead with the decision.');
   const settings = improvementSettingsPanel(api);
   await settings.load();
@@ -295,6 +297,7 @@ test('guide and weight jobs each show their own activity while the weight count 
   dom(t);
   const ready = status({
     weightsSupported: true, weightsReady: false, state: 'ready', examples: 3, sources:{good: 3},
+    tuning: {tier: 'compact', summary: 'Lighter weight recipe'},
     label:'Ready to learn your preferences',
     progress:{text:'Learned preferences · Ready to learn your preferences',lastRun:''},
     weightProgress:{text:'Waiting for 7 more feedback examples',lastRun:''},
@@ -309,6 +312,8 @@ test('guide and weight jobs each show their own activity while the weight count 
   assert.equal(root.querySelector('.improvement-weight-progress').hidden, false);
   assert.match(root.querySelector('.improvement-examples').textContent, /^Weight tuning · Learning from 3 examples/);
   assert.equal(root.querySelector('.improvement-versions').hidden, false);
+  assert.equal(root.querySelector('.improvement-recipe').hidden, false);
+  assert.equal(root.querySelector('.improvement-recipe').textContent, 'Lighter weight recipe');
 
   api.set({...ready, state:'learning', job:{id:'guide',status:'running'},
     progress:{text:'Learned preferences · Learning your preferences from 3 replies',lastRun:''}});

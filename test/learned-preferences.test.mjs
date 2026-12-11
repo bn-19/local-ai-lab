@@ -1,3 +1,4 @@
+import { macFacts } from './fixtures/mac-profiles.mjs';
 // Learned preferences: the light improvement path that works on any Mac and
 // any local runtime. The guide is checked as untrusted data, versioned on
 // the model's improvement record, quoted into chat instructions, and runs
@@ -50,7 +51,7 @@ function world({ good = 4, runtime = ollama, extraChats = [], optIn = true, sett
   if (preferences) records[recordKey(model.id)] = { modelId: model.id, preferences };
   return { records, model, main };
 }
-const idle = { power: { source: 'ac' }, memoryGB: 8, availableMemoryGB: 3, freeDiskGB: 20 };
+const idle = { power: { source: 'ac' }, ...macFacts(8, 3, 20) };
 const GUIDE = 'Use short bullet lists. Keep replies under 120 words. Lead with the decision, then next steps. Use a calm, direct tone.';
 const deps = (db, model, value = { text: GUIDE }) => {
   const calls = [];
@@ -306,6 +307,10 @@ test('standalone model status distinguishes a ready or active guide from weight 
     const input = {records:setup.records, model:setup.model, machine, now:NOW};
     return withPreferences(improvementStatus(input), input);
   };
+  const guideOnly = statusOf(world({good: 3, runtime: ollama}), { ...idle, ...macFacts(16, 6, 8) });
+  assert.equal(guideOnly.weightsSupported, false);
+  assert.equal(guideOnly.tuning, null);
+  assert.equal(guideOnly.preferences.state, 'ready');
   const ready = statusOf(small, idle);
   assert.equal(ready.label, 'Ready to learn your preferences');
   assert.equal(ready.state, 'ready');
@@ -324,7 +329,7 @@ test('standalone model status distinguishes a ready or active guide from weight 
   const roomy = world({good:12, runtime:mlx});
   const weight = {id:id(), kind:'model-improve', status:'running', payload:{modelRecordId:roomy.model.id}};
   roomy.records['job:' + weight.id] = weight;
-  const activeWeights = statusOf(roomy, {...idle,memoryGB:32,availableMemoryGB:12});
+  const activeWeights = statusOf(roomy, {...idle, ...macFacts(32, 12, 20)});
   assert.match(activeWeights.label, /^Weight tuning · Improving in the background/);
   assert.equal(activeWeights.job.id, weight.id);
   assert.equal(activeWeights.preferences.job, null);

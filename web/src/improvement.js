@@ -124,7 +124,7 @@ export function improvementSection(api, { onChanged = () => {}, onReviewSettings
     reviewSettings.hidden = !supported || asking || current.offer === undefined || current.settings?.scheduleEnabled !== false;
     const dualPath = current.weightsSupported && current.preferences?.supported;
     learned.textContent = (dualPath ? 'Weight tuning · ' : '') + examplesText(current);
-    recipe.hidden = current.tuning?.tier !== 'compact';
+    recipe.hidden = current.weightsSupported !== true || current.tuning?.tier !== 'compact';
     recipe.textContent = recipe.hidden ? '' : current.tuning.summary;
     weightProgress.textContent = current.weightProgress?.text ? 'Weight tuning · ' + current.weightProgress.text : '';
     weightProgress.hidden = !weightProgress.textContent;
