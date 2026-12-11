@@ -412,6 +412,19 @@ test('a chat deleted while a run trains: the candidate is discarded and its exam
     } });
   assert.equal(changed.promoted, false);
   assert.equal((await db2.read())[recordKey(again.model.id)].attempts.at(-1).outcome, 'discarded');
+  assert.match(answer.reason, /were changed, deleted or made private/, 'the reason names every kind of change the check catches');
+  // A Good reply the person rewrote while it trained: its example changed, so the candidate is not kept.
+  const rewritten = world({ good: 12 }), db3 = await store(rewritten.records);
+  const edited = await runModelImprovement({ id: 'edited', payload: { modelRecordId: rewritten.model.id } }, new AbortController().signal, async () => {}, {
+    ...deps, read: db3.read, change: db3.change, model: () => rewritten.model,
+    train: async (job, signal, progress, { data }) => {
+      const main = (await db3.read())['task:' + rewritten.main.id];
+      await db3.put('task:' + rewritten.main.id, { ...main, turns: main.turns.map((turn, index) => index ? turn : { ...turn, feedback: { ...turn.feedback, edited: { text: 'My own answer', at: NOW } } }) });
+      return { baseline: cases(data.final, data.final.map(() => false)), adapted: { ...cases(data.final, data.final.map(() => true)), nonzeroLoRABParameters: 4 } };
+    } });
+  assert.equal(edited.promoted, false);
+  assert.equal((await db3.read())[recordKey(rewritten.model.id)].attempts.at(-1).outcome, 'discarded');
+  assert.match(edited.reason, /were changed/);
   const gate = improvementGate({ records: await db2.read(), model: again.model, device: emptyDevice, machine: idleMachine, now: NOW + 60000 });
   assert.equal(gate.code, 'too-soon', 'enough examples are left, but it is not queued again a minute later');
 });
