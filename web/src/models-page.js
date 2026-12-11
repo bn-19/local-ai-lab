@@ -83,6 +83,8 @@ export function modelsPage({ api = null, onOpenModel = () => {}, onNewChat = () 
         el('div', {}, el('h2', {}, open), el('p', {class:'model-card-kind'}, kindAndStatus))),
       record.purpose ? el('p', {class:'model-card-description'}, record.purpose) : null,
       el('p', {class:'model-card-meta'}, ...meta.flatMap((item, index) => index ? [el('span', {'aria-hidden':'true'}, '·'), el('span', {}, item)] : [el('span', {}, item)])),
+      // Plain improvement progress from the companion ("v3 · learned from 12 replies").
+      !deleting && record.improvement?.progress?.text ? el('p', {class:'model-card-progress'}, record.improvement.progress.text) : null,
       el('div', {class:'model-card-actions'}, ...buttons), slot);
     remove.addEventListener('click', () => {
       const confirmer = deleteConfirm(api, record, {
@@ -107,7 +109,7 @@ export function modelsPage({ api = null, onOpenModel = () => {}, onNewChat = () 
     const lifecycle = Boolean(options.lifecycle);
     const visible = filter === 'unsaved' ? shown.filter(model => model.record?.status === 'in-use') : shown;
     const next = JSON.stringify([lifecycle, filter, options.storage, options.work, Boolean(options.loading), options.storageError || '', visible.map(model =>
-      [model.key, model.name, model.kind, model.description, model.chatCount, lastUsedLabel(model.lastUsed, now()), model.record?.status, model.record?.sizeBytes, model.record?.purpose])]);
+      [model.key, model.name, model.kind, model.description, model.chatCount, lastUsedLabel(model.lastUsed, now()), model.record?.status, model.record?.sizeBytes, model.record?.purpose, model.record?.improvement?.progress?.text])]);
     // Polls arrive every few seconds; rebuild only when what is shown changes,
     // so a focused card button keeps focus. An open delete step is never rebuilt away.
     if (next === signature && !force) return;

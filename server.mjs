@@ -313,8 +313,10 @@ const server = createServer(async (req, res) => {
       // Model records (redesign phase 3). Ids are uuids; bodies are validated in lib/model-records.mjs.
       if(pathname==='/api/models' || /^\/api\/models\/[a-f0-9-]{36}(?:\/|$)/.test(pathname)){
         const runtime=await import('./lib/improvement-runtime.mjs');
-        const improvement={get:runtime.modelImprovement,change:runtime.changeModelImprovement,run:id=>runtime.improveNow(id,enqueue),use:runtime.useModelVersion};
+        const improvement={get:runtime.modelImprovement,change:runtime.changeModelImprovement,run:id=>runtime.improveNow(id,enqueue),use:runtime.useModelVersion,offer:runtime.answerImprovementOffer};
         const answer=await modelRoute({method:req.method,pathname,searchParams:url.searchParams,req,store:modelRecords,improvement});
+        // A model just made from a chat carries its improvement offer, so the chat can ask once.
+        if(answer&&pathname==='/api/models'&&req.method==='POST'&&answer.status===201)return send(201,await runtime.withImprovementSummary(answer.body));
         if(answer)return send(answer.status,answer.body);
       }
       // Background improvement switches for every model (lib/improvement-runtime.mjs).

@@ -341,6 +341,13 @@ export class Project extends Actor {
       if (typeof change.paused !== 'boolean') throw Error('Choose on or off.');
       record.paused = change.paused;
       record.release = { items, done };
+    } else if (change.action === 'offer') {
+      // The person's answer to "keep improving this model?". Turned on also
+      // resumes this model; the account opt-in itself is improvementSettings.
+      if (!['turned-on', 'not-now'].includes(change.answer) || !Number.isFinite(change.at)) throw Error('Choose Turn on or Not now.');
+      record.offer = { answer: change.answer, at: change.at };
+      if (change.answer === 'turned-on') record.paused = false;
+      record.release = { items, done };
     } else throw Error('Invalid improvement change.');
     records[key] = record;
     this.state = JSON.stringify(records);

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Offer improvement once when a model is made from a chat (Turn on saves the same opt-in as Settings › Improvement; Not now is remembered for that model), and show plain improvement progress on model cards and pages.
 - Keep requested names and exact sentence counts in short drafts, and run installed-model comparisons only when requested.
 - Show download approval and progress during first model setup.
 - Return plain source without a single wrapping Markdown fence when explicitly requested, preserving the enclosed code.
