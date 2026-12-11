@@ -13,6 +13,25 @@ Official sources: [Qwen3 artifact](https://ollama.com/library/qwen3:4b), [Coder 
 
 These are app resource estimates, not official minimum requirements or comparative quality benchmarks. Both artifacts are text-only. Code is returned as text, never executed. Images/audio/video, OCR and agent tool execution are unavailable. The supported local platform is currently Apple Silicon macOS. Runtime installation remains a separate prerequisite; missing runtime yields an actionable setup instruction, not a false successful install.
 
+## Fit labels, the starter pick and bigger Macs
+
+`lib/model-fit.mjs` labels every reviewed model for this Mac in plain words, from its catalog budgets and the measured memory and disk. These are estimates, not speed tests:
+
+| Label | When |
+| --- | --- |
+| Runs well on this Mac | Total memory covers the working-memory budget plus 4 GB for macOS and apps, and enough memory is free now |
+| Will run, but close other apps | Meets the minimum, but free memory is below the budget or total memory leaves under 4 GB of headroom |
+| Too big for this Mac | Below the model's minimum system memory, or not enough free disk for the download (0.5 GB once installed) |
+| Needs a Mac with Apple silicon | Not Apple silicon macOS |
+
+`recommendModels` adds `fit`, `fitLabel` and `fitReason` to each candidate; a model labelled too big or unsupported is never compatible, so it is never selected. `/api/health` adds `starter` (one suggestion for first launch) and `catalogFit` (every reviewed model with its label). The welcome shows "We suggest … for this Mac" with the label, the reason and one setup button; the Models page lists the base models with their labels, and Setup details shows the label for each candidate.
+
+Memory tiers cap how large a model is suggested first: 8 GB Macs up to a 6 GB budget, 16–18 GB up to 10 GB, 24–36 GB up to 18 GB, 48 GB and larger up to 40 GB. The starter is the largest general text model within the tier cap that runs well, else the largest that will run. For other tasks the balanced and quality priorities add the memory budget of a model that runs well within its tier to its score, so bigger Macs prefer bigger reviewed models; the speed priority keeps the smaller pick.
+
+With today's two-model catalog every Apple silicon Mac with 8 GB or more gets Qwen3 4B as its starter ("Will run, but close other apps" on 8 GB). Its first-launch setup is the reviewed MLX chat download of the same base (`starterSetup:'chat'`). A larger starter uses the approved catalog install: the welcome requests a recommendation, checks that it selected the suggested model and that the approved byte limit is no larger than the size on the button, then posts that approval to `/api/models/install`.
+
+Bigger tiers are a data-only addition: a catalog entry with its exact official manifest digest, layer sizes and license, plus the byte-identical manifest in `lib/manifests/`. Candidates not yet added because their manifests have not been verified here: `qwen3:8b` (16 GB tier), `qwen3:14b` (24–36 GB tier), `qwen2.5-coder:7b` (coding on 16 GB+). `test/model-fit.test.mjs` checks simulated 8–128 GB profiles, low free memory, low disk and non–Apple silicon machines, using clearly hypothetical entries for the larger tiers.
+
 ## Selection and saved identity
 
 Inputs include actual attachment kind, request and speed/quality/download preferences. Available memory is estimated from macOS free + inactive + speculative pages; free memory is also reported separately. This is reclaimable capacity, not a guaranteed allocation. Disk budgets include staging/headroom. Model choice is deterministic: coding requests favor the coding specialist, general/document/CSV favor Qwen3, speed or tighter capacity may favor the smaller artifact. Constraints are checked again at installation. Missing or incompatible candidates return explicit reasons.

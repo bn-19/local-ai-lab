@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Add a cloud price comparison in Settings › General: roughly what the tokens processed on this Mac would cost at a paid API's list prices (default Claude Sonnet 5.5, prices checked 2026-12-11), for today, this month and all time. Counts come from the local runtime where reported and are otherwise marked as estimates. Totals are read from local chats only (`GET /api/usage/cloud-cost`).
+- Label every reviewed model as running well, close, or too big for this Mac, suggest one starter model on first launch by memory tier, and prefer larger reviewed models on Macs with more memory.
 - Stream plain-text chat replies from Ollama models so words appear while the local model writes; the validated reply still replaces the preview when it is saved. MLX replies still arrive whole.
 - Keep requested names and exact sentence counts in short drafts, and run installed-model comparisons only when requested.
 - Show download approval and progress during first model setup.
