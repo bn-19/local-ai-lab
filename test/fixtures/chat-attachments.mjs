@@ -49,6 +49,8 @@ try {
   const { queueConversation, runConversation } = await import('../../lib/conversations.mjs');
   const { ATTACHMENT_LABEL } = await import('../../lib/chat-attachments.mjs');
   const { collectExamples } = await import('../../lib/model-improvement.mjs');
+  const { recallCandidates } = await import('../../lib/history-recall.mjs');
+  const { workspaceRecords } = await import('../../lib/workspace-records.mjs');
 
   // A document saved by /api/files: metadata in the actor, text on disk.
   async function document(name, text) {
@@ -121,16 +123,48 @@ try {
   assert.equal(feedback.excludedFromTuning, true);
   saved = await read();
   assert.equal(collectExamples(saved, [chat.id]).length, 0);
-  const withoutFile = { ...saved['task:' + chat.id], turns: saved['task:' + chat.id].turns.map(({ attachment, ...rest }) => ({ ...rest, feedback: { rating: 'good', at: 5 } })) };
+  const withoutFile = { ...saved['task:' + chat.id], attachmentHistory: false, turns: saved['task:' + chat.id].turns.map(({ attachment, ...rest }) => ({ ...rest, feedback: { rating: 'good', at: 5 } })) };
   assert.equal(collectExamples({ ...saved, ['task:' + chat.id]: withoutFile }, [chat.id]).length, 1, 'the same turn without a file would be an example');
 
-  // A follow-up without a file is an ordinary turn.
+  // A follow-up receives the earlier reply, and retains training exclusion.
   calls.length = 0;
   const next = await queueConversation(chat.id, turnInput({ parent: turn.id, request: 'Show the corrected loop.' }), enqueue);
   assert.equal(next.payload.attachment, undefined);
   await runConversation(next, new AbortController().signal, async () => {}, { enqueue });
   assert.ok(!calls.find(call => call.messages).messages.at(-1).content.includes(ATTACHMENT_LABEL));
-  assert.equal((await read())['task:' + chat.id].turns.at(-1).attachment, undefined);
+  assert.ok(calls.find(call => call.messages).messages.some(message =>
+    message.role === 'assistant' && message.content.includes('skips the last item')));
+  const records = await read(), withFollowUp = records['task:' + chat.id];
+  const followUp = withFollowUp.turns.at(-1);
+  assert.equal(followUp.attachment, undefined);
+  assert.equal(withFollowUp.attachmentHistory, true);
+  assert.equal(JSON.parse(await actor.turnFeedback(chat.id, followUp.id, JSON.stringify({ rating: 'good', at: 7 }))).excludedFromTuning, true);
+  await actor.chatPins(chat.id, JSON.stringify({ action: 'add', pin: { id: crypto.randomUUID(), text: followUp.answer.text,
+    source: { turnId: followUp.id, role: 'assistant' } } }));
+  await actor.chatSummary(chat.id, JSON.stringify({ id: crypto.randomUUID(), from: 1, to: 2,
+    fromTurnId: turn.id, toTurnId: followUp.id, text: 'The earlier file analysis found a skipped item.' }));
+  const after = await read();
+  assert.deepEqual(collectExamples(after, [chat.id]), [], 'feedback and pins remain excluded after reread');
+  const other = { ...chat, id: crypto.randomUUID(), personalChat: true };
+  const eligible = { ...after['task:' + chat.id], attachmentHistory: false, turns: after['task:' + chat.id].turns.slice(1) };
+  const scope = { enabled: true, accountAllows: true, includeEarlierChats: true };
+  assert.ok(recallCandidates({ ['task:' + chat.id]: eligible }, other, scope).length, 'positive recall control');
+  assert.deepEqual(recallCandidates(after, other, scope), [], 'other chats cannot recall file-derived follow-ups');
+  const archivedChat = { ...after['task:' + chat.id], prepared: undefined };
+  const migrating = { ['task:' + chat.id]: archivedChat, ['document:' + file.id]: file };
+  assert.throws(() => workspaceRecords({ ['task:' + chat.id]: after['task:' + chat.id] }), /attached document is missing/);
+  const { records: restored } = workspaceRecords(migrating, { importing: true });
+  const destination = new Project();
+  await destination.workspaceRestore('begin', 'test-ticket', 'synthetic-receipt', '');
+  await destination.workspaceRestore('commit', 'test-ticket', 'synthetic-receipt', JSON.stringify(restored));
+  const reopen = JSON.parse(await destination.read());
+  assert.equal(reopen['task:' + chat.id].attachmentHistory, true);
+  assert.equal(reopen['task:' + chat.id].turns.at(-1).feedback.excludedFromTuning, true);
+  assert.equal(reopen['task:' + chat.id].turns[0].attachment.id, file.id);
+  assert.deepEqual(collectExamples(reopen, [chat.id]), []);
+  // A subsequent stale save that lacks the original turn cannot undo the exclusion.
+  await destination.put('task:' + chat.id, JSON.stringify({ ...eligible, attachmentHistory: undefined }));
+  assert.equal(JSON.parse(await destination.read())['task:' + chat.id].attachmentHistory, true);
   console.log('chat attachments fixture passed');
 } finally {
   process.chdir(os.tmpdir());

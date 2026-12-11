@@ -20,7 +20,11 @@ export const DOCUMENT_EXTENSIONS = Object.freeze(['.pdf', '.docx']);
 // Common source files that have no extension.
 export const TEXT_NAMES = Object.freeze(['makefile', 'dockerfile', 'gemfile', 'rakefile', 'procfile', 'readme', 'license']);
 
-export const CHAT_FILE_ACCEPT = ['.csv', 'text/csv', ...TEXT_EXTENSIONS, ...DOCUMENT_EXTENSIONS].join(',');
+export function chatFileAccept(readers = {}, csv = true) {
+  return [...(csv ? ['.csv', 'text/csv'] : []), ...TEXT_EXTENSIONS,
+    ...DOCUMENT_EXTENSIONS.filter(extension => readers[extension.slice(1)] === true)].join(',');
+}
+export const CHAT_FILE_ACCEPT = chatFileAccept({ pdf: true, docx: true });
 export const UNSUPPORTED_FILE = 'This chat reads text and code files, PDFs, Word (.docx) documents and CSV files. Images, audio, video and other formats aren’t supported by the local text model.';
 
 const extensionOf = name => {
@@ -39,8 +43,12 @@ export function chatFileKind(name) {
 }
 
 /** The honest reason a non-CSV file cannot be attached, or null when it can. */
-export function attachmentProblem(name, size) {
+export function attachmentProblem(name, size, readers) {
   if (chatFileKind(name) !== 'document') return UNSUPPORTED_FILE;
+  const { extension } = extensionOf(name);
+  if (readers && DOCUMENT_EXTENSIONS.includes(extension) && readers[extension.slice(1)] !== true)
+    return extension === '.pdf' ? 'The PDF reader is unavailable on this Mac. Attach a text export instead.'
+      : 'The Word reader is unavailable on this Mac. Attach a text export instead.';
   if (size === 0) return 'This file is empty.';
   if (Number.isFinite(size) && size > DOCUMENT_LIMIT_BYTES) return 'This file is larger than 10 MB, the most a chat can read from one document on this Mac.';
   return null;

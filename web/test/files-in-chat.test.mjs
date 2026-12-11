@@ -192,7 +192,7 @@ test('dragging a file shows Drop to attach; dropping or pasting attaches it', as
 
 test('a code, PDF or Word file joins an ordinary chat, is sent once with one message and shows on that message', async t => {
   const DOC = '0b8c4f3e-2d7a-4e91-8f6b-1c2d3e4f5a6b';
-  const { window, api, chat, root, pick, chip, settle } = chatFixture(t, { canAttachDocuments: () => true });
+  const { window, api, chat, root, pick, chip, settle } = chatFixture(t, { canAttachDocuments: () => true, chatDocumentReaders: () => ({ pdf: true, docx: false }) });
   const record = { id: CHAT, kind: 'conversation', recipeKind: 'general', request: 'Hi', createdAt: 1, status: 'ready',
     model: { id: 'qwen3:4b' }, prepared: { selected: 'baseline' }, turns: [] };
   chat.observe({ tasks: [record], jobs: [] }); chat.selectChat(CHAT); await flush();
@@ -200,6 +200,11 @@ test('a code, PDF or Word file joins an ordinary chat, is sent once with one mes
   pick([{ name: 'photo.png', size: 900 }]);
   assert.equal(chip().dataset.state, 'error');
   assert.match(note(), /Images, audio, video/);
+  assert.match(root.querySelector('input[type=file]').getAttribute('accept'), /\.pdf/);
+  assert.doesNotMatch(root.querySelector('input[type=file]').getAttribute('accept'), /\.docx/);
+  pick([{ name: 'notes.docx', size: 100 }]);
+  assert.match(note(), /Word reader is unavailable/);
+  assert.equal(api.uploads.length, 0);
   pick([{ name: 'thesis.pdf', size: 10 * 1024 * 1024 + 1 }]);
   assert.match(note(), /larger than 10 MB/);
   pick([{ name: 'sales.csv', size: 10 }]);

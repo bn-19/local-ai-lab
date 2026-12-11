@@ -2,7 +2,7 @@ import { canNameChat } from './named-chat.js';
 import {personalProfiles} from './personal-profiles.js';
 import { element as el } from './dashboard.js';
 import { chatFactCheck, conversationKind } from './task-routing.js';
-import { CHAT_FILE_ACCEPT, attachmentProblem, chatFileKind } from './chat-attachments.js';
+import { chatFileAccept, attachmentProblem, chatFileKind } from './chat-attachments.js';
 import { chatSettings } from './chat-settings.js';
 import { taskExamples } from './task-examples.js';
 import { modelCheckPanel } from './model-checks.js';
@@ -388,6 +388,7 @@ export function conversationWorkspace(
     canFactCheck = () => false,
     // Text, code, PDF and Word files in ordinary chats (features.chatAttachments).
     canAttachDocuments = () => false,
+    chatDocumentReaders = () => ({}),
     canPlanTrip = () => false,
     canPlanTasks = () => false,
     canGiveFeedback = () => false,
@@ -1030,7 +1031,7 @@ export function conversationWorkspace(
     }
     original.hidden = !canDraftEmail() || (task && task.request !== '' ? !task.incoming : kind !== 'email');
     attachment.hidden = !canAttach();
-    const accept = documentsAllowed() ? (csvAllowed() ? CHAT_FILE_ACCEPT : CHAT_FILE_ACCEPT.replace('.csv,text/csv,', '')) : '.csv,text/csv';
+    const accept = documentsAllowed() ? chatFileAccept(chatDocumentReaders(), csvAllowed()) : '.csv,text/csv';
     if (file.getAttribute('accept') !== accept) file.setAttribute('accept', accept);
     attachment.disabled = working;
     plus.hidden = attachment.hidden && privacyItem.hidden;
@@ -1477,7 +1478,7 @@ export function conversationWorkspace(
     if (!csv) {
       if (!canAttachDocuments()) return refuse('This chat reads CSV files. PDFs, documents and images aren’t supported by this companion yet.');
       if (!documentsAllowed()) return refuse('Files can be attached to ordinary chats. Start a new chat to ask about this file.');
-      const problem = attachmentProblem(item.name, picked.size);
+      const problem = attachmentProblem(item.name, picked.size, chatDocumentReaders());
       if (problem) return refuse(problem);
       controls();
       return;
