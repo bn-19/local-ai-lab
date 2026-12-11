@@ -1406,6 +1406,7 @@ main:has(> #conversation-view:not([hidden])) { display: flex; flex-direction: co
 .improvement-versions, .improvement-tried { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; }
 .improvement-versions li, .improvement-tried li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; padding: 8px 0; border-top: 1px solid var(--line); }
 .improvement-versions li small, .improvement-tried li small { flex: 1 1 220px; color: var(--muted); }
+.improvement-preferences-guide { margin: 8px 0; padding: 8px 12px; border-left: 3px solid var(--line); white-space: pre-line; overflow-wrap: anywhere; }
 .improvement-versions li[data-status="removed"] { color: var(--muted); }
 .improvement-version-label { display: inline-flex; align-items: center; gap: 8px; min-width: 7ch; }
 .improvement-tried-details { margin-top: 12px; }
