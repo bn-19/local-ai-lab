@@ -1,6 +1,12 @@
 const valuesFormat = new Intl.NumberFormat('en-US', {maximumFractionDigits:2});
 const axisFormat = new Intl.NumberFormat('en-US', {notation:'compact',maximumFractionDigits:1});
 export const number = value => typeof value === 'number' && Number.isFinite(value) ? valuesFormat.format(value) : String(value ?? '—');
+export function dashboardNumber(value, format = valuesFormat) {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return String(value ?? '—');
+  const magnitude = Math.abs(value);
+  return magnitude >= 1e12 || (magnitude > 0 && magnitude < 0.01)
+    ? value.toExponential(2) : format.format(value);
+}
 export function element(tag, attrs = {}, ...children) {
   const node = document.createElement(tag);
   for (const [key, value] of Object.entries(attrs)) {
@@ -38,7 +44,7 @@ function comparisonChart(points, title) {
       class:i === lead ? 'chart-bar chart-bar--lead' : 'chart-bar'}));
     return element('li', {class:'chart-comparison-row'},
       element('span', {class:'chart-comparison-label'}, point.label),
-      element('strong', {class:'chart-comparison-value'}, exactChartNumber(point.value)), plot);
+      element('strong', {class:'chart-comparison-value'}, dashboardNumber(point.value)), plot);
   }));
 }
 
@@ -48,7 +54,7 @@ const exactChartNumber = value => String(value);
 function seriesChart(points, title) {
   const observed = points.filter(point => point.value !== null);
   const { magnitude, min, max, position, zero } = chartScale(observed);
-  const width=640, height=280, left=64, right=78, top=24, bottom=36, plotH=height-top-bottom, plotW=width-left-right;
+  const width=640, height=280, left=86, right=94, top=24, bottom=36, plotH=height-top-bottom, plotW=width-left-right;
   const x = i => left + (points.length === 1 ? plotW / 2 : i * plotW / (points.length - 1));
   const y = value => top + (1 - position(value) / 100) * plotH;
   const base = top + (1 - zero / 100) * plotH;
@@ -57,7 +63,7 @@ function seriesChart(points, title) {
   for (let i=0; i < (min === max ? 1 : 4); i++) {
     const value = min + (max-min) * (i/3), yy = y(value);
     svg.append(svgNode('line', {x1:left,y1:yy,x2:width-right,y2:yy,class:'chart-grid'}),
-      svgNode('text', {x:left-12,y:yy+4,'text-anchor':'end',class:'chart-axis'}, axisFormat.format(magnitude * value)));
+      svgNode('text', {x:left-12,y:yy+4,'text-anchor':'end',class:'chart-axis'}, dashboardNumber(magnitude * Math.max(min, Math.min(max, value)), axisFormat)));
   }
   svg.append(svgNode('line', {x1:left,y1:base,x2:width-right,y2:base,class:'chart-grid chart-baseline'}));
   const id=`chart-fill-${++chartSeq}`;
@@ -89,7 +95,7 @@ function seriesChart(points, title) {
   if (last) {
     svg.append(svgNode('circle',{cx:last.cx,cy:last.cy,r:8,class:'chart-halo'}),
       svgNode('circle',{cx:last.cx,cy:last.cy,r:3.5,class:'chart-dot'}),
-      svgNode('text',{x:last.cx+12,y:last.cy+4,class:'chart-value'},axisFormat.format(last.value)));
+      svgNode('text',{x:last.cx+12,y:last.cy+4,class:'chart-value'},dashboardNumber(last.value, axisFormat)));
   }
   return svg;
 }
@@ -99,7 +105,7 @@ export function chartView(chart) {
   const points = [];
   for (const point of chart.points || []) {
     const value = point.value == null || !Number.isFinite(Number(point.value)) ? null : Number(point.value);
-    if (line || value !== null) points.push({label:String(point.label),value});
+    if (line || value !== null) points.push({label:String(point.label),value,rows:point.rows});
   }
   const head = element('div', {class:'chart-head'}, element('h3',{},chart.title));
   const box = element('section', {class:`chart chart--${line?'trend':'comparison'}`}, head);
@@ -117,7 +123,7 @@ export function chartView(chart) {
     if (!values.open) return;
     values.append(element('div',{class:'table-scroll'},element('table',{},
       element('thead',{},element('tr',{},element('th',{scope:'col'},'Group / period'),element('th',{scope:'col'},'Value'))),
-      element('tbody',{},points.map(p=>element('tr',{},element('th',{scope:'row'},p.label),element('td',{},p.value === null ? 'No value' : exactChartNumber(p.value))))))));
+      element('tbody',{},points.map(p=>element('tr',{},element('th',{scope:'row'},p.label),element('td',{},p.value === null ? (p.rows === 0 ? 'No rows' : 'No value') : exactChartNumber(p.value))))))));
     values.removeEventListener('toggle', buildTable);
   });
   box.append(values);
@@ -155,12 +161,12 @@ export function statisticalInsightsView(data) {
   const points=(chart?.points||[]).filter(p=>typeof p.value==='number'&&Number.isFinite(p.value)).slice().sort((a,b)=>b.value-a.value);
   const items=[];
   const percent=source.unit==='percent';
-  if(points.length)items.push(element('li',{},element('strong',{},String(points[0].label)),` has the highest shown ${measure.operation==='count'?'row count':measure.operation==='mean'?'average '+(measure.column||'value'):'value'}: ${number(points[0].value)}${percent?'%':''}.`));
+  if(points.length)items.push(element('li',{},element('strong',{},String(points[0].label)),` has the highest shown ${measure.operation==='count'?'row count':measure.operation==='mean'?'average '+(measure.column||'value'):'value'}: ${dashboardNumber(points[0].value)}${percent?'%':''}.`));
   const difference=points.length>1 ? points[0].value-points[1].value : null;
-  if(Number.isFinite(difference))items.push(element('li',{},`The gap between the two highest shown groups is ${number(difference)}${percent?' percentage points':' in the selected measure'}.`));
+  if(Number.isFinite(difference))items.push(element('li',{},`The gap between the two highest shown groups is ${dashboardNumber(difference)}${percent?' percentage points':' in the selected measure'}.`));
   const trend=(data.charts||[]).find(c=>c.kind==='line');
   const periods=(trend?.points||[]).filter(p=>typeof p.value==='number'&&Number.isFinite(p.value));
-  if(periods.length>1){const first=periods[0],last=periods.at(-1);items.push(element('li',{},`From ${first.label} to ${last.label}, the selected measure changed from ${number(first.value)} to ${number(last.value)}.`));}
+  if(periods.length>1){const first=periods[0],last=periods.at(-1);items.push(element('li',{},`From ${first.label} to ${last.label}, the selected measure changed from ${dashboardNumber(first.value)} to ${dashboardNumber(last.value)}.`));}
   if(!items.length)items.push(element('li',{},'No comparable values for this selection.'));
   return element('section',{class:'data-insights','aria-labelledby':'data-insights-title'},element('h3',{id:'data-insights-title'},'What stands out'),element('ul',{},items),element('details',{},element('summary',{},'How these insights are calculated'),element('p',{},'Comparisons use the calculated groups and periods shown in this dashboard. They describe this selection, not causation or statistical significance.')));
 }

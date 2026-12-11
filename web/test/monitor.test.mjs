@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {monitorView,failedJobRecovery} from '../src/activity-state.js';
+import {monitorView,failedJobRecovery,savedToolBuildJob} from '../src/activity-state.js';
 test('only confirmed completion fills circles; failed jobs never complete result',()=>{
  const view=monitorView({jobs:[{id:'j',kind:'document',status:'failed',startedAt:1000,finishedAt:4000}]},9000);
  assert.equal(view.steps.find(s=>s.label==='Local work').state,'stopped');
@@ -30,4 +30,15 @@ test('failed-job recovery routes only to account-visible saved work or diagnosti
   assert.deepEqual(failedJobRecovery({status:'failed',taskId:'different-account'},state),{label:'Review Mac settings'});
   assert.equal(failedJobRecovery({status:'cancelled',taskId:'chat'},state),null);
   assert.equal(failedJobRecovery({status:'running',taskId:'chat'},state),null);
+});
+
+test('a failed tool build targets the account-visible saved build, never an unrelated job',()=>{
+ const build={id:'build-job',kind:'tool-build',status:'failed',taskId:'saved-build'};
+ const task={id:build.taskId,kind:'tool'};
+ const other={id:'other-job',kind:'tool-build',status:'interrupted',taskId:'other-account'};
+ const state={tasks:[task],jobs:[build,other]};
+ assert.equal(savedToolBuildJob(task,state),build);
+ assert.deepEqual(failedJobRecovery(build,state),{label:'Open saved build',taskId:task.id});
+ assert.deepEqual(failedJobRecovery(other,state),{label:'Review Mac settings'});
+ assert.deepEqual(failedJobRecovery(build,{...state,jobs:[other]}),{label:'Review Mac settings'});
 });

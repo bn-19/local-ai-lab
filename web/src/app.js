@@ -1,4 +1,4 @@
-import {failedJobRecovery} from './activity-state.js';
+import {failedJobRecovery,savedToolBuildJob} from './activity-state.js';
 import {restoreAccount} from './account-return.js';
 import {conversationTitle,conversationWorkspace} from './conversation.js';
 import {trendWorkspace,trendResultView} from './trends.js';
@@ -8,7 +8,7 @@ import {toolBuildView} from './tool-build.js';
 import {accountWorkspace} from './accounts.js';
 import {modelInventoryView} from './model-inventory.js';
 import { LocalAPI, selectActivityTask, observeLocalActivity } from './api.js';
-import { element as el, chartView, number, measureColumns, tuningResultView, statisticalInsightsView } from './dashboard.js';
+import { element as el, chartView, dashboardNumber, number, measureColumns, tuningResultView, statisticalInsightsView } from './dashboard.js';
 import { chatSidebar, sidebarLayout } from './sidebar.js';
 import { macStatus } from './mac-status.js';
 import { settingsDialog, applyAppearance, readAppearance, saveAppearance } from './settings.js';
@@ -660,7 +660,7 @@ async function loadTask(id, openWorkspace=false) {
   }
   if(task.kind==='tool'&&!task.toolResult){
     const state=await api.get('/api/state');if(generation!==epoch||load!==taskLoad)return;
-    const job=(state.jobs||[]).filter(j=>j.taskId===task.id&&j.kind==='tool-build').at(-1);
+    const job=savedToolBuildJob(task,state);
     if(!job){notify('No saved creation job was found. Your existing tools are unchanged.',true);return;}
     const card=toolCardFor(null,task.request||'');if(!card)return;
     view('conversation');conversation.showFlow({request:task.request||'',title:task.request||'Reusable model',card,kind:'tool'});
@@ -707,7 +707,11 @@ function renderDashboard(data,fineTune=null,liveReport=null) {
   const results=el('div',{class:'dashboard-results'});
   const heading=el('div',{class:'dashboard-heading'},el('div',{},title,summary),tools);
   panel.hidden=false;
-  panel.replaceChildren(heading,status,results);
+  const followup=el('form',{class:'followup'},el('label',{class:'sr-only',for:'followup'},'Ask a follow-up'),el('input',{id:'followup',required:true,maxlength:2000,placeholder:'What else would you like to understand?'}),el('button',{class:'primary',type:'submit',disabled:busy},'Ask'));
+  followup.addEventListener('submit',event=>{event.preventDefault();run(async()=>{const result=await api.post('/api/tasks/'+encodeURIComponent(currentTask)+'/followup',{request:followup.querySelector('input').value.trim()});currentTask=result.taskId;taskLoad++;selectActivityTask(currentTask);await watchJob(result.jobId);});});
+  panel.replaceChildren(heading,status,results,followup);
+  if (liveReport) panel.append(el('details', {class:'source-note'},
+    el('summary', {}, 'Saved reporting result'), el('pre', {}, JSON.stringify(liveReport, null, 2))));
   const filter=data.filters?.[0];
   let applied='', sequence=0;
   if (filter) {
@@ -725,7 +729,7 @@ function renderDashboard(data,fineTune=null,liveReport=null) {
         const {lead, rowsUsed}=renderResults(updated);
         const leadLabel=lead?.label==='Included rows'?'Entries analyzed':lead?.label;
         status.textContent=[`Dashboard updated for ${value || 'all groups'}.`,
-          lead ? `${leadLabel}: ${number(lead.value)}.` : Number.isFinite(rowsUsed) ? `${number(rowsUsed)} entries.` : ''].filter(Boolean).join(' ');
+          lead ? `${leadLabel}: ${dashboardNumber(lead.value)}.` : Number.isFinite(rowsUsed) ? `${number(rowsUsed)} entries.` : ''].filter(Boolean).join(' ');
       } catch(error) {
         if(!current())return;
         select.value=applied;
@@ -741,15 +745,11 @@ function renderDashboard(data,fineTune=null,liveReport=null) {
     const rowsUsed=source.filteredRows??source.rows;
     summary.textContent=[measure.trim(),Number.isFinite(rowsUsed)?`${number(rowsUsed)}${Number.isFinite(source.rows)&&source.rows!==rowsUsed?' of '+number(source.rows):''} entries`:null,applied?`${filter.column}: ${applied}`:null].filter(Boolean).join(' · ');
     results.replaceChildren();
-    results.append(el('div',{class:'kpis'},(data.kpis||[]).map((k,i)=>el('div',{class:i===0?'kpi kpi--lead':'kpi'},el('small',{},k.label==='Included rows'?'Entries analyzed':k.label),el('strong',{},number(k.value))))));
+    results.append(el('div',{class:'kpis'},(data.kpis||[]).map((k,i)=>el('div',{class:i===0?'kpi kpi--lead':'kpi'},el('small',{},k.label==='Included rows'?'Entries analyzed':k.label),el('strong',{},dashboardNumber(k.value))))));
     results.append(statisticalInsightsView(data));
     results.append(el('div',{class:'charts'},(data.charts||[]).map(chartView)));
     if(fineTune)results.append(el('details',{class:'workflow-disclosure','data-workflow':'training-results'},el('summary',{},'Reporting model · measured tuning'),tuningResultView(fineTune)));
     results.append(el('details',{class:'source-note'},el('summary',{},'Source and measure'),el('p',{},`${number(source.filteredRows??source.rows)} of ${number(source.rows)} rows · ${measure} · Negative values: ${source.negativePolicy||'as supplied'}. Model: ${data.model?.id||'not reported'} · Configuration: ${data.configuration||'not reported'}.`)));
-    const followup=el('form',{class:'followup'},el('label',{class:'sr-only',for:'followup'},'Ask a follow-up'),el('input',{id:'followup',required:true,maxlength:2000,placeholder:'What else would you like to understand?'}),el('button',{class:'primary',type:'submit',disabled:busy},'Ask'));
-    followup.addEventListener('submit',event=>{event.preventDefault();run(async()=>{const result=await api.post(`/api/tasks/${encodeURIComponent(currentTask)}/followup`,{request:$('followup').value.trim()});currentTask=result.taskId;taskLoad++;selectActivityTask(currentTask);await watchJob(result.jobId);});});results.append(followup);
-    if (liveReport) results.append(el('details', {class:'source-note'},
-      el('summary', {}, 'Saved reporting result'), el('pre', {}, JSON.stringify(liveReport, null, 2))));
     return {lead:data.kpis?.[0],rowsUsed};
   }
 }

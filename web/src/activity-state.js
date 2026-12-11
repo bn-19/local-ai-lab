@@ -74,9 +74,15 @@ export function activityView(state = {}, taskId = null) {
     device:`Device queue · ${activeCount} running · ${queuedCount} waiting`};
 }
 
+export function savedToolBuildJob(task, state) {
+  if (task?.kind !== 'tool' || task.toolResult) return null;
+  return list(state?.jobs).findLast(job => job.taskId === task.id && job.kind === 'tool-build') ?? null;
+}
+
 export function failedJobRecovery(job, state) {
   if (!['failed','interrupted'].includes(job?.status)) return null;
   const task = list(state?.tasks).find(task => task.id === job.taskId);
+  if (job.kind === 'tool-build' && savedToolBuildJob(task, state)) return { label:'Open saved build', taskId:task.id };
   if (task?.kind === 'conversation') return { label:'Open chat', taskId:task.id };
   if (task?.dashboard || task?.documentResult || task?.textResult || task?.trendResult || task?.toolResult)
     return { label:'Open saved work', taskId:task.id };

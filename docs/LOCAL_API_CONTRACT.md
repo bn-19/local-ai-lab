@@ -17,6 +17,8 @@ Implemented v1 routes (selected response fields shown; verify health before clai
 
 Dashboard: `{kpis:[{label,value}],charts:[{title,kind:'bar'|'line',points:[{label,value}]}],filters:[{column,values:string[]}],source:{name,rows,filteredRows,measure,negativePolicy,dateColumn,groupColumn},model:{id,digest},configuration:string}`. Render labels with textContent, SVG nodes or safe framework escaping. At least group bar + date trend when date exists; absent dates need second useful grouping/chart, never fabricate a timeline.
 
+Dashboard monthly line points also include `rows`, the count of dated rows after the category filter and before negative-value exclusion. The series spans at most 240 calendar months, starting at the earliest selected month. An observed zero is `value: 0`. A month with no usable measure has `value: null` and a positive row count. A month with no rows has `value: null, rows: 0`. Both null cases break the line.
+
 The pairing and authenticated origin checks below apply to these routes, including health; private endpoints do not allow wildcard CORS. The native app embeds the local interface and pairs automatically. The optional hosted UI requires explicit pairing.
 
 Reusable tool creation and runs use `/api/tools`. Monthly reports, saved definitions and new-file runs use `/api/trends` and `/api/trend-tools`. Conversation turns use `POST /api/conversations/:id/turns` and return a job ID. These routes share the Device queue and job cancellation. [Reusable tool contracts](REUSABLE_TOOLS.md) · [CSV trends](CSV_TRENDS.md)

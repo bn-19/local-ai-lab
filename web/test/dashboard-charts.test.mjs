@@ -30,6 +30,7 @@ test('comparison rows keep full group names, exact values and a common signed ze
   assert.deepEqual(rows.map(row=>row.querySelector('line').getAttribute('x1')),['50','50','50','50']);
   assert.deepEqual(rows.slice(0,2).map(row=>[row.querySelector('rect').getAttribute('x'),row.querySelector('rect').getAttribute('width')]),[['50','50'],['0','50']]);
   assert.equal(rows[2].querySelector('rect'),null);
+  assert.deepEqual(rows.map(row=>row.querySelector('strong').textContent),['1.80e+308','-1.80e+308','0','4.94e-324']);
   assert.deepEqual(openTable(view,window),points.slice(0,4).map(point=>[point.label,String(point.value)]));
 });
 test('a capped comparison still makes every original value available in the table',t=>{
@@ -42,10 +43,14 @@ test('a capped comparison still makes every original value available in the tabl
 });
 test('a line leaves a gap in bounded geometry and keeps a zero observation',t=>{
   const window=dom(t);
-  const points=[Number.MAX_VALUE,-Number.MAX_VALUE,null,0,Number.MIN_VALUE].map((value,i)=>({label:'Jan '+i,value}));
+  const points=[Number.MAX_VALUE,-Number.MAX_VALUE,null,null,0,Number.MIN_VALUE]
+    .map((value,i)=>({label:'Jan '+i,value,rows:i===3?0:1}));
   const view=chartView({kind:'line',title:'Workshop trend',points});
   assert.equal(view.querySelectorAll('.chart-line').length,2);
   assert.equal(view.querySelectorAll('.chart-dot').length,5);
   assert.doesNotMatch(view.querySelector('svg').outerHTML,/Infinity|NaN/);
-  assert.deepEqual(openTable(view,window).slice(2),[['Jan 2','No value'],['Jan 3','0'],['Jan 4',String(Number.MIN_VALUE)]]);
+  assert.ok([...view.querySelectorAll('svg text')].every(node=>node.textContent.length<=12));
+  assert.deepEqual(openTable(view,window).slice(2),[
+    ['Jan 2','No value'],['Jan 3','No rows'],['Jan 4','0'],['Jan 5',String(Number.MIN_VALUE)],
+  ]);
 });
