@@ -668,6 +668,12 @@ export function conversationWorkspace(
     'aria-relevant': 'additions',
   });
   const pending = el('p', { class: 'chat-question chat-bubble', hidden: true });
+  // A plain-text reply grows here while the local model writes it. It is a
+  // preview from the running job (model text, shown as text only); the saved
+  // reply replaces it. The status row announces progress, not each word.
+  const liveText = el('p', { class: 'chat-answer-preview' });
+  const liveReply = el('div', { class: 'chat-reply chat-reply-live', hidden: true, 'aria-busy': 'true' },
+    el('span', { class: 'chat-mark', 'aria-hidden': 'true' }), el('div', { class: 'chat-reply-body' }, liveText));
   // Inline setup card: needs a model → downloading → ready (one line).
   const setupTitle = el('h2', { class: 'inline-card-title', id: 'chat-setup-title-' + uid });
   const setupModel = el('p', { class: 'inline-card-model' });
@@ -706,7 +712,7 @@ export function conversationWorkspace(
   const status = el('p', { role: 'status', class: 'chat-status' });
   const notice = el('div', { class: 'chat-notice', 'data-kind': 'info', 'data-empty': 'true' },
     el('span', { class: 'chat-mark', 'aria-hidden': 'true' }), status, el('div', { class: 'chat-notice-actions' }, stop, retry));
-  const tail = el('div', { class: 'chat-tail' }, pending, tailReady, setupCard, lookupCard, notice);
+  const tail = el('div', { class: 'chat-tail' }, pending, liveReply, tailReady, setupCard, lookupCard, notice);
   // Files in chat (redesign phase 4): a monthly report review or a tool build
   // runs as an inline card under the question that started it.
   const flowSlot = el('div', { class: 'chat-flow', hidden: true });
@@ -757,6 +763,15 @@ export function conversationWorkspace(
     if (status.textContent !== text) status.textContent = text;
   };
   const active = (j) => j && ['running', 'queued'].includes(j.status);
+  // Shows the running job's streamed text, or hides the preview. Returns the
+  // preview shown, if any.
+  function showLive(j) {
+    const preview = j?.status === 'running' && typeof j.live?.text === 'string' && j.live.text.trim() ? j.live : null;
+    liveReply.hidden = !preview;
+    const text = preview ? preview.text + (preview.truncated ? '…' : '') : '';
+    if (liveText.textContent !== text) liveText.textContent = text;
+    return preview;
+  }
   const responding = j => /^Responding on this Mac$/.test(String(j?.stage || '').trim());
   function requestKind(request) {
     request = request.trim();
@@ -1066,6 +1081,7 @@ export function conversationWorkspace(
     source.hidden = true;
     turns.replaceChildren();
     pending.hidden = details.hidden = true;
+    showLive(null);
     drawer.hidden = true;
     menuPopup.close(); modelPopup.close(); plusPopup.close();
     setStatus('');
@@ -1353,9 +1369,11 @@ export function conversationWorkspace(
     if (active(job)) {
       pending.hidden = false;
       pending.textContent = job.payload?.request || '';
-      setStatus(progressLabel(job), 'progress');
+      const preview = showLive(record?.turns?.some(turn => turn.id === job.payload?.turnId) ? null : job);
+      setStatus(preview && responding(job) ? (preview.done ? 'Finishing the reply…' : 'Writing…') : progressLabel(job), 'progress');
     } else if (changed) {
       pending.hidden = true;
+      showLive(null);
       const stopped = job.status === 'cancelled';
       setStatus(job.status === 'ready' ? '' : job.error || (stopped ? 'Stopped.' : `Request ${job.status}.`), stopped ? 'stopped' : 'error');
       if (job.status !== 'ready' && !prompt.value && !['tune','restore-base'].includes(job.payload?.mode)) prompt.value = job.payload?.request || '';
