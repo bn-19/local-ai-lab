@@ -2,9 +2,10 @@
 
 ## Unreleased
 
+- Stream plain-text chat replies from the MLX model too, so words appear while it writes; the worker that produces the reply is unchanged, so tuned chat adapters need no retest, and structured steps still arrive whole.
 - Attach a text or code file, a PDF or a Word document to a message in an ordinary chat. The file stays on this Mac, is quoted to the model as data (whole when it fits, otherwise matching passages, and the message says so), and turns with a file never feed background improvement. CSV attachments keep their existing analytics path.
 - Label every reviewed model as running well, close, or too big for this Mac, suggest one starter model on first launch by memory tier, and prefer larger reviewed models on Macs with more memory.
-- Stream plain-text chat replies from Ollama models so words appear while the local model writes; the validated reply still replaces the preview when it is saved. MLX replies still arrive whole.
+- Stream plain-text chat replies from Ollama models so words appear while the local model writes; the validated reply still replaces the preview when it is saved.
 - Keep requested names and exact sentence counts in short drafts, and run installed-model comparisons only when requested.
 - Show download approval and progress during first model setup.
 - Return plain source without a single wrapping Markdown fence when explicitly requested, preserving the enclosed code.
