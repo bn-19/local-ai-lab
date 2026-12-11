@@ -80,7 +80,7 @@ function seriesChart(points, title) {
     for (const [cx,cy] of segment) svg.append(svgNode('circle',{cx,cy,r:2.5,class:'chart-dot'}));
     segment=[];
   };
-  const stride=Math.max(1,Math.ceil(points.length/5));
+  const lastIndex=points.length-1, stride=Math.max(1,Math.ceil(lastIndex/5));
   points.forEach((point,i) => {
     if (point.value === null) flush();
     else {
@@ -88,7 +88,7 @@ function seriesChart(points, title) {
       segment.push([cx,cy]);
       last={cx,cy,value:point.value};
     }
-    if (i%stride===0) svg.append(svgNode('text',{x:x(i),y:height-10,'text-anchor':'middle',class:'chart-axis'},
+    if (i===lastIndex || (i%stride===0 && lastIndex-i>=Math.ceil(stride/2))) svg.append(svgNode('text',{x:x(i),y:height-10,'text-anchor':'middle',class:'chart-axis'},
       point.label.length>13 ? point.label.slice(0,12)+'…' : point.label));
   });
   flush();
@@ -109,21 +109,33 @@ export function chartView(chart) {
   }
   const head = element('div', {class:'chart-head'}, element('h3',{},chart.title));
   const box = element('section', {class:`chart chart--${line?'trend':'comparison'}`}, head);
-  const shown = points.slice(0,40);
+  const shown = line ? points.slice(-40) : points.slice(0,40);
+  const earlier = line && Array.isArray(chart.earlierPoints) ? chart.earlierPoints : [];
+  const omitted = line ? earlier.length + points.length - shown.length : 0;
+  if (omitted && shown.length) {
+    const start = shown[0].label, end = shown.at(-1).label;
+    const range = start === end ? start : start + ' to ' + end;
+    box.append(element('p', {class:'chart-meta'},
+      'Plot covers ' + range + '. ' + omitted + (omitted === 1 ? ' earlier month is' : ' earlier months are') + ' in the exact table.'));
+  }
   if (!shown.some(point => point.value !== null)) box.append(element('p',{class:'chart-empty'},
-    points.some(point => point.value !== null) ? 'No values in the plotted periods. See the exact table.' : 'No values for this filter.'));
+    (omitted || points.some(point => point.value !== null)) ? 'No values in the plotted periods. See the exact table.' : 'No values for this filter.'));
   else {
     const unit = line ? 'period' : 'group';
-    head.append(element('span',{class:'chart-meta'},`${points.length} ${unit}${points.length === 1 ? '' : 's'}`));
+    const total = line ? shown.length : points.length;
+    head.append(element('span',{class:'chart-meta'},total + ' ' + unit + (total === 1 ? '' : 's')));
     box.append(line ? seriesChart(shown, chart.title) : comparisonChart(shown, chart.title));
   }
-  if (!points.length) return box;
-  const values = element('details', {}, element('summary', {}, `${points.length} calculated values${points.length>40?' (first 40 plotted)':''}`));
+  if (!points.length && !earlier.length) return box;
+  const total = earlier.length + points.length;
+  const caption = line ? total + ' months in the exact table' :
+    points.length + ' calculated values' + (points.length > 40 ? ' (first 40 plotted)' : '');
+  const values = element('details', {}, element('summary', {}, caption));
   values.addEventListener('toggle', function buildTable() {
     if (!values.open) return;
     values.append(element('div',{class:'table-scroll'},element('table',{},
-      element('thead',{},element('tr',{},element('th',{scope:'col'},'Group / period'),element('th',{scope:'col'},'Value'))),
-      element('tbody',{},points.map(p=>element('tr',{},element('th',{scope:'row'},p.label),element('td',{},p.value === null ? (p.rows === 0 ? 'No rows' : 'No value') : exactChartNumber(p.value))))))));
+      element('thead',{},element('tr',{},element('th',{scope:'col'},line ? 'Month' : 'Group / period'),element('th',{scope:'col'},'Value'))),
+      element('tbody',{},[...earlier,...points].map(p=>element('tr',{},element('th',{scope:'row'},p.label),element('td',{},p.value === null ? (p.rows === 0 ? 'No rows' : 'No value') : exactChartNumber(p.value))))))));
     values.removeEventListener('toggle', buildTable);
   });
   box.append(values);
@@ -165,8 +177,8 @@ export function statisticalInsightsView(data) {
   const difference=points.length>1 ? points[0].value-points[1].value : null;
   if(Number.isFinite(difference))items.push(element('li',{},`The gap between the two highest shown groups is ${dashboardNumber(difference)}${percent?' percentage points':' in the selected measure'}.`));
   const trend=(data.charts||[]).find(c=>c.kind==='line');
-  const periods=(trend?.points||[]).filter(p=>typeof p.value==='number'&&Number.isFinite(p.value));
+  const periods=[...(trend?.earlierPoints||[]),...(trend?.points||[])].filter(p=>typeof p.value==='number'&&Number.isFinite(p.value));
   if(periods.length>1){const first=periods[0],last=periods.at(-1);items.push(element('li',{},`From ${first.label} to ${last.label}, the selected measure changed from ${dashboardNumber(first.value)} to ${dashboardNumber(last.value)}.`));}
   if(!items.length)items.push(element('li',{},'No comparable values for this selection.'));
-  return element('section',{class:'data-insights','aria-labelledby':'data-insights-title'},element('h3',{id:'data-insights-title'},'What stands out'),element('ul',{},items),element('details',{},element('summary',{},'How these insights are calculated'),element('p',{},'Comparisons use the calculated groups and periods shown in this dashboard. They describe this selection, not causation or statistical significance.')));
+  return element('section',{class:'data-insights','aria-labelledby':'data-insights-title'},element('h3',{id:'data-insights-title'},'What stands out'),element('ul',{},items),element('details',{},element('summary',{},'How these insights are calculated'),element('p',{},'Comparisons use the calculated groups and periods in this dashboard, including earlier months in the exact table. They describe this selection, not causation or statistical significance.')));
 }

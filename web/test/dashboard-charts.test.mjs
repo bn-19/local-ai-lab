@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { parseHTML } from 'linkedom';
-import { chartView } from '../src/dashboard.js';
+import { chartView, statisticalInsightsView } from '../src/dashboard.js';
 
 function dom(t) {
   const {document,window}=parseHTML('<html><body></body></html>');
@@ -53,4 +53,45 @@ test('a line leaves a gap in bounded geometry and keeps a zero observation',t=>{
   assert.deepEqual(openTable(view,window).slice(2),[
     ['Jan 2','No value'],['Jan 3','No rows'],['Jan 4','0'],['Jan 5',String(Number.MIN_VALUE)],
   ]);
+});
+
+
+test('the monthly plot discloses its range and retains earlier observations in the exact table',t=>{
+  const window=dom(t);
+  const points=[
+    {label:'2025-03',value:null,rows:0},
+    {label:'2025-04',value:1250,rows:1},
+    {label:'2025-05',value:850,rows:1},
+  ];
+  const earlierPoints=[
+    {label:'2001-02',value:0,rows:1},
+    {label:'2001-03',value:null,rows:1},
+  ];
+  const chart={kind:'line',title:'Monthly trend',points,earlierPoints};
+  const view=chartView(chart);
+  assert.match(view.textContent,/Plot covers 2025-03 to 2025-05\. 2 earlier months are in the exact table\./);
+  assert.equal(view.querySelectorAll('.chart-line').length,1);
+  assert.match(view.querySelector('svg').textContent,/2025-05/);
+  assert.doesNotMatch(view.querySelector('svg').textContent,/2001/);
+  assert.deepEqual(openTable(view,window),[
+    ['2001-02','0'],['2001-03','No value'],['2025-03','No rows'],['2025-04','1250'],['2025-05','850'],
+  ]);
+  assert.match(statisticalInsightsView({charts:[chart]}).textContent,/From 2001-02 to 2025-05, the selected measure changed from 0 to 850/);
+});
+
+test('saved monthly charts without history metadata plot recent available months and keep their exact values',t=>{
+  const window=dom(t);
+  const points=Array.from({length:42},(_,i)=>({label:'Period '+(i+1),value:i}));
+  const view=chartView({kind:'line',title:'Saved monthly chart',points});
+  assert.match(view.textContent,/Plot covers Period 3 to Period 42\. 2 earlier months are in the exact table\./);
+  assert.equal(view.querySelectorAll('.chart-dot').length,41);
+  assert.deepEqual(openTable(view,window)[0],['Period 1','0']);
+  assert.equal(view.querySelectorAll('tbody tr').length,42);
+
+  const single=chartView({kind:'line',title:'Single month',points:[{label:'2025-05',value:0,rows:1}]});
+  assert.match(single.querySelector('svg').textContent,/2025-05/);
+  assert.doesNotMatch(single.textContent,/earlier/);
+  const empty=chartView({kind:'line',title:'Empty',points:[],earlierPoints:[]});
+  assert.match(empty.textContent,/No values for this filter/);
+  assert.equal(empty.querySelector('details'),null);
 });
