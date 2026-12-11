@@ -13,7 +13,7 @@ import {
   collectExamples, newExamples, splitExamples, promotionDecision, improvementGate, improvementStatus, runModelImprovement,
   processReleases, useVersion, checkedSettings, improvedBinding, defaultImprovementSettings, recordKey, FIXED_CHECKS,
   MIN_TOTAL_EXAMPLES, MIN_INTERVAL_MS, IDLE_MS, sourceOf, settingsOf, scheduledImprovementAllowed, saveImprovementSettings, answerOffer,
-  improvementOffer,
+  improvementOffer, publicImprovementSettings,
 } from '../lib/model-improvement.mjs';
 import { powerSource, reclaimableMemoryGB } from '../lib/health.mjs';
 import { deriveModels } from '../lib/model-records.mjs';
@@ -162,6 +162,45 @@ test('the edit box promises learning only where an edit can become an example', 
   const withFile = chat(0), plain = turnOf();
   withFile.turns = [{ ...turnOf(), attachment: { name: 'notes.txt' } }, plain];
   assert.match(editHint(withFile, plain), /never used/);
+});
+
+test('edited replies count only once the account opt-in includes them', () => {
+  const record = chat(0);
+  record.turns = [{ id: id(), at: 1, request: 'Draft it', answer: { kind: 'text', text: 'Model text' },
+    feedback: { rating: 'good', at: 20, edited: { text: 'Mine', at: 50 } } }];
+  const { records, model } = world({ good: 0, extraChats: [record] });
+  const used = records => collectExamples(records, model.chatIds).filter(example => example.chatId === record.id)
+    .map(example => example.source + ':' + example.response);
+  // Turning improvement on from Settings names edited replies, so they count.
+  assert.equal(settingsOf(records).includeEdits, true);
+  assert.equal(publicImprovementSettings(settingsOf(records)).includeEdits, true);
+  assert.deepEqual(used(records), ['edited:Mine']);
+  // An opt-in made before edits were a source: the edit is ignored and the
+  // turn counts as it did before (its Good rating), until the person says yes.
+  const before = { ...records, improvementSettings: { ...records.improvementSettings } };
+  delete before.improvementSettings.includeEdits;
+  assert.equal(settingsOf(before).includeEdits, false);
+  assert.equal(publicImprovementSettings(settingsOf(before)).includeEdits, false);
+  assert.deepEqual(used(before), ['good:Model text']);
+  assert.equal(improvementStatus({ records: before, model, machine: idleMachine, now: NOW }).sources.edited, 0);
+  // Turning it on again while it is already on does not include them.
+  assert.equal(checkedSettings({ scheduleEnabled: true }, settingsOf(before)).includeEdits, false);
+  // The Settings prompt's Yes includes them.
+  const yes = { ...before, improvementSettings: checkedSettings({ includeEdits: true }, settingsOf(before)) };
+  assert.deepEqual(used(yes), ['edited:Mine']);
+  // The Yes needs improvement on, comes alone and is a boolean.
+  assert.throws(() => checkedSettings({ includeEdits: true }, defaultImprovementSettings()), /Turn on background improvement first/);
+  assert.throws(() => checkedSettings({ includeEdits: true, scheduleEnabled: true }, settingsOf(before)), /Choose one/);
+  assert.throws(() => checkedSettings({ includeEdits: 'yes' }, settingsOf(before)), /Choose on or off/);
+  // Turning improvement off clears it; a leftover flag without consent never counts.
+  const off = checkedSettings({ scheduleEnabled: false }, settingsOf(yes));
+  assert.equal(off.includeEdits, undefined);
+  assert.equal(settingsOf({ improvementSettings: { paused: true, includeEdits: true } }).includeEdits, false);
+  assert.equal(settingsOf({ improvementSettings: { ...off, includeEdits: true } }).includeEdits, false);
+  // Turning it back on from Settings includes them again.
+  assert.equal(checkedSettings({ scheduleEnabled: true }, settingsOf({ improvementSettings: off })).includeEdits, true);
+  // includeEdits:false takes them out again.
+  assert.equal(settingsOf({ improvementSettings: checkedSettings({ includeEdits: false }, settingsOf(yes)) }).includeEdits, false);
 });
 
 test('split keeps held-out examples apart from training and always adds the fixed checks', () => {

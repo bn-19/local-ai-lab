@@ -206,6 +206,28 @@ test('Settings › Improvement: pause all, power, unknown power, idle and versio
   assert.deepEqual(api.calls.at(-1), ['PATCH', '/api/improvement/settings', { keepVersions: 4 }]);
 });
 
+test('Settings › Improvement: an opt-in from before edits asks once before edited replies count', async t => {
+  dom(t);
+  const api = fakeApi(status({ settings: { ...status().settings, paused: false, scheduleEnabled: true, includeEdits: false } }));
+  const panel = improvementSettingsPanel(api);
+  document.body.append(panel.element);
+  await panel.load();
+  const prompt = panel.element.querySelector('.improvement-edits-prompt');
+  assert.equal(prompt.hidden, false);
+  assert.match(prompt.textContent, /Learn from replies you edit too\?/);
+  assert.match(prompt.textContent, /Until you say yes, it keeps using only Good replies, approved corrections and pins/);
+  prompt.querySelector('button').click();
+  await flush();
+  assert.deepEqual(api.calls.at(-1), ['PATCH', '/api/improvement/settings', { includeEdits: true }]);
+  assert.equal(prompt.hidden, true, 'asked once: gone after Yes');
+  // Not shown while improvement is off, or once edits are included.
+  for (const settings of [{ scheduleEnabled: false, includeEdits: false }, { scheduleEnabled: true, includeEdits: true }]) {
+    const other = improvementSettingsPanel(fakeApi(status({ settings: { ...status().settings, ...settings } })));
+    await other.load();
+    assert.equal(other.element.querySelector('.improvement-edits-prompt').hidden, true);
+  }
+});
+
 test('Mac status: a background improvement is named, marked low priority and can be stopped', async t => {
   const { document } = dom(t);
   const parts = { chip: document.createElement('button'), badge: document.createElement('span'), jobs: document.createElement('span'), popover: document.createElement('div') };
