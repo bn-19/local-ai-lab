@@ -2,6 +2,7 @@ import { canNameChat } from './named-chat.js';
 import {personalProfiles} from './personal-profiles.js';
 import { element as el } from './dashboard.js';
 import { chatFactCheck, conversationKind } from './task-routing.js';
+import { chatFileAccept, attachmentProblem, chatFileKind } from './chat-attachments.js';
 import { chatSettings } from './chat-settings.js';
 import { taskExamples } from './task-examples.js';
 import { modelCheckPanel } from './model-checks.js';
@@ -291,6 +292,17 @@ export const REPEATABLE_REPORT = new RegExp([
 // The companion's CSV upload limit (server.mjs: 500 MB).
 export const CSV_LIMIT_BYTES = 500 * 1024 * 1024;
 const ATTACH_NOTE = 'Processed on this Mac · Excluded from training';
+// The file a message was sent with, on that message. Text only (safe rendering).
+function attachmentChip(item) {
+  if (!item || typeof item.name !== 'string') return null;
+  const size = fileSize(item.bytes);
+  const scope = item.scope === 'passages'
+    ? 'Too long to read whole: ' + item.excerpts + (item.excerpts === 1 ? ' excerpt' : ' excerpts') + ' used'
+    : '';
+  return el('p', { class: 'chat-attachment', title: ATTACH_NOTE },
+    el('span', { 'aria-hidden': 'true' }, chatIcons.file()), el('span', {}, item.name),
+    size || scope ? el('small', {}, [size, scope].filter(Boolean).join(' · ')) : null);
+}
 const fileSize = bytes => !Number.isFinite(bytes) ? '' : bytes >= 1e6 ? (Math.round(bytes / 1e5) / 10) + ' MB' : bytes >= 1e3 ? Math.round(bytes / 1e3) + ' KB' : bytes + ' bytes';
 const shortModel = id => String(id || '').split('/').filter(Boolean).pop() || '';
 const runtimeLabel = runtime => ({ mlx:'MLX on this Mac', ollama:'Ollama on this Mac' })[runtime] || 'On this Mac';
@@ -375,6 +387,9 @@ export function conversationWorkspace(
     canMakeImage = () => false,
     canResearch = () => false,
     canFactCheck = () => false,
+    // Text, code, PDF and Word files in ordinary chats (features.chatAttachments).
+    canAttachDocuments = () => false,
+    chatDocumentReaders = () => ({}),
     canPlanTrip = () => false,
     canPlanTasks = () => false,
     canGiveFeedback = () => false,
@@ -410,7 +425,7 @@ export function conversationWorkspace(
   const title = el('h1', { class: 'chat-title' }, greeting);
 
   // ── Composer ────────────────────────────────────────────────────────────
-  const file = el('input', { type: 'file', accept: '.csv,text/csv', 'aria-label': 'CSV file', class: 'sr-only chat-file-input', name: 'chat-file', tabindex: '-1' });
+  const file = el('input', { type: 'file', accept: '.csv,text/csv', 'aria-label': 'File to attach', class: 'sr-only chat-file-input', name: 'chat-file', tabindex: '-1' });
   const attachment = el('button', { type: 'button', class: 'chat-file composer-option', role: 'menuitem' }, el('span', {}, 'Attach file'));
   // Private chat is a checkable menu item; the choice is kept in privateChoice.
   let privateChoice = false;
@@ -780,6 +795,8 @@ export function conversationWorkspace(
     if (chosenModel) return chosenModel.recipeKind || 'general';
     if (profiles.selected())return profiles.selected().kind==='image'?'image':'general';
     if (selectedGuide) return selectedGuide.kind;
+    // A text, code, PDF or Word file goes to an ordinary chat with the message.
+    if (attached?.kind === 'document') return 'general';
     if (dataset || attached || chosenFile()) return null;
     if (chosen?.available()) return chosen.kind;
     if (canDraftEmail() && incoming.value?.trim()) return 'email';
@@ -1032,7 +1049,9 @@ export function conversationWorkspace(
       autoMode.setAttribute('aria-label', 'Use automatic task selection instead of ' + chosen.title);
     }
     original.hidden = !canDraftEmail() || (task && task.request !== '' ? !task.incoming : kind !== 'email');
-    attachment.hidden = Boolean(task || (chosen && chosen.kind !== null)) || !canAttach();
+    attachment.hidden = !canAttach();
+    const accept = documentsAllowed() ? chatFileAccept(chatDocumentReaders(), csvAllowed()) : '.csv,text/csv';
+    if (file.getAttribute('accept') !== accept) file.setAttribute('accept', accept);
     attachment.disabled = working;
     plus.hidden = attachment.hidden && privacyItem.hidden;
     if (plus.hidden) plusPopup.close();
@@ -1283,7 +1302,7 @@ export function conversationWorkspace(
       for (const turn of record.turns.slice(addedAt)) {
         const kind = image ? 'image' : trip ? 'itinerary' : turn.answer.kind || 'text';
         const question = el('p', { class: 'chat-question chat-bubble' }, turn.request);
-        const user = el('div', { class: 'chat-user' }, question);
+        const user = el('div', { class: 'chat-user' }, attachmentChip(turn.attachment), question);
         if (pinnable(record, turn)) {
           const userNote = el('small', { class: 'chat-actions-note', role: 'status' });
           user.append(el('div', { class: 'chat-user-actions', role: 'group', 'aria-label': 'Message actions' }, pinButton(record, turn, 'user', question, userNote), userNote));
@@ -1529,9 +1548,19 @@ export function conversationWorkspace(
   });
   file.addEventListener('change', () => { clearedFiles = null; attach(file.files?.[0] || null); });
   // ── Attachments ──────────────────────────────────────────────────────────
-  // CSV is the file type conversations read today. Other files get a chip in
-  // its error state with a plain reason, and are never uploaded.
-  function canAttach() { return canUseSalesCsv() || canReviewCsv(); }
+  // A CSV starts a new chat on the CSV analytics path. Text, code, PDF and
+  // Word files go to an ordinary chat with one message (docs/DOCUMENT_INPUTS.md),
+  // new or open. Anything else gets a chip in its error state with a plain
+  // reason, and is never uploaded.
+  function csvAllowed() { return !task && !(chosen && chosen.kind !== null) && (canUseSalesCsv() || canReviewCsv()); }
+  function documentsAllowed() {
+    if (!canAttachDocuments()) return false;
+    if (task) return task.recipeKind === 'general' && !task.personalProfile;
+    if (chosen && chosen.kind !== null && chosen.kind !== 'general') return false;
+    if (profiles.selected() || selectedGuide) return false;
+    return !chosenModel || (chosenModel.recipeKind || 'general') === 'general';
+  }
+  function canAttach() { return csvAllowed() || documentsAllowed(); }
   // A file chosen in the input but not attached (older hosts that set files
   // without a change event). Removed files stay removed even where clearing
   // the input's value does not clear its file list.
@@ -1549,9 +1578,18 @@ export function conversationWorkspace(
     dataset = replay = null; approval = false; approvalInfo = null; preview = null;
     setStatus('');
     const seq = ++attachSeq;
-    const item = attached = { file: picked, name: String(picked.name || 'file'), size: picked.size, state: 'chosen', seq };
+    const csv = chatFileKind(picked.name) === 'csv';
+    const item = attached = { file: picked, name: String(picked.name || 'file'), size: picked.size, state: 'chosen', seq, kind: csv ? 'csv' : 'document' };
     const refuse = message => { item.state = 'error'; item.error = message; setStatus(message, 'error'); controls(); };
-    if (!/\.csv$/i.test(item.name)) return refuse('This chat reads CSV files. PDFs, documents and images aren’t supported by this companion yet.');
+    if (!csv) {
+      if (!canAttachDocuments()) return refuse('This chat reads CSV files. PDFs, documents and images aren’t supported by this companion yet.');
+      if (!documentsAllowed()) return refuse('Files can be attached to ordinary chats. Start a new chat to ask about this file.');
+      const problem = attachmentProblem(item.name, picked.size, chatDocumentReaders());
+      if (problem) return refuse(problem);
+      controls();
+      return;
+    }
+    if (task) return refuse('Attach a CSV in a new chat to analyse it.');
     if (picked.size === 0) return refuse('This file is empty.');
     if (picked.size > CSV_LIMIT_BYTES) return refuse('This file is larger than 500 MB, the most a chat can read on this Mac.');
     controls();
@@ -1580,10 +1618,12 @@ export function conversationWorkspace(
   function takeFiles(list, how) {
     const files = [...(list || [])];
     if (!files.length) return false;
-    if (!canAttach()) { setStatus('This companion does not read files in chats.', 'error'); controls(); return true; }
+    if (!(canUseSalesCsv() || canReviewCsv() || canAttachDocuments())) { setStatus('This companion does not read files in chats.', 'error'); controls(); return true; }
     if (files.length > 1) { setStatus('Attach one file at a time.', 'error'); controls(); return true; }
     if (submitting || active(job)) { setStatus('Wait for the reply, then attach the file.', 'error'); controls(); return true; }
-    if (task || flow) {
+    // A text, code, PDF or Word file joins the open ordinary chat.
+    const inPlace = Boolean(task) && !flow && chatFileKind(files[0].name) === 'document' && documentsAllowed();
+    if ((task || flow) && !inPlace) {
       if (flow && flowLocked(flow.kind)) { setStatus(lockedMessage(flow.kind), 'error'); controls(); return true; }
       const draft = prompt.value;
       newChat(); prompt.value = draft;
@@ -1812,7 +1852,7 @@ export function conversationWorkspace(
         setStatus('Getting the model ready…', 'progress');
         const setup = canPlanTasks()
           ? await api.post('/api/conversations/plan', { kind, request, instantReplyVersion:1, ...(!task && chosenModel ? { modelId: chosenModel.id } : {}), ...(!task && profiles.selected()?{profileId:profiles.selected().id}:{}), ...(!task && chosenModel?.kind === 'profile' ? { profileId: chosenModel.profileId } : {}), ...(task ? { taskId: task.id } : {}),
-            ...(tuning || nextFresh || pendingGuideText || selectedGuide || profiles.input().report ? { allowInstant:false } : {}) })
+            ...(tuning || nextFresh || pendingGuideText || selectedGuide || profiles.input().report || attached?.kind === 'document' ? { allowInstant:false } : {}) })
           : await api.get('/api/conversations/setup' + (kind ? '?kind=' + kind : ''));
         if (stamp !== version) return;
         if (setup.error) throw Error(setup.error);
@@ -1858,8 +1898,19 @@ export function conversationWorkspace(
         else reset();
         return;
       }
+      // An attached text, code, PDF or Word file is read on this Mac once,
+      // when the message is sent, and the turn refers to it by ID.
+      let attachmentId = replay?.attachmentId;
+      if (!replay && attached?.kind === 'document') {
+        setStatus('Reading ' + attached.name + ' on this Mac…', 'progress');
+        const ready = await uploadAttached(false);
+        if (stamp !== version) return;
+        if (!ready?.id) throw Error(attached?.error || 'The file could not be attached. Remove it and try again.');
+        attachmentId = ready.id;
+      }
       id ??= crypto.randomUUID();
       replay ??= {
+        ...(attachmentId ? { attachmentId } : {}),
         ...profiles.input(),
         request,
         ...(['general','email'].includes(kind) ? { mode: pendingGuideText ? 'save-guide' : request === 'Save the writing style and corrections from this conversation for future updates.' ? 'save-style' : nextFresh ? 'fresh' : 'respond' } : {}),
@@ -1886,6 +1937,8 @@ export function conversationWorkspace(
       const made = await api.post('/api/conversations/' + submittedId + '/turns', replay);
       if (scope !== workspaceEpoch) return;
       submission.state = 'queued'; submission.jobId = made.jobId;
+      // The file now belongs to that message; the composer is ready for the next.
+      if (attachmentId && attached?.kind === 'document') { attachSeq++; attached = null; clearedFiles = file.files || null; file.value = ''; }
       drafts.delete(submittedId);
       if (stamp !== version) {
         if (id === submittedId) { submitting = false; showSubmission(submittedId); controls(); }

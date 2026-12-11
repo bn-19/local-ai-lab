@@ -32,7 +32,7 @@ test('saved-task navigation cannot discard Stop before creation acknowledgement'
   // Attach the CSV in the composer: a chip; nothing is uploaded until Send.
   // The composer's input is the first file input in the conversation view.
   const input=chat.querySelector('input[type=file]');
-  assert.equal(input.getAttribute('aria-label'),'CSV file');
+  assert.equal(input.getAttribute('aria-label'),'File to attach');
   Object.defineProperty(input,'files',{configurable:true,value:[{name:'sales.csv',size:111}]});input.dispatchEvent(new window.Event('change'));await flush();
   assert.equal(uploads,0);assert.equal(typedUploads,0);assert.equal(chat.querySelector('.file-chip').hidden,false);assert.equal(chat.querySelector('.file-chip').dataset.state,'chosen');
   const prompt=chat.querySelector('[aria-label="Your question"]');

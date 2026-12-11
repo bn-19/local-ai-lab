@@ -40,7 +40,7 @@ function chatFixture(t, options = {}, apiOverrides = {}) {
   const chat = conversationWorkspace(api, { canChat: () => true, canUseSalesCsv: () => true, ...options });
   document.body.append(chat.element);
   const root = chat.element;
-  const input = root.querySelector('input[aria-label="CSV file"]');
+  const input = root.querySelector('input[aria-label="File to attach"]');
   const pick = files => { Object.defineProperty(input, 'files', { configurable: true, value: files }); input.dispatchEvent(new window.Event('change')); };
   const chip = () => root.querySelector('.file-chip');
   return { window, api, chat, root, input, pick, chip, settle: value => pending.resolve(value), fail: error => pending.reject(error) };
@@ -113,7 +113,7 @@ test('a CSV over the companion’s 500 MB limit is refused on the chip, before a
 test('the composer input is the first file input in the workspace, and a programmatic change shows the chip', async t => {
   const { window, root, chip } = chatFixture(t);
   const first = root.querySelector('input[type=file]');
-  assert.equal(first.getAttribute('aria-label'), 'CSV file', 'not the personal-profile reporting input in the drawer');
+  assert.equal(first.getAttribute('aria-label'), 'File to attach', 'not the personal-profile reporting input in the drawer');
   Object.defineProperty(first, 'files', { configurable: true, value: [{ name: 'set-in-code.csv', size: 3 }] });
   first.dispatchEvent(new window.Event('change', { bubbles: true }));
   assert.equal(chip().hidden, false);
@@ -188,6 +188,49 @@ test('dragging a file shows Drop to attach; dropping or pasting attaches it', as
   Object.defineProperty(plain, 'clipboardData', { value: { files: [] } });
   prompt.dispatchEvent(plain);
   assert.equal(plain.defaultPrevented, false);
+});
+
+test('a code, PDF or Word file joins an ordinary chat, is sent once with one message and shows on that message', async t => {
+  const DOC = '0b8c4f3e-2d7a-4e91-8f6b-1c2d3e4f5a6b';
+  const { window, api, chat, root, pick, chip, settle } = chatFixture(t, { canAttachDocuments: () => true, chatDocumentReaders: () => ({ pdf: true, docx: false }) });
+  const record = { id: CHAT, kind: 'conversation', recipeKind: 'general', request: 'Hi', createdAt: 1, status: 'ready',
+    model: { id: 'qwen3:4b' }, prepared: { selected: 'baseline' }, turns: [] };
+  chat.observe({ tasks: [record], jobs: [] }); chat.selectChat(CHAT); await flush();
+  const note = () => root.querySelector('.composer-file-note').textContent;
+  pick([{ name: 'photo.png', size: 900 }]);
+  assert.equal(chip().dataset.state, 'error');
+  assert.match(note(), /Images, audio, video/);
+  assert.match(root.querySelector('input[type=file]').getAttribute('accept'), /\.pdf/);
+  assert.doesNotMatch(root.querySelector('input[type=file]').getAttribute('accept'), /\.docx/);
+  pick([{ name: 'notes.docx', size: 100 }]);
+  assert.match(note(), /Word reader is unavailable/);
+  assert.equal(api.uploads.length, 0);
+  pick([{ name: 'thesis.pdf', size: 10 * 1024 * 1024 + 1 }]);
+  assert.match(note(), /larger than 10 MB/);
+  pick([{ name: 'sales.csv', size: 10 }]);
+  assert.match(note(), /CSV in a new chat/, 'a CSV keeps its own new-chat path');
+  pick([{ name: 'bug.py', size: 1200 }]);
+  assert.equal(chip().dataset.state, 'chosen');
+  assert.equal(api.uploads.length, 0, 'nothing is read until Send');
+  const prompt = root.querySelector('[aria-label="Your question"]');
+  prompt.value = 'Why does this crash?'; prompt.dispatchEvent(new window.Event('input'));
+  root.querySelector('form.chat-composer').dispatchEvent(new window.Event('submit', { cancelable: true })); await flush();
+  assert.equal(api.uploads.length, 1);
+  assert.equal(api.uploads[0].name, 'bug.py');
+  settle({ id: DOC, name: 'bug.py', kind: 'document', bytes: 1200, characters: 1100 }); await flush();
+  const sent = api.posts.find(({ url }) => url === '/api/conversations/' + CHAT + '/turns');
+  assert.ok(sent, 'the message was sent to the open chat');
+  assert.equal(sent.body.attachmentId, DOC);
+  assert.equal(sent.body.kind, 'general');
+  assert.equal(sent.body.datasetId, undefined, 'not the CSV path');
+  assert.equal(api.uploads.length, 1, 'read once');
+  // The saved message shows its file and whether it was read whole.
+  chat.open({ ...record, turns: [{ id: 'e1a7c0de-0000-4000-8000-000000000001', request: 'Why does this crash?', at: 2, action: 'respond',
+    answer: { kind: 'text', text: 'Line 3 divides by zero.' }, attachment: { id: DOC, name: 'bug.py', bytes: 1200, scope: 'passages', excerpts: 2 } }] });
+  const shown = root.querySelector('.chat-turn .chat-attachment');
+  assert.ok(shown);
+  assert.match(shown.textContent, /bug\.py/);
+  assert.match(shown.textContent, /Too long to read whole: 2 excerpts used/);
 });
 
 test('a CSV answer renders as a result card with Download CSV and Save as a model', async t => {
@@ -280,7 +323,7 @@ test('a monthly question reviews the report in a chat card: no calculation befor
     onMonthlyReport: (source, request, files) => { trends.startMonthly(source, request, files); return trends.element; } });
   document.body.append(chat.element);
   const root = chat.element;
-  const input = root.querySelector('input[aria-label="CSV file"]');
+  const input = root.querySelector('input[aria-label="File to attach"]');
   Object.defineProperty(input, 'files', { configurable: true, value: [{ name: 'hours.csv', size: 300 }] });
   input.dispatchEvent(new window.Event('change')); await flush();
   const prompt = root.querySelector('[aria-label="Your question"]');
