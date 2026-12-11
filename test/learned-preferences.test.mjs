@@ -409,4 +409,8 @@ test('offer wording for a preferences-only model describes the style guide, neve
   assert.match(text, /replies you mark Good/);
   assert.match(text, /chats when memory is on/);
   assert.match(text, /turn it off/);
+  // The card shows only while the account opt-in is off: it must not say the
+  // model is learning already.
+  assert.match(text, /^When background improvement is on, this model keeps/);
+  assert.doesNotMatch(text, /This model learns/);
 });

@@ -236,7 +236,7 @@ test('a preferences-only model suggestion describes the style guide, not weights
   dom(t);
   const model = { id: MODEL, name: 'Synthetic model', improvement: { offer: 'ask', offerPath: 'preferences' } };
   const card = improvementOfferCard({ post: async () => ({ offer: 'not-now' }) }, model);
-  assert.match(card.textContent, /short style guide that it writes on this Mac from replies you mark Good/);
+  assert.match(card.textContent, /When background improvement is on, this model keeps a short style guide that it writes on this Mac from replies you mark Good/);
   assert.match(card.textContent, /when memory is on, and you can turn it off/);
   assert.doesNotMatch(card.textContent, /weight|version/i);
   assert.ok(button(card, 'Not now') && button(card, 'Review account settings'));

@@ -23,11 +23,13 @@ export function improvementLine(status) {
 // What the offer says, by how the model can improve (status.offerPath from
 // lib/model-improvement.mjs improvementPath). A model that improves only
 // through learned preferences (for example an Ollama chat) is told about the
-// style guide, never about weights or versions.
+// style guide, never about weights or versions. The card shows only while
+// the account opt-in is off, so it says what happens once it is on, not that
+// the model is learning already.
 const OFFER_ACCOUNT = 'This setting applies to eligible models in your account on this Mac. Review what they can learn from and when they run before turning it on.';
 export function offerWording(path) {
   const title = 'Review background improvement?';
-  if (path === 'preferences') return { title, text: 'This model learns through a short style guide that it writes on this Mac from replies you mark Good. ' +
+  if (path === 'preferences') return { title, text: 'When background improvement is on, this model keeps a short style guide that it writes on this Mac from replies you mark Good. ' +
     'The guide is used in this model’s chats when memory is on, and you can turn it off at any time. ' + OFFER_ACCOUNT };
   return { title, text: OFFER_ACCOUNT };
 }
