@@ -1463,6 +1463,22 @@ form[data-offline=true] textarea { opacity: .7; }
 .welcome-status:empty { display: none; }
 .welcome-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .welcome-skip { justify-self: center; }
+.welcome-starter { margin: 0; font-size: 14px; font-weight: 600; }
+.welcome-starter-fit { margin: 0; }
+.welcome-starter-why { margin: 0; font-size: 13px; }
+
+/* Plain fit label of a reviewed model on this Mac (lib/model-fit.mjs). */
+.fit-badge { display: inline-block; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line); font-size: 12px; font-weight: 500; color: var(--muted); white-space: nowrap; vertical-align: middle; }
+.fit-badge[data-fit=fits] { color: var(--pine); border-color: currentColor; }
+.fit-badge[data-fit=tight] { color: var(--amber); background: var(--amber-bg); border-color: transparent; }
+.fit-badge[data-fit=too-big], .fit-badge[data-fit=unsupported] { color: var(--error); border-color: currentColor; }
+.model-fit { margin-top: 32px; }
+.model-fit h2 { margin: 0 0 4px; font-size: 15px; }
+.model-fit > p { margin: 0 0 12px; font-size: 13px; }
+.model-fit-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.model-fit-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.model-fit-row h3 { margin: 0; font-size: 14px; }
+.model-fit-row p { margin: 2px 0 0; font-size: 12px; }
 
 /* Connect view for a browser that is not paired yet. */
 .connect-view { max-width: 720px; margin: 0 auto; }

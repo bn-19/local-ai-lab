@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Add learned preferences: models on any Mac and runtime, including Ollama chats and Macs too small for weight tuning, learn a short, viewable guide from replies marked Good, corrected or pinned, with Turn off and Go back on the model page.
+- Label every reviewed model as running well, close, or too big for this Mac, suggest one starter model on first launch by memory tier, and prefer larger reviewed models on Macs with more memory.
 - Stream plain-text chat replies from Ollama models so words appear while the local model writes; the validated reply still replaces the preview when it is saved. MLX replies still arrive whole.
 - Keep requested names and exact sentence counts in short drafts, and run installed-model comparisons only when requested.
 - Show download approval and progress during first model setup.

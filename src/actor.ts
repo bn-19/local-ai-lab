@@ -459,6 +459,39 @@ export class Project extends Actor {
     this.state=JSON.stringify(records);
     return JSON.stringify(job);
   }
+  // An account's approval and outbox job become durable together. Replayed
+  // requests return the existing job, including a terminal receipt.
+  async admitWelcomeInstall(input: string): Promise<string> {
+    const records = JSON.parse(this.state), { job, retryJobId } = JSON.parse(input);
+    const approval = job?.payload?.approval;
+    if (job?.kind !== 'install' || job.status !== 'queued' || job.viaRelay !== false || !job.payload.welcomeSetup ||
+        typeof job.id !== 'string' || typeof approval?.recommendationId !== 'string' ||
+        typeof approval.model !== 'string' || !/^[a-f0-9]{64}$/.test(approval.digest) ||
+        !Number.isSafeInteger(approval.byteLimit) || approval.byteLimit <= 0)
+      throw Error('Invalid Welcome download.');
+    const activeStates = ['queued', 'running'];
+    const retryableStates = ['failed', 'cancelled', 'interrupted', 'ready'];
+    const matching = Object.entries<any>(records).filter(([key, prior]) =>
+      key === 'job:' + prior?.id && prior?.kind === 'install' && prior.payload?.approval?.model === approval.model &&
+      prior.payload.approval.digest === approval.digest && [...activeStates, ...retryableStates].includes(prior.status))
+      .map(([, prior]) => prior).reverse();
+    // Welcome uses the same account ledger order that /api/state returns.
+    const prior = matching[0];
+    const active = matching.find(item => activeStates.includes(item.status));
+    if (active) return JSON.stringify(active);
+    if (retryJobId === undefined && prior) return JSON.stringify(prior);
+    const replay = retryJobId === undefined ? null : matching.find(item => item.payload.welcomeRetryOf === retryJobId);
+    if (replay) return JSON.stringify(replay);
+    if (retryJobId !== undefined && (prior?.id !== retryJobId || !retryableStates.includes(prior.status)))
+      throw Error('This download changed. Check the current setup before trying again.');
+    const recommendationId = approval.recommendationId;
+    if (records['job:' + job.id] || records['recommendation:' + recommendationId]) throw Error('Download approval already exists.');
+    records['recommendation:' + recommendationId] = { id:recommendationId, selectedId:approval.model, approval, createdAt:job.createdAt };
+    const queued = { ...job, events:[{at:job.createdAt,actor:'System',phase:'install',status:'queued',summary:job.stage}] };
+    records['job:' + job.id] = queued;
+    this.state = JSON.stringify(records);
+    return JSON.stringify(queued);
+  }
   async routeJob(id: string, input: string): Promise<string> {
     const s = JSON.parse(this.state), job = s['job:' + id];
     if (!job || job.status !== 'queued') return JSON.stringify(job ?? null);
