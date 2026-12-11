@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Add learned preferences: models on any Mac and runtime, including Ollama chats and Macs too small for weight tuning, learn a short, viewable guide from replies marked Good, corrected or pinned, with Turn off and Go back on the model page.
 - Keep requested names and exact sentence counts in short drafts, and run installed-model comparisons only when requested.
 - Show download approval and progress during first model setup.
 - Return plain source without a single wrapping Markdown fence when explicitly requested, preserving the enclosed code.

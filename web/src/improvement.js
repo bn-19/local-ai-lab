@@ -47,7 +47,18 @@ export function improvementSection(api, { onChanged = () => {} } = {}) {
   const tried = el('details', { class: 'improvement-tried-details', hidden: true }, el('summary', {}, 'Tried, not kept'), triedList);
   const privacy = el('p', { class: 'muted improvement-privacy' }, 'Examples stay on this Mac. Private chats, chats with memory off and replies you exclude are never used. A new version is kept only when it does better on checks it never trained on. Kept versions were trained on your chats at the time, including chats you may delete later: deleting this model, or a version being removed, deletes what it learned.');
   const status = el('p', { class: 'improvement-status', role: 'status' });
-  const details = el('div', { class: 'improvement-details' }, learned, actions, versionsTitle, versions, tried, privacy);
+  // Learned preferences (lib/learned-preferences.mjs): the guide, shown as
+  // plain text, with Turn off and Go back. Works on any Mac and runtime.
+  const preferencesTitle = el('h3', {}, 'Learned preferences');
+  const preferencesLine = el('p', { class: 'improvement-preferences-line' });
+  const guide = el('blockquote', { class: 'improvement-preferences-guide', hidden: true });
+  const preferencesToggle = el('button', { type: 'button', class: 'text-button' }, 'Turn off');
+  const preferencesBack = el('button', { type: 'button', class: 'text-button', hidden: true }, 'Go back');
+  const preferencesTried = el('p', { class: 'muted improvement-preferences-tried', hidden: true });
+  const preferencesNote = el('p', { class: 'muted' }, 'Written on this Mac by the model, from replies you marked Good, corrected or pinned. It describes how you like replies, not facts, and is added to this model’s chats as a quoted guide. Turn it off at any time.');
+  const preferencesBlock = el('div', { class: 'improvement-preferences', hidden: true }, preferencesTitle, preferencesLine, guide,
+    el('div', { class: 'model-page-actions' }, preferencesToggle, preferencesBack), preferencesTried, preferencesNote);
+  const details = el('div', { class: 'improvement-details' }, learned, actions, preferencesBlock, versionsTitle, versions, tried, privacy);
   const element = el('section', { class: 'model-page-section model-page-improvement', 'aria-labelledby': heading.id, hidden: true },
     heading, line, reason, details, status);
   let modelId = null, current = null, busy = false, stamp = 0;
@@ -80,10 +91,31 @@ export function improvementSection(api, { onChanged = () => {} } = {}) {
         el('span', { class: 'improvement-version-label' }, el('strong', {}, version.label), version.status === 'current' ? el('span', { class: 'state-pill' }, 'Current') : null),
         el('small', {}, facts), use);
     }));
-    const attempts = current.tried || [];
+    const weights = current.weightsSupported !== false;
+    versionsTitle.hidden = !weights; versions.hidden = !weights;
+    renderPreferences(current.preferences);
+    const attempts = weights ? current.tried || [] : [];
     tried.hidden = !attempts.length;
     triedList.replaceChildren(...attempts.map(attempt => el('li', {},
       el('span', {}, dateLabel(attempt.at) || 'Recently'), el('small', {}, attempt.reason || ({ stopped: 'Stopped for your work.', failed: 'Did not finish.', discarded: 'Not kept: chats it learned from changed.' })[attempt.outcome] || 'Not kept.'))));
+  }
+  function renderPreferences(preferences) {
+    preferencesBlock.hidden = !preferences?.supported;
+    if (preferencesBlock.hidden) return;
+    const learnedFrom = preferences.current;
+    preferencesLine.textContent = preferences.label + (learnedFrom && preferences.on && dateLabel(learnedFrom.createdAt) ? ' · ' + dateLabel(learnedFrom.createdAt) : '');
+    guide.hidden = !learnedFrom;
+    guide.textContent = learnedFrom?.text || '';
+    preferencesToggle.hidden = !learnedFrom && preferences.on;
+    preferencesToggle.textContent = preferences.on ? 'Turn off' : 'Turn on';
+    preferencesToggle.setAttribute('aria-label', preferences.on ? 'Turn off learned preferences' : 'Turn on learned preferences');
+    preferencesToggle.disabled = busy;
+    preferencesBack.hidden = !preferences.previousNumber;
+    preferencesBack.textContent = 'Go back to the earlier guide';
+    preferencesBack.disabled = busy;
+    const last = (preferences.tried || [])[0];
+    preferencesTried.hidden = !last?.reason || last.outcome === 'stopped';
+    preferencesTried.textContent = last?.reason ? 'Last try not kept: ' + last.reason : '';
   }
   async function act(work, message) {
     if (busy || !modelId) return;
@@ -99,6 +131,11 @@ export function improvementSection(api, { onChanged = () => {} } = {}) {
   function useVersion(number) {
     return act(() => api.post('/api/models/' + modelId + '/versions/' + number + '/use'), next => 'Now using ' + next.current?.label + '.');
   }
+  preferencesToggle.addEventListener('click', () => { const on = !current?.preferences?.on;
+    act(() => api.patch('/api/models/' + modelId + '/improvement', { preferences: on ? 'on' : 'off' }),
+      on ? 'Learned preferences are on for this model’s chats.' : 'Learned preferences are off. Replies no longer use them.'); });
+  preferencesBack.addEventListener('click', () => act(() => api.patch('/api/models/' + modelId + '/improvement', { preferencesVersion: current.preferences.previousNumber }),
+    'Using the earlier guide again.'));
   improveNow.addEventListener('click', () => act(() => api.post('/api/models/' + modelId + '/improvement/run'),
     'Queued. It runs after your other work on this Mac, at low priority.'));
   pause.addEventListener('click', () => { const paused = !current?.paused;
