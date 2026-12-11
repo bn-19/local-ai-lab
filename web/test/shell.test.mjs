@@ -91,7 +91,9 @@ test('settings is a labelled modal with keyboard tabs, a focus trap, Escape and 
   assert.equal(settings.isOpen(), true);
   assert.equal(dialog.getAttribute('aria-labelledby'), 'settings-title');
   const tabs = [...dialog.querySelectorAll('[role=tab]')];
-  assert.deepEqual(tabs.map(tab => tab.textContent), ['General', 'Personalisation', 'Account', 'This Mac']);
+  assert.deepEqual(tabs.filter(tab => !tab.hidden).map(tab => tab.textContent), ['General', 'Personalisation', 'Account', 'This Mac']);
+  // Improvement appears only when the companion reports features.modelImprovement.
+  assert.equal(document.getElementById('settings-tab-improvement').hidden, true);
   const account = document.getElementById('settings-tab-account');
   assert.equal(account.getAttribute('aria-selected'), 'true');
   assert.equal(account.getAttribute('tabindex'), '0');

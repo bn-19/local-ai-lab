@@ -13,7 +13,7 @@ import { catalog } from '../lib/model-catalog.mjs';
 import { trainingModel } from '../lib/tool-artifacts.mjs';
 import { checkPin, pinsFit, SYSTEM_RESERVE, LONGEST_REPLY, MAX_PINS, PIN_CHARS } from '../lib/chat-pins.mjs';
 import { conversationMessages, describeContext, fitHistory, PINS_LABEL, SUMMARIES_LABEL } from '../lib/conversation-context.mjs';
-import { runChatSummary, summaryNeed, summariesForHistory, BLOCK } from '../lib/chat-summaries.mjs';
+import { queueSummary, runChatSummary, summaryNeed, summariesForHistory, BLOCK } from '../lib/chat-summaries.mjs';
 import { cosine, crossChatScores, deleteChatVectors, semanticRanks, vectorsFor, embeddingProvider } from '../lib/embeddings.mjs';
 import { historyRecall, recallCandidates } from '../lib/history-recall.mjs';
 import { checkProposal, explicitMemory, looksLikeInstruction, matchingItems, notesForTurn, NOTES_BUDGET } from '../lib/memory.mjs';
@@ -134,8 +134,19 @@ test('summaries: needed only for whole blocks outside the reply, failures and ch
   assert.equal(summaryNeed(task), null, 'fewer than a block left out');
   turns.at(-1).answer.contextWindow = { used: 4, total: 20 };
   assert.deepEqual(summaryNeed(task), { from: 1, to: BLOCK, fromTurnId: 't0', toTurnId: 't7' });
-  assert.deepEqual(summaryNeed({ ...task, summaries: [{ from: 1, to: 8 }] }), { from: 9, to: 16, fromTurnId: 't8', toTurnId: 't15' });
+  assert.deepEqual(summaryNeed({ ...task, summaries: [{ from: 1, to: 8, fromTurnId: 't0', toTurnId: 't7' }] }), { from: 9, to: 16, fromTurnId: 't8', toTurnId: 't15' });
+  assert.deepEqual(summaryNeed({ ...task, summaries: [{ from: 1, to: 8, fromTurnId: 'older', toTurnId: 't7' }] }), { from: 1, to: BLOCK, fromTurnId: 't0', toTurnId: 't7' },
+    'a summary is matched by its turn ids, not by its position');
   assert.equal(summaryNeed({ ...task, personalProfile: {} }), null);
+  // One failed range is retried once, then skipped: later ranges still get summaries.
+  const queuedJobs = [];
+  const enqueueSummary = async (kind, taskId, payload) => { queuedJobs.push(payload); return { kind, taskId, payload, status: 'queued' }; };
+  const failed = range => ({ id: id(), kind: 'chat-summary', taskId: task.id, status: 'failed', payload: range });
+  const first = { from: 1, to: 8, fromTurnId: 't0', toTurnId: 't7' };
+  await queueSummary({ ['job:a']: failed(first) }, task, enqueueSummary);
+  assert.deepEqual(queuedJobs.at(-1), first, 'retried once');
+  await queueSummary({ ['job:a']: failed(first), ['job:b']: failed(first) }, task, enqueueSummary);
+  assert.deepEqual(queuedJobs.at(-1), { from: 9, to: 16, fromTurnId: 't8', toTurnId: 't15' }, 'then skipped for the next range');
   const records = { ['task:' + task.id]: task };
   const job = { id: id(), taskId: task.id, payload: { from: 1, to: 8, fromTurnId: 't0', toTurnId: 't7' } };
   const stored = [];
@@ -246,7 +257,7 @@ test('memory: proposals are data, instruction-like text is refused, notes stay w
   assert.deepEqual(notesForTurn({ memory: { items: many, settings: { useAcrossModels: false } } }), []);
 });
 
-test('memory: Delete all reaches the archive, restore merges and model memory restores into About you', async () => {
+test('memory: Delete all reaches the archive, restore merges and model-only notes are not widened', async () => {
   const { Project } = await actors();
   const actor = new Project();
   const chat = id(), turn = id(), modelId = id();
@@ -259,16 +270,31 @@ test('memory: Delete all reaches the archive, restore merges and model memory re
   const exported = workspaceRecords(exportableRecords(JSON.parse(await actor.read()), 'analytics')).records;
   assert.deepEqual(exported.memory.items.map(item => item.text), ['Lives in Faro', 'Signs as Dr. Reis']);
   assert.equal(exported.memory.settings, undefined, 'settings stay on this Mac');
-  // Restore into another account: new ids, model memory becomes About you, merged with what is there.
+  // Restore into another account: new ids; model records are not in an
+  // archive, so model-only notes are skipped rather than widened to every model.
   const ids = new Map(), map = value => { if (!ids.has(value)) ids.set(value, id()); return ids.get(value); };
   const restored = workspaceRecords(exported, { map, importing: true, owner: 'other' }).records;
+  assert.deepEqual(restored.memory.items.map(item => item.text), ['Lives in Faro']);
   assert.ok(restored.memory.items.every(item => item.scope === 'global' && !item.modelId));
   assert.equal(restored.memory.items[0].source.chatId, ids.get(chat));
   const target = new Project();
-  await target.memoryChange(JSON.stringify({ action: 'add', item: { id: id(), text: 'Lives in Faro', source: 'user', createdAt: 2, updatedAt: 2, scope: 'global' } }));
+  const existing = Array.from({ length: 200 }, (_, i) => ({ id: id(), text: 'Existing ' + i, source: 'user', createdAt: 2, updatedAt: 2, scope: 'global' }));
+  for (const item of existing.slice(0, 199)) await target.memoryChange(JSON.stringify({ action: 'add', item }));
+  const kept = { id: id(), text: 'Keeps a diary', source: 'user', createdAt: 3, updatedAt: 3, scope: 'global' };
+  await target.memoryChange(JSON.stringify({ action: 'add', item: kept }));
   await target.workspaceRestore('begin', 't', 'r', '{}');
-  await target.workspaceRestore('commit', 't', 'r', JSON.stringify({ memory: restored.memory }));
-  assert.deepEqual(JSON.parse(await target.read()).memory.items.map(item => item.text), ['Lives in Faro', 'Signs as Dr. Reis']);
+  await target.workspaceRestore('commit', 't', 'r', JSON.stringify({ memory: { items: [...restored.memory.items, { ...kept, text: 'Same id, other text' },
+    { id: id(), text: 'A model note', scope: 'model', modelId: id(), source: 'user', createdAt: 4, updatedAt: 4 }] } }));
+  const merged = JSON.parse(await target.read()).memory.items;
+  assert.equal(merged.length, 200, 'full: nothing of this account is dropped for restored items');
+  assert.equal(merged[0].text, 'Existing 0', 'existing items stay first');
+  assert.equal(merged.filter(item => item.id === kept.id).length, 1, 'the same id once');
+  assert.ok(!merged.some(item => item.scope === 'model'));
+  const roomy = new Project();
+  await roomy.memoryChange(JSON.stringify({ action: 'add', item: { id: id(), text: 'Lives in Faro', source: 'user', createdAt: 2, updatedAt: 2, scope: 'global' } }));
+  await roomy.workspaceRestore('begin', 't', 'r', '{}');
+  await roomy.workspaceRestore('commit', 't', 'r', JSON.stringify({ memory: { items: [...restored.memory.items, { id: id(), text: 'Plays cello', source: 'user', createdAt: 5, updatedAt: 5, scope: 'global' }] } }));
+  assert.deepEqual(JSON.parse(await roomy.read()).memory.items.map(item => item.text), ['Lives in Faro', 'Plays cello'], 'same text once');
   assert.throws(() => workspaceRecords({ memory: { items: [{ id: id(), text: 'x'.repeat(301), source: 'user', scope: 'global', createdAt: 1 }] } }), /Invalid saved memory/);
   // Delete all empties memory everywhere, including the next archive.
   await actor.memoryChange(JSON.stringify({ action: 'clear' }));

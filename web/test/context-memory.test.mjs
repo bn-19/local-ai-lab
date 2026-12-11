@@ -5,6 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parseHTML } from 'linkedom';
 import { conversationWorkspace } from '../src/conversation.js';
+import { chatContextPanel } from '../src/chat-context.js';
 import { modelPage } from '../src/model-page.js';
 import { personalisationPanel, memoryChip, modelSuggestion, suggestionCard, personalStarters } from '../src/memory.js';
 
@@ -96,7 +97,7 @@ test('the context panel lists pins, summaries and recalled passages; Remove and 
   const panel = chat.element.querySelector('.chat-context-panel');
   assert.equal(panel.hidden, false);
   assert.equal(panel.querySelector('h3').textContent, 'Context for this chat');
-  assert.deepEqual([...panel.querySelectorAll('h4')].map(node => node.textContent), ['Pinned', 'Summaries of earlier parts', 'Recalled for the last reply']);
+  assert.deepEqual([...panel.querySelectorAll('h4')].map(node => node.textContent), ['Pinned', 'Earlier in this chat', 'Recalled passages']);
   assert.equal(panel.querySelector('.context-pin p').textContent, 'Venue is Porto');
   assert.match(panel.querySelector('.context-summaries').textContent, /Turns 1–8.*Chose Porto in March\./);
   assert.deepEqual([...panel.querySelectorAll('.context-excerpt')].map(node => node.textContent), ['budget', 'the']);
@@ -137,6 +138,44 @@ test('Memory updated chip: View opens About you at the item, Undo forgets it', a
   assert.match(chip.textContent, /Removed from memory/);
   assert.equal(button(chip, 'Undo').hidden, true);
   assert.equal(memoryChip(api, []), null);
+});
+
+test('Forgot chip: shows what was forgotten, Undo restores it and refreshes About you', async t => {
+  dom(t);
+  let changed = 0;
+  const api = recorder({ 'POST /api/memory/restore': { restored: [{ id: MEMORY, text: 'Works in Lisbon' }] } });
+  const chat = workspace(api, { onMemoryChanged: () => changed++ });
+  chat.open(chatTask({ turns: [chatTask().turns[0], { ...chatTask().turns[1], memoryUpdated: undefined, memoryForgotten: [{ id: MEMORY, text: 'Works in Lisbon' }] }] }));
+  const chip = chat.element.querySelector('.memory-chip-forgot');
+  assert.match(chip.textContent, /Forgot.*Works in Lisbon/);
+  button(chip, 'Undo').click(); await flush();
+  assert.deepEqual(api.calls.at(-1), ['POST', '/api/memory/restore', { ids: [MEMORY] }]);
+  assert.match(chip.textContent, /Kept in memory/);
+  assert.equal(changed, 1, 'About you is refreshed after Undo');
+  // Undo on "Memory updated" refreshes it too.
+  chat.open(chatTask({ id: '7a2e9f73-7b5c-4e1f-8e5f-3a0b4d2c8f22' }));
+  button(chat.element.querySelector('.memory-chip'), 'Undo').click(); await flush();
+  assert.equal(changed, 2);
+});
+
+test('the context panel follows the companion: pins removed in another window do not come back', async t => {
+  dom(t);
+  const api = recorder({ ['POST /api/conversations/' + CHAT + '/pins']: body => ({ pin: { id: 'n', ...body }, pins: [{ id: PIN, text: 'Venue is Porto' }, { id: 'n', text: body.text, source: 'user' }] }) });
+  const panel = chatContextPanel(api);
+  document.body.append(panel.element);
+  panel.update(chatTask());
+  assert.equal(panel.element.querySelectorAll('.context-pin').length, 1);
+  // Removed elsewhere: the next snapshot has no pins, and this window shows none.
+  panel.update(chatTask({ pins: undefined }));
+  assert.equal(panel.element.querySelectorAll('.context-pin').length, 0);
+  // A pin added here stays while the snapshot catches up, then the companion wins.
+  panel.update(chatTask());
+  panel.element.querySelector('input').value = 'Dates are 4–6 June';
+  button(panel.element, 'Pin').click(); await flush();
+  panel.update(chatTask());
+  assert.equal(panel.element.querySelectorAll('.context-pin').length, 2, 'a just-added pin is not lost to a stale snapshot');
+  panel.update(chatTask(), { now: Date.now() + 60000 });
+  assert.equal(panel.element.querySelectorAll('.context-pin').length, 1, 'later, the companion’s record wins');
 });
 
 test('Settings › Personalisation: list, add, edit, delete, Delete all with inline confirm and the two switches', async t => {

@@ -85,13 +85,15 @@ test('a drop on a card’s own drop zone does not start a new chat or attach to 
     const event = new window.Event('drop', { cancelable: true, bubbles: true });
     Object.defineProperty(event, 'dataTransfer', { value: { types: ['Files'], files: [{ name: 'next.csv', size: 4 }] } });
     target.dispatchEvent(event);
+    return event;
   };
   drop(zone);
   assert.equal(workspace.inFlow(), true, 'the card stays');
   assert.equal(root.querySelector('.file-chip').hidden, true, 'the composer did not take the file');
   assert.doesNotMatch(root.textContent, /Started a new chat/);
-  // Anywhere else inside the card is the card's too.
-  drop(plain);
+  // Anywhere else inside the card attaches nothing, but the file never opens
+  // in place of the app.
+  assert.equal(drop(plain).defaultPrevented, true, 'the WebView does not navigate to the file');
   assert.equal(workspace.inFlow(), true);
   assert.equal(root.querySelector('.file-chip').hidden, true);
   // Outside the card, a drop starts a new chat with the file.

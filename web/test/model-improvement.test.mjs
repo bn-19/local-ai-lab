@@ -1,0 +1,224 @@
+// Background improvement (redesign phase 6): the model page section, going
+// back to a version, the notice in a model's chats, Settings › Improvement
+// and the Mac status chip. Shapes follow lib/model-improvement.mjs improvementStatus.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { parseHTML } from 'linkedom';
+import { modelPage } from '../src/model-page.js';
+import { improvementSection, improvementNotice, improvementSettingsPanel, noticeSeen, examplesText } from '../src/improvement.js';
+import { macStatus } from '../src/mac-status.js';
+import { queueSummary } from '../src/activity-state.js';
+
+function dom(t) {
+  const { window, document } = parseHTML('<html><body></body></html>');
+  Object.assign(globalThis, { document, window, Node: window.Node });
+  window.HTMLElement.prototype.focus = function () {};
+  // linkedom's select has no value setter (as in the other app tests).
+  Object.defineProperty(window.HTMLSelectElement.prototype, 'value', { configurable: true,
+    get() { return this.querySelector('option[selected]')?.value || ''; },
+    set(value) { for (const option of this.querySelectorAll('option')) option.toggleAttribute('selected', option.value === value); } });
+  t.after(() => { delete globalThis.document; delete globalThis.window; delete globalThis.Node; });
+  return { document, window };
+}
+const flush = async () => { for (let i = 0; i < 8; i++) await new Promise(resolve => setImmediate(resolve)); };
+const button = (root, text) => [...root.querySelectorAll('button')].find(node => node.textContent.trim() === text);
+const MODEL = '9a1c2b3d-4e5f-5a6b-8c7d-0e1f2a3b4c5d';
+const CHAT = '6f1d8f62-6a4b-4d0f-9d4e-2f9a3c1b7e10';
+const NOW = Date.UTC(2026, 11, 10, 12);
+const memoryStore = () => { const data = new Map(); return { getItem: key => data.get(key) ?? null, setItem: (key, value) => data.set(key, String(value)) }; };
+
+const status = (overrides = {}) => ({
+  modelId: MODEL, supported: true, state: 'up-to-date', label: 'Up to date · v3 (better than v2 on 7 of 9 checks)', reason: 'Up to date',
+  examples: 24, newExamples: 2, minExamples: 10, minNewExamples: 8, sources: { good: 18, corrected: 4, pinned: 2 },
+  current: { number: 3, label: 'v3', score: { right: 7, previousRight: 5, total: 9 }, createdAt: NOW - 86400000 },
+  versions: [
+    { number: 3, label: 'v3', status: 'current', createdAt: NOW - 86400000, exampleCount: 24, score: { right: 7, previousRight: 5, total: 9 }, previousNumber: 2, canUse: false },
+    { number: 2, label: 'v2', status: 'kept', createdAt: NOW - 5 * 86400000, exampleCount: 12, score: { right: 5, previousRight: 4, total: 8 }, previousNumber: 1, canUse: true },
+    { number: 1, label: 'v1', status: 'kept', original: true, createdAt: NOW - 9 * 86400000, canUse: true },
+  ],
+  tried: [{ at: NOW - 3 * 86400000, outcome: 'kept-current', reason: 'Got one check wrong that the current version got right.', candidate: 6, current: 7, total: 9, exampleCount: 20 }],
+  paused: false, settings: { paused: false, onlyOnPower: true, onlyWhenIdle: true, runWhenPowerUnknown: false, keepVersions: 2 },
+  job: null, notice: null, lastCompletedAt: NOW - 86400000, power: 'ac',
+  ...overrides,
+});
+const model = { id: MODEL, name: 'Weekly update writer', kind: 'chat', status: 'saved', chatIds: [CHAT], chats: [{ id: CHAT, title: 'Write the weekly update', at: NOW }],
+  baseModel: { id: 'mlx-community/Qwen3-4B-4bit' }, sizeBytes: 84_000_000, lastUsedAt: NOW };
+function fakeApi(initial = status()) {
+  let current = initial;
+  const calls = [];
+  return {
+    calls, set: next => { current = next; },
+    get: async path => {
+      calls.push(['GET', path]);
+      if (path === '/api/models/' + MODEL) return model;
+      if (path === '/api/models/' + MODEL + '/improvement') return current;
+      if (path === '/api/improvement/settings') return { ...current.settings, power: 'unknown', earlierVersions: 2, earlierBytes: 168_000_000 };
+      throw Error('unexpected ' + path);
+    },
+    patch: async (path, body) => {
+      calls.push(['PATCH', path, body]);
+      if (path.endsWith('/improvement')) { current = { ...current, paused: body.paused, state: body.paused ? 'paused' : 'up-to-date', label: body.paused ? 'Paused' : current.label }; return current; }
+      if (path === '/api/improvement/settings') { current = { ...current, settings: { ...current.settings, ...body } }; return { ...current.settings, power: 'unknown', earlierVersions: 1, earlierBytes: 84_000_000 }; }
+      throw Error('unexpected ' + path);
+    },
+    post: async path => {
+      calls.push(['POST', path]);
+      const use = path.match(/\/versions\/(\d+)\/use$/);
+      if (use) {
+        const number = Number(use[1]);
+        current = { ...current, current: { number, label: 'v' + number }, label: 'Up to date · v' + number,
+          versions: current.versions.map(item => ({ ...item, status: item.number === number ? 'current' : 'kept', canUse: item.number !== number })) };
+        return current;
+      }
+      if (path.endsWith('/improvement/run')) { current = { ...current, state: 'queued', job: { id: 'job-1', status: 'queued' } }; return { jobId: 'job-1', status: current }; }
+      if (path === '/api/jobs/job-1/cancel') { current = { ...current, job: null }; return { cancelled: true }; }
+      throw Error('unexpected ' + path);
+    },
+  };
+}
+
+test('model page: quiet status line, versions with scores, Use this version, Pause and Improve now', async t => {
+  dom(t);
+  const api = fakeApi();
+  const page = modelPage(api, { improvementAvailable: () => true, now: () => NOW });
+  document.body.append(page.element);
+  await page.show(MODEL);
+  await flush();
+  const facts = [...page.element.querySelectorAll('.model-page-facts dt')].map(node => node.textContent);
+  assert.ok(facts.includes('Improvement'), 'a quiet status line among the facts');
+  const section = page.element.querySelector('.model-page-improvement');
+  assert.equal(section.hidden, false);
+  assert.equal(section.querySelector('.improvement-line').textContent, 'Up to date · v3 (better than v2 on 7 of 9 checks)');
+  assert.equal(section.querySelector('.improvement-examples').textContent, 'Learning from 24 examples · 18 marked Good · 4 corrected · 2 pinned');
+  const rows = [...section.querySelectorAll('.improvement-versions li')];
+  assert.deepEqual(rows.map(row => row.dataset.status), ['current', 'kept', 'kept']);
+  assert.match(rows[0].textContent, /v3Current.*7 of 9 checks right \(v2 had 5\)/);
+  assert.match(rows[2].textContent, /Original/);
+  assert.equal(rows[0].querySelector('button') === null, true, 'the current version has no Use button');
+  assert.doesNotMatch(section.textContent, /adapter|LoRA/i, 'no training jargon in the primary UI');
+  assert.match(section.querySelector('.improvement-tried').textContent, /Got one check wrong/);
+  // Go back to v2.
+  rows[1].querySelector('button').click();
+  await flush();
+  assert.deepEqual(api.calls.at(-1), ['POST', '/api/models/' + MODEL + '/versions/2/use']);
+  assert.equal(section.querySelector('.improvement-status').textContent, 'Now using v2.');
+  assert.equal(section.querySelector('.improvement-versions li[data-status="current"] strong').textContent, 'v2');
+  // Pause and resume this model.
+  button(section, 'Pause').click();
+  await flush();
+  assert.deepEqual(api.calls.at(-1), ['PATCH', '/api/models/' + MODEL + '/improvement', { paused: true }]);
+  assert.ok(button(section, 'Resume'));
+  // Improve now queues at low priority; Stop cancels the run.
+  button(section, 'Improve now').click();
+  await flush();
+  assert.deepEqual(api.calls.at(-1), ['POST', '/api/models/' + MODEL + '/improvement/run']);
+  assert.match(section.querySelector('.improvement-status').textContent, /low priority/);
+  assert.equal(button(section, 'Improve now').hidden, true);
+  button(section, 'Stop').click();
+  await flush();
+  assert.ok(api.calls.some(call => call[1] === '/api/jobs/job-1/cancel'));
+  assert.equal(section.querySelector('.improvement-status').textContent, 'Stopped. The current version is unchanged.');
+});
+
+test('model page: unsupported models show only the reason; without the feature nothing is asked', async t => {
+  dom(t);
+  const api = fakeApi(status({ supported: false, state: 'unsupported', label: 'Email models can’t improve their weights on this Mac yet.', versions: [], tried: [] }));
+  const section = improvementSection(api);
+  document.body.append(section.element);
+  await section.show(model);
+  assert.equal(section.element.querySelector('.improvement-line').textContent, 'Email models can’t improve their weights on this Mac yet.');
+  assert.equal(section.element.querySelector('.improvement-details').hidden, true);
+  const plain = fakeApi();
+  const page = modelPage(plain, { improvementAvailable: () => false, now: () => NOW });
+  await page.show(MODEL);
+  await flush();
+  assert.equal(plain.calls.some(call => call[1].endsWith('/improvement')), false);
+  assert.equal(page.element.querySelector('.model-page-improvement').hidden, true);
+  assert.equal(examplesText({ examples: 1, sources: {} }), 'Learning from 1 example');
+});
+
+test('chat notice: once per version, What changed shows the measured checks, Go back uses the previous version', async t => {
+  dom(t);
+  const api = fakeApi();
+  const storage = memoryStore();
+  const improved = { ...model, improvement: { notice: { number: 3, previousNumber: 2, right: 7, previousRight: 5, total: 9, at: NOW } } };
+  let opened = null;
+  const notice = improvementNotice(api, improved, { storage, onOpenModel: item => { opened = item.id; } });
+  document.body.append(notice);
+  assert.equal(notice.querySelector('.improvement-notice-line').textContent.replace('×', '').trim(), 'This model improved · v3 · What changed');
+  const body = notice.querySelector('.improvement-notice-body');
+  assert.equal(body.hidden, true);
+  button(notice, 'What changed').click();
+  assert.equal(body.hidden, false);
+  assert.match(body.textContent, /v3 got 7 of 9 right; v2 got 5/);
+  button(notice, 'Model page').click();
+  assert.equal(opened, MODEL);
+  button(notice, 'Go back to v2').click();
+  await flush();
+  assert.deepEqual(api.calls.at(-1), ['POST', '/api/models/' + MODEL + '/versions/2/use']);
+  assert.match(notice.textContent, /Using v2 again/);
+  assert.equal(noticeSeen(MODEL, 3, storage), true);
+  assert.equal(improvementNotice(api, improved, { storage }) === null, true, 'not shown again for the same version');
+  const dismissed = improvementNotice(api, { ...improved, improvement: { notice: { number: 4, previousNumber: 3 } } }, { storage });
+  document.body.append(dismissed);
+  dismissed.querySelector('[aria-label="Dismiss"]').click();
+  assert.equal(dismissed.isConnected, false);
+  assert.equal(noticeSeen(MODEL, 4, storage), true);
+  assert.equal(improvementNotice(api, model, { storage }) === null, true, 'no notice without a promotion');
+});
+
+test('Settings › Improvement: pause all, power, unknown power, idle and versions kept', async t => {
+  dom(t);
+  const api = fakeApi();
+  let available = false;
+  const panel = improvementSettingsPanel(api, { available: () => available });
+  document.body.append(panel.element);
+  await panel.load();
+  assert.equal(panel.element.querySelector('.improvement-settings-fields').hidden, true, 'nothing to change until connected');
+  available = true;
+  await panel.load();
+  const on = panel.element.querySelector('#improvement-on');
+  assert.equal(on.checked, true);
+  assert.match(panel.element.textContent, /isn’t reporting its power source/);
+  assert.match(panel.element.textContent, /2 earlier versions on this Mac · 168 MB/);
+  on.checked = false; on.dispatchEvent(new window.Event('change'));
+  await flush();
+  assert.deepEqual(api.calls.at(-1), ['PATCH', '/api/improvement/settings', { paused: true }]);
+  assert.match(panel.element.querySelector('[role=status]').textContent, /Paused for all models/);
+  const unknown = panel.element.querySelector('#improvement-power-unknown');
+  unknown.checked = true; unknown.dispatchEvent(new window.Event('change'));
+  await flush();
+  assert.deepEqual(api.calls.at(-1), ['PATCH', '/api/improvement/settings', { runWhenPowerUnknown: true }]);
+  const power = panel.element.querySelector('#improvement-power');
+  power.checked = false; power.dispatchEvent(new window.Event('change'));
+  await flush();
+  assert.equal(unknown.closest('label').hidden, true, 'the unknown-power choice only matters when waiting for power');
+  const keep = panel.element.querySelector('#improvement-keep');
+  keep.value = '4'; keep.dispatchEvent(new window.Event('change'));
+  await flush();
+  assert.deepEqual(api.calls.at(-1), ['PATCH', '/api/improvement/settings', { keepVersions: 4 }]);
+});
+
+test('Mac status: a background improvement is named, marked low priority and can be stopped', async t => {
+  const { document } = dom(t);
+  const parts = { chip: document.createElement('button'), badge: document.createElement('span'), jobs: document.createElement('span'), popover: document.createElement('div') };
+  parts.popover.hidden = true;
+  document.body.append(...Object.values(parts));
+  const stopped = [];
+  const mac = macStatus({ ...parts, onConnect() {}, onActivity() {}, onSettings() {}, onStop: async id => stopped.push(id) });
+  const improving = { id: 'job-9', kind: 'model-improve', status: 'running', stage: 'Learning from 24 examples', createdAt: 1 };
+  mac.update({ connected: true, machine: 'Apple M4', state: { jobs: [improving] } });
+  assert.equal(parts.jobs.textContent, 'Improving a model in the background');
+  const row = parts.popover.querySelector('.mac-queue li');
+  assert.equal(row.dataset.background, 'true');
+  assert.match(row.textContent, /Improving a model in the background · Learning from 24 examples/);
+  assert.match(row.textContent, /Low priority/);
+  button(row, 'Stop').click();
+  await flush();
+  assert.deepEqual(stopped, ['job-9']);
+  assert.match(parts.popover.querySelector('.mac-popover-summary').textContent, /keeps its current version/);
+  // With your own work running, the chip counts your work as usual.
+  const mixed = queueSummary({ jobs: [improving, { id: 'r', kind: 'conversation-turn', status: 'queued', createdAt: 2 }] });
+  assert.equal(mixed.label, '1 job running · 1 waiting');
+  assert.equal(mixed.jobs.find(job => job.id === 'r').background, undefined);
+});

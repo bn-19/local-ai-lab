@@ -1,6 +1,7 @@
 import { element as el } from './dashboard.js';
 import { icons } from './sidebar.js';
 import { lastUsedLabel } from './models-index.js';
+import { improvementSection, improvementLine } from './improvement.js';
 
 // The model page (redesign phase 3) and the delete confirmation shared with
 // the Models page cards. Every figure comes from the companion: sizes and the
@@ -116,7 +117,9 @@ export function deleteConfirm(api, model, { onDeleted = () => {}, onCancel = () 
 export function modelPage(api, { onOpenChat = () => {}, onNewChat = () => {}, onOpenTool = () => {}, onBack = () => {}, onDeleted = () => {}, onChanged = () => {}, now = () => Date.now(),
   // Memory settings from the companion (features.memory), or null; and the
   // model's writing style, which lives in its chats' settings.
-  memorySettings = () => null, onWritingStyle = null } = {}) {
+  memorySettings = () => null, onWritingStyle = null,
+  // Background improvement (features.modelImprovement).
+  improvementAvailable = () => false, onImprovementChanged = () => {} } = {}) {
   const back = el('button', { type: 'button', class: 'text-button model-page-back', onClick: () => onBack() }, '← Models');
   const heading = el('h1', { id: 'model-page-title', tabindex: '-1' });
   const purpose = el('p', { class: 'model-page-purpose' });
@@ -150,10 +153,11 @@ export function modelPage(api, { onOpenChat = () => {}, onNewChat = () => {}, on
     el('h2', { id: 'model-page-personal-title' }, 'Personalisation'),
     el('label', { class: 'memory-switch', for: aboutYou.id }, aboutYou, el('span', {}, el('strong', {}, 'Use About you'), aboutYouNote)),
     el('p', { class: 'muted' }, 'Writing style is saved in this model’s chats. Open one to see or change it.'), styleButton);
+  const improvement = improvementSection(api, { onChanged: status => { render(); onImprovementChanged(model, status); } });
   const element = el('article', { class: 'model-page', 'aria-labelledby': heading.id }, back,
     el('header', { class: 'model-page-header' }, icon, el('div', { class: 'model-page-title' }, el('div', { class: 'model-page-name' }, heading, rename), purpose, renameForm)),
     el('div', { class: 'model-page-actions' }, newChat, openTool, save, remove, resume),
-    deletingNote, confirmSlot, runSlot, facts, personal,
+    deletingNote, confirmSlot, runSlot, facts, personal, improvement.element,
     el('section', { class: 'model-page-section', 'aria-labelledby': 'model-page-chats-title' }, el('h2', { id: 'model-page-chats-title' }, 'Chats'), chats, noChats),
     status);
   let model = null, version = 0, busy = false, confirmer = null;
@@ -182,6 +186,9 @@ export function modelPage(api, { onOpenChat = () => {}, onNewChat = () => {}, on
       ['Size on this Mac', Number.isFinite(model.sizeBytes) ? (model.sizeBytes > 0 ? formatBytes(model.sizeBytes) : 'No files of its own yet') + (base?.bytes ? ' · base model ' + formatBytes(base.bytes) : '') : 'Not measured'],
       ['Last used', lastUsedLabel(model.lastUsedAt, now())],
     ];
+    // The quiet status line: "Up to date · v3", "Learning from your feedback · 4 of 10 examples".
+    const improving = improvement.current();
+    if (improving && improving.modelId === model.id && improving.supported !== false && !deleting) rows.push(['Improvement', improvementLine(improving)]);
     facts.replaceChildren(...rows.flatMap(([label, value]) => [el('dt', {}, label), el('dd', {}, value)]));
     chats.replaceChildren(...(model.chats || []).map(chat => el('li', {}, el('button', { type: 'button', class: 'model-page-chat', 'data-chat-id': chat.id, onClick: () => onOpenChat(chat.id) },
       el('span', { class: 'model-page-chat-title' }, chat.title), el('small', {}, lastUsedLabel(chat.at, now()))))));
@@ -213,6 +220,8 @@ export function modelPage(api, { onOpenChat = () => {}, onNewChat = () => {}, on
       if (stamp !== version) return;
       model = loaded; render();
       if (focus) heading.focus();
+      if (improvementAvailable() && model.kind === 'chat' && model.status !== 'deleting') { if (await improvement.show(model) && stamp === version) render(); }
+      else improvement.hide();
     } catch (error) {
       if (stamp !== version) return;
       model = null; heading.textContent = 'Model unavailable'; status.textContent = error.message;

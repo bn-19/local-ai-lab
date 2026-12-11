@@ -136,7 +136,7 @@ export function personalisationPanel(api, { available = () => true, onChanged = 
  * "Memory updated" under a reply: what was saved, with View and Undo.
  * items: [{id, text}] from turn.memoryUpdated.
  */
-export function memoryChip(api, items, { onView = () => {} } = {}) {
+export function memoryChip(api, items, { onView = () => {}, onChanged = () => {} } = {}) {
   const saved = list(items).filter(item => item && typeof item.text === 'string');
   if (!saved.length) return null;
   const label = el('span', { class: 'memory-chip-label' }, 'Memory updated');
@@ -152,6 +152,34 @@ export function memoryChip(api, items, { onView = () => {} } = {}) {
       for (const item of saved) await api.delete('/api/memory/' + item.id);
       label.textContent = 'Removed from memory';
       view.hidden = undo.hidden = true; note.textContent = 'Removed.';
+      onChanged();
+    } catch (error) { note.textContent = error.message; undo.disabled = false; }
+  });
+  return element;
+}
+
+/**
+ * "Forgot …" under a reply after "Forget that I…": what was removed, with
+ * Undo, which puts the same notes back. items: [{id, text}] from
+ * turn.memoryForgotten; a number from older turns (no Undo).
+ */
+export function forgottenChip(api, items, { onChanged = () => {} } = {}) {
+  if (Number.isInteger(items) && items > 0)
+    return el('p', { class: 'memory-chip memory-chip-forgot' }, el('span', { class: 'memory-chip-label' }, items === 1 ? 'Forgot 1 saved note' : `Forgot ${items} saved notes`));
+  const removed = list(items).filter(item => item && typeof item.text === 'string');
+  if (!removed.length) return null;
+  const label = el('span', { class: 'memory-chip-label' }, 'Forgot');
+  const detail = el('span', { class: 'memory-chip-text' }, removed.map(item => item.text).join(' · '));
+  const undo = el('button', { type: 'button', class: 'text-button', 'aria-label': 'Undo: keep ' + removed.map(item => item.text).join(', ').slice(0, 80) }, 'Undo');
+  const note = el('span', { class: 'memory-chip-note', role: 'status' });
+  const element = el('p', { class: 'memory-chip memory-chip-forgot' }, label, detail, undo, note);
+  undo.addEventListener('click', async () => {
+    undo.disabled = true;
+    try {
+      await api.post('/api/memory/restore', { ids: removed.map(item => item.id) });
+      label.textContent = 'Kept in memory';
+      undo.hidden = true; note.textContent = 'Restored.';
+      onChanged();
     } catch (error) { note.textContent = error.message; undo.disabled = false; }
   });
   return element;
@@ -190,6 +218,16 @@ export function modelSuggestion(state, now = Date.now()) {
     }
   }
   return best;
+}
+
+/**
+ * The landing shows at most one banner above the composer. With an account,
+ * a model suggestion; without one, Protect your chats comes first (it is
+ * the only banner then, even when a suggestion is waiting).
+ */
+export function landingBanner({ hasAccount = false, protect = false, suggestion = null } = {}) {
+  if (!hasAccount && protect) return 'protect';
+  return suggestion ? 'suggestion' : null;
 }
 
 export function suggestionCard(api, suggestion, { onMade = () => {}, onDismissed = () => {} } = {}) {

@@ -97,7 +97,7 @@ export function monitorView(state, now=Date.now(), rates={input:0.25,output:2}) 
 // The device queue as the Mac status chip shows it: actual saved jobs only.
 const JOB_LABELS = {
   'conversation-turn':'Chat reply', 'chat-setup':'Preparing chat', 'model-check':'Model checks', 'install':'Model download',
-  'tool-build':'Creating a tool', 'tool-run':'Running a tool', 'tool-calculate':'Calculating a report', 'profile-adapt':'Tuning a personal model', 'chat-summary':'Summarising earlier parts of a chat',
+  'tool-build':'Creating a tool', 'tool-run':'Running a tool', 'tool-calculate':'Calculating a report', 'profile-adapt':'Tuning a personal model', 'chat-summary':'Summarising earlier parts of a chat', 'model-improve':'Improving a model in the background',
   'trend-plan':'Reading a CSV', 'trend-calculate':'Monthly report', 'document':'Reading a document', 'text':'Local answer', 'plan':'Planning a task',
 };
 export function queueSummary(state = {}) {
@@ -106,9 +106,16 @@ export function queueSummary(state = {}) {
   const running = live.filter(job => job.status === 'running').length;
   const queued = live.length - running;
   const parts = [];
-  if (running) parts.push(`${running} ${running === 1 ? 'job' : 'jobs'} running`);
-  if (queued) parts.push(`${queued} waiting`);
+  // Background improvement is low priority: named as such, never counted as your work.
+  const background = live.filter(job => job.kind === 'model-improve').length;
+  if (background === live.length && background) parts.push('Improving a model in the background');
+  else {
+    if (running) parts.push(`${running} ${running === 1 ? 'job' : 'jobs'} running`);
+    if (queued) parts.push(`${queued} waiting`);
+  }
   return {running, queued, label: parts.join(' · '),
-    jobs: live.slice(0, 6).map(job => ({id: job.id, label: text(job.stage).slice(0, 120) || JOB_LABELS[job.kind] || 'Local job', status: job.status})),
+    jobs: live.slice(0, 6).map(job => job.kind === 'model-improve'
+      ? {id: job.id, label: JOB_LABELS['model-improve'] + (text(job.stage) ? ' · ' + text(job.stage).slice(0, 80) : ''), status: job.status, background: true}
+      : {id: job.id, label: text(job.stage).slice(0, 120) || JOB_LABELS[job.kind] || 'Local job', status: job.status}),
     more: Math.max(0, live.length - 6)};
 }

@@ -259,6 +259,7 @@ const server = createServer(async (req, res) => {
         }
         if (pathname === '/api/memory/settings' && req.method === 'PATCH') return send(200, await memory.memorySettings(await jsonBody(req)));
         if (pathname === '/api/memory/suggestions/dismiss' && req.method === 'POST') return send(200, await memory.dismissSuggestion(await jsonBody(req)));
+        if (pathname === '/api/memory/restore' && req.method === 'POST') return send(200, await memory.restoreMemory(await jsonBody(req)));
         if (item && req.method === 'PATCH') return send(200, await memory.editMemoryItem(item[1], await jsonBody(req)));
         if (item && req.method === 'DELETE') return send(200, await memory.deleteMemoryItem(item[1]));
         return send(404, { error: 'Endpoint not found' });
@@ -307,8 +308,17 @@ const server = createServer(async (req, res) => {
       }
       // Model records (redesign phase 3). Ids are uuids; bodies are validated in lib/model-records.mjs.
       if(pathname==='/api/models' || /^\/api\/models\/[a-f0-9-]{36}(?:\/|$)/.test(pathname)){
-        const answer=await modelRoute({method:req.method,pathname,searchParams:url.searchParams,req,store:modelRecords});
+        const runtime=await import('./lib/improvement-runtime.mjs');
+        const improvement={get:runtime.modelImprovement,change:runtime.changeModelImprovement,run:id=>runtime.improveNow(id,enqueue),use:runtime.useModelVersion};
+        const answer=await modelRoute({method:req.method,pathname,searchParams:url.searchParams,req,store:modelRecords,improvement});
         if(answer)return send(answer.status,answer.body);
+      }
+      // Background improvement switches for every model (lib/improvement-runtime.mjs).
+      if(pathname==='/api/improvement/settings'){
+        const runtime=await import('./lib/improvement-runtime.mjs');
+        if(req.method==='GET')return send(200,await runtime.improvementSettings());
+        if(req.method==='PATCH')return send(200,await runtime.changeImprovementSettings(await jsonBody(req)));
+        return send(405,{error:'Method not allowed'});
       }
       if(pathname==="/api/models/recommend"&&req.method==="POST")return send(200,await recommendation(await jsonBody(req)));
       if(pathname==="/api/models/inventory"&&req.method==="GET")return send(200,await modelInventory(await state()));
@@ -325,7 +335,12 @@ const server = createServer(async (req, res) => {
         return send(200, {
           profileKinds:(await import('./lib/profile-policy.mjs')).profileKinds,
           profiles:Object.entries(s).filter(([k,v])=>k.startsWith('profile:')&&!v?.deletedAt).map(([,v])=>v),
-          models:await modelSummaries(s),
+          models:await (async()=>{
+            const list=await modelSummaries(s);
+            const {improvementSummaries}=await import('./lib/improvement-runtime.mjs');
+            const improvement=await improvementSummaries(s,list);
+            return list.map(model=>improvement[model.id]?{...model,improvement:improvement[model.id]}:model);
+          })(),
           modelCheckVersion: MODEL_QUALIFICATION_VERSION,
           datasets: Object.entries(s)
             .filter(([k]) => k.startsWith("dataset:"))

@@ -42,8 +42,9 @@ function withChatContext(previous: any, record: any): any {
 }
 const MAX_PINS = 20, PIN_CHARS = 500, PIN_TOTAL = 4000;
 const MAX_SUMMARIES = 24, SUMMARY_CHARS = 1500;
-const MAX_MEMORY = 200, MEMORY_CHARS = 300;
+const MAX_MEMORY = 200, MEMORY_CHARS = 300, MAX_FORGOTTEN = 20;
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const BACKGROUND_KINDS = ['model-check', 'profile-adapt', 'chat-summary', 'model-improve'];
 const emptyMemory = () => ({ items: [], settings: { useAcrossModels: true, learnFromUse: true, modelsWithoutAboutYou: [], dismissedSuggestions: [] } });
 
 // Single persisted assignment makes every state transition atomic.
@@ -119,13 +120,18 @@ export class Project extends Actor {
     } else if (action === 'commit' && state.workspaceImportPending === ticket) {
       for (const [name, record] of Object.entries<any>(JSON.parse(input))) {
         if (name === 'memory') {
-          // Restored memory joins what this account already has: settings stay,
-          // items are added (same text once) up to the limit.
+          // Restored memory joins what this account already has: settings and
+          // existing items stay first; About you items are added once (by id
+          // and by text) up to the limit. Model-only notes are not widened.
           const current = state.memory ?? emptyMemory();
-          const known = new Set(current.items.map((item: any) => item.text.toLowerCase()));
-          const added = (Array.isArray(record?.items) ? record.items : []).filter((item: any) =>
-            item && typeof item.text === 'string' && !known.has(item.text.toLowerCase()));
-          state.memory = { ...current, items: [...current.items, ...added].slice(-MAX_MEMORY) };
+          const texts = new Set(current.items.map((item: any) => item.text.toLowerCase()));
+          const ids = new Set(current.items.map((item: any) => item.id));
+          const added: any[] = [];
+          for (const item of Array.isArray(record?.items) ? record.items : []) {
+            if (!item || typeof item.text !== 'string' || item.scope !== 'global' || ids.has(item.id) || texts.has(item.text.toLowerCase())) continue;
+            ids.add(item.id); texts.add(item.text.toLowerCase()); added.push(item);
+          }
+          state.memory = { ...current, items: [...current.items, ...added].slice(0, MAX_MEMORY) };
           continue;
         }
         if (Object.hasOwn(state, name) && !/^(modelMemory:|selectedAdapter:|storageRef:|recipe$)/.test(name))
@@ -208,12 +214,32 @@ export class Project extends Actor {
       memory.items = memory.items.filter((item: any) => item.id !== change.id);
       result = { deleted: true };
     } else if (change.action === 'forget') {
-      // "Forget that…": every item matching the phrase the person gave.
-      const removed = memory.items.filter((item: any) => (change.ids ?? []).includes(item.id));
-      memory.items = memory.items.filter((item: any) => !(change.ids ?? []).includes(item.id));
+      // "Forget that I…": the items matching the phrase the person gave. They
+      // wait in a short Undo list until restored, replaced or Delete all.
+      const ids = Array.isArray(change.ids) ? change.ids : [];
+      const removed = memory.items.filter((item: any) => ids.includes(item.id));
+      memory.items = memory.items.filter((item: any) => !ids.includes(item.id));
+      const trash = Array.isArray(memory.recentlyForgotten) ? memory.recentlyForgotten : [];
+      memory.recentlyForgotten = [...trash.filter((entry: any) => !ids.includes(entry?.item?.id)),
+        ...removed.map((item: any) => ({ item, at: Number.isFinite(change.at) ? change.at : 0, ...(uuidPattern.test(String(change.turnId)) ? { turnId: change.turnId } : {}) }))].slice(-MAX_FORGOTTEN);
       result = { removed: removed.map((item: any) => item.id) };
+    } else if (change.action === 'restore') {
+      // Undo of "Forget that I…": back with the same id, once.
+      const ids = Array.isArray(change.ids) ? change.ids : [];
+      const trash = Array.isArray(memory.recentlyForgotten) ? memory.recentlyForgotten : [];
+      const restored: any[] = [];
+      for (const entry of trash) {
+        const item = entry?.item;
+        if (!item || !ids.includes(item.id) || memory.items.some((other: any) => other.id === item.id)) continue;
+        if (memory.items.length >= MAX_MEMORY) throw Error('Memory is full (200 items). Delete some first.');
+        memory.items = [...memory.items, item];
+        restored.push(item);
+      }
+      memory.recentlyForgotten = trash.filter((entry: any) => !ids.includes(entry?.item?.id));
+      result = { restored };
     } else if (change.action === 'clear') {
       memory.items = [];
+      memory.recentlyForgotten = [];
       result = { deleted: true };
     } else if (change.action === 'settings') {
       memory.settings = { ...memory.settings, ...change.settings };
@@ -315,6 +341,18 @@ export class Device extends Actor {
         (j) => j?.id === job.id,
       )
     ) {
+      // Background model improvement (redesign phase 6) is the lowest
+      // priority: any other job cancels a waiting run and asks a running one
+      // to stop at its next safe point. An interactive job also drops
+      // improvement runs still waiting in the queue.
+      if (job.kind !== "model-improve") {
+        if (s.active?.kind === "model-improve") s.active.cancel = true;
+        if (!BACKGROUND_KINDS.includes(job.kind)) {
+          const dropped = s.queue.filter((j: any) => j.kind === "model-improve");
+          s.queue = s.queue.filter((j: any) => j.kind !== "model-improve");
+          s.history = [...s.history, ...dropped.map((j: any) => ({ ...j, status: "cancelled", finishedAt: Date.now() }))].slice(-200);
+        }
+      }
       s.queue.push({ ...job, status: "queued" });
       // Interactive replies stop background learning and rolling summaries.
       if(job.kind === "conversation-turn" && ["profile-adapt", "chat-summary"].includes(s.active?.kind))s.active.cancel=true;
@@ -334,8 +372,10 @@ export class Device extends Actor {
       return confirmedReport === reportOnly && (!j.notBefore || j.notBefore <= Date.now());
     };
     // A waiting conversation gets the device before an idle model check or
-    // background work (profile learning, rolling chat summaries).
-    let index = s.queue.findIndex(j => !['model-check','profile-adapt','chat-summary'].includes(j.kind) && eligible(j));
+    // background work (profile learning, rolling chat summaries), and all of
+    // them before background model improvement, which is always last.
+    let index = s.queue.findIndex(j => !BACKGROUND_KINDS.includes(j.kind) && eligible(j));
+    if (index < 0) index = s.queue.findIndex(j => j.kind !== 'model-improve' && eligible(j));
     if (index < 0) index = s.queue.findIndex(eligible);
     if (index < 0) return "null";
     const [job] = s.queue.splice(index, 1);

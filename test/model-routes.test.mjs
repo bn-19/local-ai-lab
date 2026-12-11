@@ -59,3 +59,24 @@ test('the API preflight allows PATCH for renaming a model', () => {
   assert.match(PREFLIGHT_HEADERS['Access-Control-Allow-Methods'], /\bPATCH\b/);
   assert.match(PREFLIGHT_HEADERS['Access-Control-Allow-Headers'], /Content-Type/);
 });
+
+test('improvement routes: status, pause, improve now (202), use a version; never matched without the feature', async () => {
+  const d = double(), calls = [];
+  const improvement = {
+    get: async modelId => (calls.push(['get', modelId]), { modelId }),
+    change: async (modelId, body) => (calls.push(['change', modelId, body]), { modelId, ...body }),
+    run: async modelId => (calls.push(['run', modelId]), { jobId: 'j' }),
+    use: async (modelId, number) => (calls.push(['use', modelId, number]), { modelId, current: { number } }),
+  };
+  const call = (method, pathname, body) => modelRoute({ method, pathname, searchParams: new URLSearchParams(), req: request(body), store: d.store, improvement });
+  assert.equal((await call('GET', `/api/models/${id}/improvement`)).status, 200);
+  assert.deepEqual((await call('PATCH', `/api/models/${id}/improvement`, '{"paused":true}')).body, { modelId: id, paused: true });
+  const run = await call('POST', `/api/models/${id}/improvement/run`);
+  assert.equal(run.status, 202); assert.equal(run.body.jobId, 'j');
+  assert.equal((await call('POST', `/api/models/${id}/versions/2/use`)).body.current.number, 2);
+  assert.equal((await call('GET', `/api/models/${id}/versions/2/use`)).status, 405);
+  assert.equal((await call('DELETE', `/api/models/${id}/improvement`)).status, 405);
+  assert.deepEqual(calls.map(item => item[0]), ['get', 'change', 'run', 'use']);
+  const without = await modelRoute({ method: 'GET', pathname: `/api/models/${id}/improvement`, searchParams: new URLSearchParams(), req: request(), store: d.store });
+  assert.equal(without.status, 404);
+});

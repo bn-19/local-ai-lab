@@ -987,18 +987,19 @@ main:focus { outline:none; }
 }
 .settings-dialog[open] { display: flex; }
 .settings-dialog::backdrop { background: rgba(12, 18, 24, .38); }
-.settings-frame { display: flex; flex-direction: column; width: 100%; min-height: 0; }
+.settings-frame { display: flex; flex-direction: column; width: 100%; min-height: 0; max-height: min(640px, calc(100vh - 48px)); }
 .settings-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 14px 12px 24px; border-bottom: 1px solid var(--line); }
 .settings-header h2 { margin: 0; font-size: 17px; }
 .icon-button { display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--muted); }
 .icon-button svg { width: 18px; height: 18px; }
 .icon-button:hover { background: var(--item-fill); color: var(--ink); }
-.settings-body { display: grid; grid-template-columns: 184px minmax(0, 1fr); min-height: min(440px, calc(100vh - 120px)); overflow: hidden; }
+.settings-body { display: grid; flex: 1 1 auto; grid-template-columns: 184px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); min-height: min(440px, calc(100vh - 120px)); overflow: hidden; }
 .settings-tabs { display: flex; flex-direction: column; gap: 2px; padding: 12px; border-right: 1px solid var(--line); }
 .settings-tabs [role=tab] { min-height: 34px; padding: 6px 10px; border: 0; border-radius: 10px; background: transparent; color: var(--muted); font-size: 14px; font-weight: 500; text-align: left; box-shadow: none; }
 .settings-tabs [role=tab]:hover { background: var(--item-fill); color: var(--ink); }
 .settings-tabs [role=tab][aria-selected=true] { background: var(--item-current); color: var(--ink); }
-.settings-panel { min-width: 0; padding: 20px 24px 28px; overflow-y: auto; font-size: 14px; }
+/* Each pane scrolls inside the dialog; the last row (Delete all) keeps room below it. */
+.settings-panel { min-width: 0; min-height: 0; max-height: 100%; padding: 20px 24px 40px; overflow-y: auto; overscroll-behavior: contain; font-size: 14px; }
 .settings-panel > h3 { margin: 0 0 8px; font-size: 15px; }
 .settings-row { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px 16px; margin: 0; padding: 14px 0; border: 0; border-top: 1px solid var(--line); }
 .settings-row > div { flex: 1 1 260px; min-width: 0; }
@@ -1045,6 +1046,7 @@ button.secondary.danger:hover { border-color: color-mix(in srgb, var(--error) 45
 .account-deletion { margin-top: 12px; }
 @media (max-width: 640px) {
   .settings-dialog { width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh; border-radius: 0; border: 0; }
+  .settings-frame { max-height: 100dvh; }
   .settings-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); min-height: 0; }
   .settings-tabs { flex-direction: row; overflow-x: auto; padding: 8px 12px; border-right: 0; border-bottom: 1px solid var(--line); }
   .settings-tabs [role=tab] { flex: none; }
@@ -1211,9 +1213,19 @@ main:has(> #conversation-view:not([hidden])) { padding-bottom: 0; }
 @keyframes chat-thinking { from { opacity: 0; } to { opacity: 1; } }
 
 /* Docked composer. */
-.chat-dock { position: sticky; bottom: 0; z-index: 5; display: grid; gap: 8px; padding: 16px 0 18px; background: linear-gradient(to bottom, transparent, var(--bg) 20px); }
+/* The dock is opaque to the bottom of the window, with a soft fade above it,
+   so nothing in the thread shows through or under it. The thread keeps
+   room for it, and scrolling to a message keeps that message above it. */
+.chat-dock { position: sticky; bottom: 0; z-index: 5; display: grid; gap: 8px; padding: 12px 0 max(18px, env(safe-area-inset-bottom)); background: var(--bg); }
+.chat-dock::before { content: ""; position: absolute; left: 0; right: 0; bottom: 100%; height: 28px; background: linear-gradient(to bottom, transparent, var(--bg)); pointer-events: none; }
+.chat-dock::after { content: ""; position: absolute; left: 0; right: 0; top: 100%; height: 100vh; background: var(--bg); pointer-events: none; }
+.conversation-workspace:not([data-new=true]) .chat-main { padding-bottom: 28px; }
+html:has(#conversation-view:not([hidden])) { scroll-padding-bottom: 168px; }
 .conversation-workspace[data-new=true] .chat-dock { position: static; padding: 0; background: none; }
+.conversation-workspace[data-new=true] .chat-dock::before, .conversation-workspace[data-new=true] .chat-dock::after { content: none; }
 .chat-banners { display: grid; gap: 8px; }
+/* At most one banner shows on the landing (app.js landingBanner), kept slim. */
+.chat-banners > .chat-banner + .chat-banner { display: none; }
 .chat-banners:empty { display: none; }
 .chat-banner { display: flex; align-items: center; gap: 6px 14px; padding: 6px 6px 6px 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); font-size: 13px; }
 .chat-banner p { flex: 1 1 auto; min-width: 0; margin: 0; color: var(--muted); }
@@ -1370,3 +1382,25 @@ main:has(> #conversation-view:not([hidden])) { padding-bottom: 0; }
 .memory-clear { margin-top: 8px; }
 .model-page-personal .memory-switch { margin: 8px 0; }
 .chat-starter-personal { font-weight: 600; }
+
+/* Background improvement (redesign phase 6): quiet, never a call to action. */
+.model-page-improvement .improvement-line { margin: 4px 0; }
+.model-page-improvement h3 { margin: 16px 0 6px; font-size: 14px; }
+.improvement-versions, .improvement-tried { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; }
+.improvement-versions li, .improvement-tried li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; padding: 8px 0; border-top: 1px solid var(--line); }
+.improvement-versions li small, .improvement-tried li small { flex: 1 1 220px; color: var(--muted); }
+.improvement-versions li[data-status="removed"] { color: var(--muted); }
+.improvement-version-label { display: inline-flex; align-items: center; gap: 8px; min-width: 7ch; }
+.improvement-tried-details { margin-top: 12px; }
+.improvement-tried-details summary { cursor: pointer; color: var(--muted); font-size: 13px; }
+.improvement-privacy { font-size: 12px; margin-top: 12px; }
+.chat-improvement-notice { margin: 0 0 12px; padding: 8px 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); font-size: 13px; color: var(--muted); }
+.chat-improvement-notice .improvement-notice-line { display: flex; align-items: center; gap: 4px; margin: 0; }
+.chat-improvement-notice .icon-button { margin-left: auto; }
+.improvement-notice-body p { margin: 8px 0 4px; }
+.improvement-notice-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.improvement-settings .memory-switch { margin: 10px 0; }
+.improvement-settings .settings-row { display: grid; gap: 4px; margin-top: 12px; }
+.improvement-settings select { justify-self: start; }
+.mac-queue li[data-background="true"] .mac-queue-label { color: var(--muted); }
+.state-pill[data-state="background"] { opacity: 0.75; }

@@ -1,0 +1,229 @@
+import { element as el } from './dashboard.js';
+import { formatBytes } from './model-page.js';
+
+// Background improvement (redesign phase 6), in the person's words: a quiet
+// status line and an Improvement section on a model's page, a small notice in
+// the model's chats when a better version took over, and Settings ›
+// Improvement. Every figure comes from the companion (features.modelImprovement);
+// nothing here claims an improvement the companion did not measure.
+
+const dateLabel = at => Number.isFinite(at) ? new Date(at).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) : '';
+const plural = (count, one, many = one + 's') => `${count} ${count === 1 ? one : many}`;
+const scoreText = (score, previous) => score && Number.isFinite(score.right) && Number.isFinite(score.total)
+  ? `${score.right} of ${score.total} checks right` + (Number.isFinite(score.previousRight) && previous ? ` (v${previous} had ${score.previousRight})` : '') : '';
+
+/** One line for a model card or the top of a model page. */
+export function improvementLine(status) {
+  if (!status || typeof status.label !== 'string') return '';
+  return status.label;
+}
+
+/** What the person taught it, counted. */
+export function examplesText(status) {
+  const sources = status?.sources || {};
+  const parts = [[sources.good, 'marked Good'], [sources.corrected, 'corrected'], [sources.pinned, 'pinned']]
+    .filter(([count]) => count > 0).map(([count, label]) => `${count} ${label}`);
+  return `Learning from ${plural(status?.examples || 0, 'example')}` + (parts.length ? ' · ' + parts.join(' · ') : '');
+}
+
+/**
+ * The Improvement section of a model's page: status, versions (Use this
+ * version), runs that were not kept and why, Pause/Resume and Improve now.
+ * show(model) loads GET /api/models/:id/improvement.
+ */
+export function improvementSection(api, { onChanged = () => {} } = {}) {
+  const heading = el('h2', { id: 'model-page-improvement-title' }, 'Improvement');
+  const line = el('p', { class: 'improvement-line' });
+  const reason = el('p', { class: 'improvement-reason muted', hidden: true });
+  const learned = el('p', { class: 'improvement-examples muted' });
+  const improveNow = el('button', { type: 'button', class: 'secondary' }, 'Improve now');
+  const pause = el('button', { type: 'button', class: 'text-button' }, 'Pause');
+  const stop = el('button', { type: 'button', class: 'text-button', hidden: true }, 'Stop');
+  const actions = el('div', { class: 'model-page-actions improvement-actions' }, improveNow, pause, stop);
+  const versionsTitle = el('h3', {}, 'Versions');
+  const versions = el('ul', { class: 'improvement-versions', role: 'list' });
+  const triedList = el('ul', { class: 'improvement-tried', role: 'list' });
+  const tried = el('details', { class: 'improvement-tried-details', hidden: true }, el('summary', {}, 'Tried, not kept'), triedList);
+  const privacy = el('p', { class: 'muted improvement-privacy' }, 'Examples stay on this Mac. Private chats and replies you exclude are never used. A new version is kept only when it does better on checks it never trained on.');
+  const status = el('p', { class: 'improvement-status', role: 'status' });
+  const details = el('div', { class: 'improvement-details' }, learned, actions, versionsTitle, versions, tried, privacy);
+  const element = el('section', { class: 'model-page-section model-page-improvement', 'aria-labelledby': heading.id, hidden: true },
+    heading, line, reason, details, status);
+  let modelId = null, current = null, busy = false, stamp = 0;
+  function render() {
+    if (!current) return;
+    line.textContent = improvementLine(current);
+    const supported = current.supported !== false;
+    details.hidden = !supported;
+    reason.hidden = !supported || !current.reason || current.reason === current.label || current.state === 'up-to-date';
+    reason.textContent = current.reason || '';
+    learned.textContent = examplesText(current);
+    const running = Boolean(current.job);
+    improveNow.hidden = running;
+    improveNow.disabled = busy;
+    pause.textContent = current.paused ? 'Resume' : 'Pause';
+    pause.setAttribute('aria-label', current.paused ? 'Resume improving this model' : 'Pause improving this model');
+    pause.disabled = busy;
+    stop.hidden = !running;
+    stop.disabled = busy;
+    versions.replaceChildren(...(current.versions || []).map(version => {
+      const facts = [version.original ? 'Original' : dateLabel(version.createdAt),
+        version.exampleCount ? plural(version.exampleCount, 'example') : null,
+        scoreText(version.score, version.previousNumber),
+        version.status === 'removed' ? (Number.isFinite(version.freedBytes) && version.freedBytes > 0 ? 'Removed · freed ' + formatBytes(version.freedBytes) : 'Removed to save space') : null,
+      ].filter(Boolean).join(' · ');
+      const use = version.canUse ? el('button', { type: 'button', class: 'text-button', 'data-version': String(version.number),
+        'aria-label': 'Use ' + version.label, onClick: () => useVersion(version.number) }, 'Use this version') : null;
+      return el('li', { 'data-status': version.status },
+        el('span', { class: 'improvement-version-label' }, el('strong', {}, version.label), version.status === 'current' ? el('span', { class: 'state-pill' }, 'Current') : null),
+        el('small', {}, facts), use);
+    }));
+    const attempts = current.tried || [];
+    tried.hidden = !attempts.length;
+    triedList.replaceChildren(...attempts.map(attempt => el('li', {},
+      el('span', {}, dateLabel(attempt.at) || 'Recently'), el('small', {}, attempt.reason || ({ stopped: 'Stopped for your work.', failed: 'Did not finish.' })[attempt.outcome] || 'Not kept.'))));
+  }
+  async function act(work, message) {
+    if (busy || !modelId) return;
+    busy = true; render(); status.textContent = 'Saving…';
+    try {
+      const answer = await work();
+      current = answer?.status || answer || current;
+      status.textContent = typeof message === 'function' ? message(current) : message;
+      onChanged(current);
+    } catch (error) { status.textContent = error.message; }
+    finally { busy = false; render(); }
+  }
+  function useVersion(number) {
+    return act(() => api.post('/api/models/' + modelId + '/versions/' + number + '/use'), next => 'Now using ' + next.current?.label + '.');
+  }
+  improveNow.addEventListener('click', () => act(() => api.post('/api/models/' + modelId + '/improvement/run'),
+    'Queued. It runs after your other work on this Mac, at low priority.'));
+  pause.addEventListener('click', () => { const paused = !current?.paused;
+    act(() => api.patch('/api/models/' + modelId + '/improvement', { paused }), paused ? 'Paused. This model keeps its current version.' : 'Resumed.'); });
+  stop.addEventListener('click', () => act(async () => { await api.post('/api/jobs/' + current.job.id + '/cancel'); return api.get('/api/models/' + modelId + '/improvement'); },
+    'Stopped. The current version is unchanged.'));
+  async function show(model) {
+    const mine = ++stamp;
+    modelId = model?.id || null; current = null; status.textContent = '';
+    element.hidden = !modelId || model.kind !== 'chat';
+    if (element.hidden) return null;
+    line.textContent = 'Checking…'; details.hidden = true; reason.hidden = true;
+    try {
+      const loaded = await api.get('/api/models/' + modelId + '/improvement');
+      if (mine !== stamp) return null;
+      current = loaded; render();
+      return current;
+    } catch (error) {
+      if (mine !== stamp) return null;
+      line.textContent = 'Improvement status unavailable: ' + error.message;
+      return null;
+    }
+  }
+  function hide() { stamp++; modelId = null; current = null; element.hidden = true; }
+  return { element, show, hide, current: () => current };
+}
+
+// ── Notice in a model's chats ───────────────────────────────────────────────
+export const NOTICE_KEY = 'local-lab-improvement-seen';
+const seenList = storage => { try { const value = JSON.parse(storage?.getItem(NOTICE_KEY) || '[]'); return Array.isArray(value) ? value : []; } catch { return []; } };
+export const noticeSeen = (modelId, number, storage = globalThis.localStorage) => seenList(storage).includes(modelId + ':' + number);
+export function markNoticeSeen(modelId, number, storage = globalThis.localStorage) {
+  try { storage?.setItem(NOTICE_KEY, JSON.stringify([...seenList(storage).filter(item => item !== modelId + ':' + number), modelId + ':' + number].slice(-50))); } catch { /* this page only */ }
+}
+
+/**
+ * "This model improved · v3 · What changed", shown once per version in the
+ * model's chats. What changed says what was measured and offers Go back.
+ * Returns null when there is nothing to show.
+ */
+export function improvementNotice(api, model, { storage = globalThis.localStorage, onOpenModel = () => {}, onDone = () => {} } = {}) {
+  const notice = model?.improvement?.notice;
+  if (!notice || !Number.isInteger(notice.number) || noticeSeen(model.id, notice.number, storage)) return null;
+  const what = el('button', { type: 'button', class: 'text-button', 'aria-expanded': 'false' }, 'What changed');
+  const dismiss = el('button', { type: 'button', class: 'icon-button', 'aria-label': 'Dismiss' }, '×');
+  const body = el('div', { class: 'improvement-notice-body', hidden: true });
+  const status = el('span', { role: 'status' });
+  const back = notice.previousNumber ? el('button', { type: 'button', class: 'text-button' }, 'Go back to v' + notice.previousNumber) : null;
+  const open = el('button', { type: 'button', class: 'text-button' }, 'Model page');
+  const measured = Number.isFinite(notice.right) && Number.isFinite(notice.total)
+    ? `On checks it never trained on, v${notice.number} got ${notice.right} of ${notice.total} right; v${notice.previousNumber} got ${notice.previousRight}.`
+    : `v${notice.number} did better on checks it never trained on.`;
+  body.append(el('p', {}, measured + ' It learned from replies you marked Good, corrected or pinned.'), el('div', { class: 'improvement-notice-actions' }, back, open, status));
+  const element = el('aside', { class: 'chat-improvement-notice', 'aria-label': 'Model update', 'data-version': String(notice.number) },
+    el('p', { class: 'improvement-notice-line' }, el('span', {}, 'This model improved · v' + notice.number + ' · '), what, dismiss), body);
+  what.addEventListener('click', () => { body.hidden = !body.hidden; what.setAttribute('aria-expanded', String(!body.hidden)); });
+  dismiss.addEventListener('click', () => { markNoticeSeen(model.id, notice.number, storage); element.remove(); onDone(); });
+  open.addEventListener('click', () => onOpenModel(model));
+  back?.addEventListener('click', async () => {
+    back.disabled = true; status.textContent = 'Going back…';
+    try {
+      await api.post('/api/models/' + model.id + '/versions/' + notice.previousNumber + '/use');
+      markNoticeSeen(model.id, notice.number, storage);
+      element.replaceChildren(el('p', { class: 'improvement-notice-line', role: 'status' }, `Using v${notice.previousNumber} again. v${notice.number} is kept on the model page.`));
+      onDone();
+    } catch (error) { status.textContent = error.message; back.disabled = false; }
+  });
+  return element;
+}
+
+// ── Settings › Improvement ──────────────────────────────────────────────────
+const powerText = source => ({ ac: 'This Mac is on power now.', battery: 'This Mac is on battery now.' })[source] || 'This Mac isn’t reporting its power source.';
+
+/** Settings › Improvement: GET/PATCH /api/improvement/settings. */
+export function improvementSettingsPanel(api, { available = () => true } = {}) {
+  const make = (id, title, note) => {
+    const input = el('input', { type: 'checkbox', role: 'switch', id });
+    const small = el('small', {}, note);
+    return { input, small, row: el('label', { class: 'memory-switch', for: id }, input, el('span', {}, el('strong', {}, title), small)) };
+  };
+  const on = make('improvement-on', 'Improve models in the background', 'Models made from your chats learn from replies you mark Good, correct or pin. Runs only when nothing else needs this Mac, and stops for your work.');
+  const power = make('improvement-power', 'Only when on power', '');
+  const unknown = make('improvement-power-unknown', 'Also when the power source is unknown', 'Some Macs and setups can’t report it. Off means it waits.');
+  const idle = make('improvement-idle', 'Only when this Mac is idle', 'Waits 10 minutes after your last chat or task.');
+  const keep = el('select', { id: 'improvement-keep' }, ...[1, 2, 3, 4, 5].map(count => el('option', { value: String(count) }, String(count))));
+  const keepNote = el('small', { class: 'muted' });
+  const keepRow = el('div', { class: 'settings-row' }, el('label', { for: keep.id }, el('strong', {}, 'Earlier versions to keep per model')), keep, keepNote);
+  const status = el('p', { class: 'settings-note', role: 'status' });
+  const unavailable = el('p', { class: 'settings-note', hidden: true }, 'Connect your Mac to change improvement settings.');
+  const fields = el('div', { class: 'improvement-settings-fields' }, on.row, power.row, unknown.row, idle.row, keepRow);
+  const element = el('div', { class: 'improvement-settings' }, unavailable, fields, status);
+  let settings = null, busy = false;
+  function render() {
+    const ready = Boolean(settings) && available();
+    unavailable.hidden = ready; fields.hidden = !ready;
+    if (!ready) return;
+    on.input.checked = !settings.paused;
+    power.input.checked = settings.onlyOnPower;
+    power.small.textContent = powerText(settings.power);
+    unknown.input.checked = settings.runWhenPowerUnknown;
+    unknown.row.hidden = !settings.onlyOnPower;
+    idle.input.checked = settings.onlyWhenIdle;
+    keep.value = String(settings.keepVersions);
+    keepNote.textContent = settings.earlierVersions
+      ? `${plural(settings.earlierVersions, 'earlier version')} on this Mac` + (settings.earlierBytes > 0 ? ' · ' + formatBytes(settings.earlierBytes) : '') + '. Older ones are removed to save space; the original is always kept.'
+      : 'Older ones are removed to save space; the original is always kept.';
+    for (const input of [on.input, power.input, unknown.input, idle.input, keep]) input.disabled = busy;
+  }
+  async function change(changes, message) {
+    if (busy) return;
+    busy = true; render(); status.textContent = 'Saving…';
+    try { settings = await api.patch('/api/improvement/settings', changes); status.textContent = message; }
+    catch (error) { status.textContent = error.message; }
+    finally { busy = false; render(); }
+  }
+  on.input.addEventListener('change', () => change({ paused: !on.input.checked }, on.input.checked ? 'Background improvement is on.' : 'Paused for all models. Any run in progress was stopped.'));
+  power.input.addEventListener('change', () => change({ onlyOnPower: power.input.checked }, 'Saved.'));
+  unknown.input.addEventListener('change', () => change({ runWhenPowerUnknown: unknown.input.checked }, 'Saved.'));
+  idle.input.addEventListener('change', () => change({ onlyWhenIdle: idle.input.checked }, 'Saved.'));
+  keep.addEventListener('change', () => change({ keepVersions: Number(keep.value) }, 'Saved. Extra versions are removed after the next improvement.'));
+  async function load() {
+    if (!available()) { settings = null; render(); return null; }
+    try { settings = await api.get('/api/improvement/settings'); status.textContent = ''; }
+    catch (error) { settings = null; status.textContent = error.message; }
+    render();
+    return settings;
+  }
+  render();
+  return { element, load };
+}

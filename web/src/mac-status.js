@@ -8,7 +8,7 @@ const stateLabel = status => ({running:'Running', queued:'Waiting'})[status] || 
  * Unpaired, it opens pairing. Paired, it toggles a small popover with the
  * live queue and links to the full activity log and This Mac settings.
  */
-export function macStatus({ chip, badge, jobs, popover, onConnect, onActivity, onSettings, onOpen = () => {}, onReview = () => {} }) {
+export function macStatus({ chip, badge, jobs, popover, onConnect, onActivity, onSettings, onOpen = () => {}, onReview = () => {}, onStop = null }) {
   let connected = false, machine = '', summary = queueSummary({}), signature = '';
   const title = el('h2', {id:'mac-popover-title'}, 'On this Mac');
   const chipName = el('p', {class:'mac-popover-machine'});
@@ -68,10 +68,23 @@ export function macStatus({ chip, badge, jobs, popover, onConnect, onActivity, o
     const next = JSON.stringify([connected, summary.jobs, summary.more]);
     if (next === signature) return;
     signature = next;
-    queue.replaceChildren(...summary.jobs.map(job => el('li', {'data-state':job.status},
-      el('span', {class:'mac-queue-label'}, job.label), el('span', {class:'state-pill', 'data-state':job.status}, stateLabel(job.status)))));
+    queue.replaceChildren(...summary.jobs.map(job => el('li', {'data-state':job.status, 'data-background':job.background ? 'true' : null},
+      el('span', {class:'mac-queue-label'}, job.label),
+      job.background ? el('span', {class:'state-pill', 'data-state':'background'}, 'Low priority') : null,
+      el('span', {class:'state-pill', 'data-state':job.status}, stateLabel(job.status)),
+      job.background && onStop ? stopButton(job) : null)));
     if (summary.more) queue.append(el('li', {class:'mac-queue-more'}, `${summary.more} more in the full log`));
     queue.hidden = !summary.jobs.length;
+  }
+  // Background improvement can always be stopped from here; your work never waits for it.
+  function stopButton(job) {
+    const button = el('button', {type:'button', class:'text-button', 'aria-label':'Stop improving in the background'}, 'Stop');
+    button.addEventListener('click', async () => {
+      button.disabled = true; status.textContent = 'Stopping background improvement…';
+      try { await onStop(job.id); status.textContent = 'Stopped. The model keeps its current version.'; }
+      catch (error) { status.textContent = error.message; button.disabled = false; }
+    });
+    return button;
   }
   function update({ connected: next = connected, machine: chipLabel = machine, state } = {}) {
     connected = Boolean(next); machine = chipLabel || '';

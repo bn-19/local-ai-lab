@@ -7,7 +7,7 @@ import { modelCheckPanel } from './model-checks.js';
 import { shareResponseAction } from './share-response.js';
 import { salesResultCard } from './result-card.js';
 import { chatContextPanel } from './chat-context.js';
-import { memoryChip } from './memory.js';
+import { forgottenChip, memoryChip } from './memory.js';
 // Conversation (redesign phase 2): a docked composer, bubbles for the person's
 // messages, plain replies with an action row, a header with the model pill and
 // a ••• menu, and inline cards for model setup and public lookups. Every
@@ -390,6 +390,8 @@ export function conversationWorkspace(
     // context panel (features.chatPins), and the "Memory updated" chip's View.
     canPin = () => false,
     onViewMemory = null,
+    // Undo on a memory chip changed About you: refresh lists that show it.
+    onMemoryChanged = () => {},
     // "Continue with <model>" starters, first on the landing: [{key, label, model}].
     personalStarters = () => [],
   } = {},
@@ -570,11 +572,12 @@ export function conversationWorkspace(
   const stylePanel = el('section', { class: 'chat-style-panel', hidden: true, 'aria-label': 'Writing style' }, nextUpdate, newWithGuide, guide, editGuide);
   const drawerClose = el('button', { type: 'button', class: 'icon-button', 'aria-label': 'Close chat settings' }, chatIcons.close());
   const drawerHeading = el('h2', { id: 'chat-drawer-title-' + uid, tabindex: '-1' }, 'Chat settings');
-  const drawer = el('section', { class: 'chat-drawer', hidden: true, 'aria-labelledby': drawerHeading.id },
-    el('div', { class: 'chat-drawer-head' }, drawerHeading, drawerClose), settings.element, stylePanel, planDetails, tuner.element, details);
-  drawerClose.addEventListener('click', () => { drawer.hidden = true; menuButton.focus(); });
   const contextPanel = chatContextPanel(api, { onPinsChanged: record => { if (task?.id === record.id) task = { ...task, pins: record.pins }; } });
-  drawer.append(contextPanel.element);
+  // Pins, earlier parts and recalled passages first; this chat's own
+  // settings (New chat with this setup, Delete) last and compact.
+  const drawer = el('section', { class: 'chat-drawer', hidden: true, 'aria-labelledby': drawerHeading.id },
+    el('div', { class: 'chat-drawer-head' }, drawerHeading, drawerClose), contextPanel.element, stylePanel, planDetails, tuner.element, details, settings.element);
+  drawerClose.addEventListener('click', () => { drawer.hidden = true; menuButton.focus(); });
   // "Using earlier parts of this chat" and the context panel's own entry.
   function openContext() {
     if (!openDrawer()) return false;
@@ -584,11 +587,8 @@ export function conversationWorkspace(
   function openDrawer() {
     if (!task) return false;
     drawer.hidden = false;
-    if (!settings.element.hidden && !settings.element.open) {
-      settings.element.open = true;
-      settings.element.dispatchEvent(new (settings.element.ownerDocument.defaultView?.Event || Event)('toggle'));
-    }
-    (settings.element.hidden ? drawerHeading : settings.element.querySelector('summary') || drawerHeading).focus();
+    settings.load();
+    drawerHeading.focus();
     return true;
   }
   settingsItem.addEventListener('click', () => { menuPopup.close(); openDrawer(); });
@@ -705,11 +705,14 @@ export function conversationWorkspace(
   const runningText = el('span', {}, 'Monthly report still running');
   const runningNotice = el('p', { class: 'chat-running-notice', hidden: true }, runningText, el('span', { 'aria-hidden': 'true' }, ' · '), runningOpen);
   runningOpen.setAttribute('aria-label', 'Open the monthly report that is still running');
+  // "This model improved · v3 · What changed" (redesign phase 6), set by the app.
+  const improvementSlot = el('div', { class: 'chat-improvement', hidden: true });
   const content = el(
     'div',
     { class: 'chat-main' },
     header,
     runningNotice,
+    improvementSlot,
     drawer,
     landing,
     turns,
@@ -931,7 +934,7 @@ export function conversationWorkspace(
     banners.hidden = !isNew;
     // Landing-only controls, and the drawer once a chat is open.
     if (isNew) { if (profiles.element.previousElementSibling !== title) title.after(profiles.element); }
-    else if (profiles.element.parentElement !== drawer) drawer.append(profiles.element);
+    else if (profiles.element.parentElement !== drawer) drawer.insertBefore(profiles.element, settings.element);
     for (const node of [savedGuides, selectedGuideLabel]) if (node.parentElement !== landing) landing.append(node);
     if (isNew) { drawer.hidden = true; menuPopup.close(); modelPopup.close(); }
     renderModel();
@@ -1235,10 +1238,13 @@ export function conversationWorkspace(
             body.append(el('button', { type: 'button', class: 'text-button chat-context-open', onClick: () => openContext() }, 'Using earlier parts of this chat'));
         }
         if (turn.memoryUpdated?.length && onViewMemory) {
-          const chip = memoryChip(api, turn.memoryUpdated, { onView: memoryId => onViewMemory(memoryId) });
+          const chip = memoryChip(api, turn.memoryUpdated, { onView: memoryId => onViewMemory(memoryId), onChanged: () => onMemoryChanged() });
           if (chip) body.append(chip);
         }
-        if (turn.memoryForgotten) body.append(el('p', { class: 'muted chat-note' }, turn.memoryForgotten === 1 ? 'Forgot 1 saved note.' : `Forgot ${turn.memoryForgotten} saved notes.`));
+        if (turn.memoryForgotten) {
+          const chip = forgottenChip(api, turn.memoryForgotten, { onChanged: () => onMemoryChanged() });
+          if (chip) body.append(chip);
+        }
         if (turn.answer.formatChecks?.length) {
           const missed = turn.answer.formatChecks.filter(check => !check.passed);
           if (missed.length) body.append(el('p', { class: 'muted chat-note' }, 'Still needs review · ' + missed.map(check => check.label).join(', ')));
@@ -1499,9 +1505,12 @@ export function conversationWorkspace(
   element.addEventListener('drop', event => {
     dragDepth = 0; dropOverlay.hidden = true;
     // A card's own drop zone (such as the monthly review's) handles its file.
-    if (event.defaultPrevented || flowSlot.contains(event.target)) return;
-    if (!event.dataTransfer?.files?.length) return;
-    event.preventDefault();
+    if (event.defaultPrevented) return;
+    // Anywhere else in the chat, a file never opens in place of the app
+    // (the Mac app's WebView would navigate to it).
+    if (hasFiles(event) || event.dataTransfer?.files?.length) event.preventDefault();
+    // A drop on a card outside its own zone attaches nothing.
+    if (flowSlot.contains(event.target) || !event.dataTransfer?.files?.length) return;
     takeFiles(event.dataTransfer.files, 'drop');
   });
   prompt.addEventListener('paste', event => {
@@ -1797,7 +1806,13 @@ export function conversationWorkspace(
   controls();
   return { element, content, banners, reset:resetWorkspace, newChat, selectChat, observe, open, openChatSettings: openDrawer, openContext,
     refreshCapabilities: controls, current: () => id ?? null, chosenModel: () => chosenModel,
-    showFlow, inFlow: () => Boolean(flow), attach, startWithFile };
+    showFlow, inFlow: () => Boolean(flow), attach, startWithFile, setImprovementNotice };
+  /** Show (or clear, with null) the model-update notice for the open chat. */
+  function setImprovementNotice(node) {
+    if (node && improvementSlot.firstChild === node) return;
+    improvementSlot.replaceChildren(...(node ? [node] : []));
+    improvementSlot.hidden = !node;
+  }
 }
 
 export { conversationWorkspace as salesConversation };

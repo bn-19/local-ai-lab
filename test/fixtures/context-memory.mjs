@@ -121,13 +121,32 @@ await memory.memorySettings({ learnFromUse: false });
 await send(open, 'I am also a runner.');
 assert.equal(proposals.length, 1);
 
-// "Forget that…" removes matching items.
+// Task notes and casual "forget" are not memory commands (Learn from use is off).
+const notesBefore = JSON.stringify((await read()).memory.items);
+turn = await send(open, 'Note that the CSV has blank rows. Keep in mind the deadline is Friday.');
+turn = await send(open, 'Forget it, just write the summary. Forget that, let’s do the agenda instead.');
+assert.equal(JSON.stringify((await read()).memory.items), notesBefore, 'nothing saved or deleted');
+assert.equal(turn.memoryForgotten, undefined);
+assert.equal(proposals.length, 1);
+
+// "Forget that I…" removes matching items, and Undo restores them.
 turn = await send(open, 'Forget that I work in Lisbon.');
-assert.equal(turn.memoryForgotten, 1);
+assert.equal(turn.memoryForgotten.length, 1);
 assert.ok(!(await read()).memory.items.some(entry => /Lisbon/.test(entry.text)));
 saved = await read();
-assert.equal(memory.withMemoryText(saved['task:' + open.id], saved).turns.find(entry => entry.request.startsWith('Remember')).memoryUpdated, undefined,
+let shown = memory.withMemoryText(saved['task:' + open.id], saved);
+assert.equal(shown.turns.find(entry => entry.request.startsWith('Remember')).memoryUpdated, undefined,
   'a deleted item drops out of its chip');
+assert.deepEqual(shown.turns.at(-1).memoryForgotten.map(item => item.text), ['I work in Lisbon.'], 'the chip shows what was forgotten');
+const restored = await memory.restoreMemory({ ids: turn.memoryForgotten.map(item => item.id) });
+assert.equal(restored.restored.length, 1);
+saved = await read();
+assert.ok(saved.memory.items.some(entry => entry.id === turn.memoryForgotten[0].id && /Lisbon/.test(entry.text)), 'Undo restores the same note');
+shown = memory.withMemoryText(saved['task:' + open.id], saved);
+assert.equal(shown.turns.at(-1).memoryForgotten, undefined);
+assert.equal(shown.turns.at(-1).memoryRestored, 1);
+assert.equal((await memory.restoreMemory({ ids: turn.memoryForgotten.map(item => item.id) })).restored.length, 0, 'Undo twice restores once');
+await send(open, 'Forget that I work in Lisbon.');
 
 // A private chat never reads, creates or updates memory, but keeps its own pins.
 const before = JSON.stringify((await read()).memory);
@@ -137,6 +156,39 @@ assert.deepEqual(task.savedNotes, []);
 assert.deepEqual(task.pinnedFacts, ['Venue is Porto']);
 assert.equal(turn.memoryUpdated, undefined);
 assert.equal(JSON.stringify((await read()).memory), before);
+
+// The reply is saved before the memory step, and Stop during the memory
+// step keeps the reply but remembers nothing.
+await memory.memorySettings({ learnFromUse: true });
+{
+  const stopped = new AbortController();
+  const turnId = crypto.randomUUID(), before = (await read())['task:' + open.id];
+  let replySavedFirst = false;
+  proposal = { items: ['Works as a chef'] };
+  const job = { id: crypto.randomUUID(), taskId: open.id, kind: 'conversation-turn',
+    payload: { request: 'I am a chef in Porto.', parent: before.turns.at(-1).id, turnId, mode: 'respond' } };
+  const generateBefore = proposals.length;
+  await runConversation(job, stopped.signal, async stage => {
+    if (/checking what to remember/.test(stage)) {
+      replySavedFirst = (await read())['task:' + open.id].turns.some(entry => entry.id === turnId);
+      stopped.abort();
+    }
+  }, { enqueue });
+  assert.equal(proposals.length, generateBefore + 1);
+  assert.ok(replySavedFirst, 'the reply is saved before the memory proposal runs');
+  const after = await read();
+  assert.ok(after['task:' + open.id].turns.some(entry => entry.id === turnId && entry.answer.text === 'Done.'));
+  assert.ok(!after.memory.items.some(entry => entry.text === 'Works as a chef'), 'a cancelled turn remembers nothing');
+  assert.equal(after['task:' + open.id].turns.at(-1).memoryUpdated, undefined);
+}
+// Ordinary first-person wording does not start a second generation.
+{
+  const count = proposals.length;
+  for (const request of ['I am trying to fix this bug.', 'I use Python and get an error.', 'I like this, but make it shorter.', 'I am a bit lost here.'])
+    await send(open, request);
+  assert.equal(proposals.length, count);
+}
+await memory.memorySettings({ learnFromUse: false });
 
 // Per-model "Use About you" off: this model's chats get only its own notes.
 const modelId = crypto.randomUUID();
@@ -179,4 +231,33 @@ await queueSummary(await read(), (await read())['task:' + long.id], enqueue);
 assert.equal(queued.length, 2, 'a summarised range is not queued again');
 // A private chat's summary stays on that chat.
 window = null;
+// Pins alone never make every message too large: measured in UTF-8 bytes.
+{
+  const wide = chat({ model: { id: 'mlx-community/Qwen3-4B-4bit', runtime: 'mlx', context: 8192 } });
+  await actor.put('task:' + wide.id, JSON.stringify(wide));
+  await addPin(wide.id, { text: '€'.repeat(500) });
+  await addPin(wide.id, { text: '₹'.repeat(500) });
+  await assert.rejects(addPin(wide.id, { text: '₩'.repeat(500) }), /Pins in this chat are full/,
+    'characters fit the actor limit, but the bytes would leave no room for a message');
+  assert.equal((await read())['task:' + wide.id].pins.length, 2);
+}
+// A chat started while signed out keeps its memory "off" setting.
+{
+  const { memoryKey } = await import('../../lib/chat-settings.mjs');
+  const signedOut = chat({ personalChat: false });
+  await actor.put('task:' + signedOut.id, JSON.stringify(signedOut));
+  await actor.put(memoryKey(signedOut), JSON.stringify({ enabled: false, notes: 'Older note', includeEarlierChats: false }));
+  const before = JSON.stringify((await read()).memory.items);
+  const turn = await send(signedOut, 'Remember that I live in Faro.');
+  assert.deepEqual(seen.at(-1).savedNotes, []);
+  assert.equal(turn.privateTurn, true);
+  assert.equal(JSON.stringify((await read()).memory.items), before);
+  // Delete all also clears the older per-model notes replies still use.
+  await memory.clearMemory();
+  const after = await read();
+  assert.equal(after[memoryKey(signedOut)].notes, '');
+  assert.equal(after[memoryKey(signedOut)].enabled, false);
+  assert.deepEqual(after.memory.items, []);
+  assert.deepEqual(after.memory.recentlyForgotten, []);
+}
 console.log('context memory ok');

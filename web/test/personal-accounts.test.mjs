@@ -174,7 +174,7 @@ test('chat settings read consent, start an empty chat and require explicit delet
   let opened,
     deleted = false;
   const api = {
-    get: async (url) => (url.endsWith('/memory') ? { enabled: false, notes: '', useInChat: true } : {}),
+    get: async (url) => (url.endsWith('/memory') ? { enabled: false, notes: 'Use metric.', useInChat: true } : {}),
     post: async (url, body) => {
       calls.push({ url, body });
       return { id: 'new', turns: [] };
@@ -193,12 +193,22 @@ test('chat settings read consent, start an empty chat and require explicit delet
   const button = (label) =>
     [...settings.element.querySelectorAll('button')].find((item) => item.textContent === label);
   const tick = () => new Promise((resolve) => setImmediate(resolve));
-  settings.element.open = true;
-  settings.element.dispatchEvent(new window.Event('toggle'));
+  settings.load();
   await tick();
-  settings.element.querySelector('input').checked = true;
+  assert.equal(settings.element.querySelector('textarea').value, 'Use metric.', 'an older model note is kept and editable');
+  assert.equal(settings.element.querySelector('.chat-older-note').hidden, false);
+  assert.doesNotMatch(settings.element.textContent, /private chat/, 'an ordinary chat says nothing about privacy');
+  assert.equal(settings.element.querySelectorAll('summary').length, 1, 'no nested Chat settings heading');
+  const recall = settings.element.querySelector('input');
+  recall.checked = true;
+  recall.dispatchEvent(new window.Event('change'));
+  await tick();
+  assert.deepEqual(calls.at(-1), {
+    url: '/api/conversations/first/memory',
+    body: { enabled: true, notes: 'Use metric.' },
+  });
   settings.element.querySelector('textarea').value = 'Use metric units.';
-  button('Save model memory').click();
+  button('Save older note').click();
   await tick();
   assert.deepEqual(calls.at(-1), {
     url: '/api/conversations/first/memory',
@@ -217,4 +227,25 @@ test('chat settings read consent, start an empty chat and require explicit delet
   await tick();
   assert.deepEqual(calls.at(-1), { url: '/api/conversations/first/delete', body: { confirm: true } });
   assert.equal(deleted, true);
+});
+
+test('chat settings: no older note box without a note, never the text "undefined", and the private line only on private chats', async (t) => {
+  const { document, window } = parseHTML('<html><body></body></html>');
+  Object.assign(globalThis, { document, window, Node: window.Node });
+  t.after(() => { delete globalThis.document; delete globalThis.window; delete globalThis.Node; });
+  const { chatSettings } = await import('../src/chat-settings.js');
+  let reply = { enabled: true };
+  const settings = chatSettings({ get: async () => reply, post: async () => ({}) }, { openChat() {}, deleted() {} });
+  document.body.append(settings.element);
+  const tick = () => new Promise((resolve) => setImmediate(resolve));
+  settings.update({ id: 'a', recipeKind: 'general', model: { id: 'local' } }, false);
+  settings.load(); await tick();
+  assert.equal(settings.element.querySelector('textarea').value, '');
+  assert.doesNotMatch(settings.element.textContent, /undefined/);
+  assert.equal(settings.element.querySelector('.chat-older-note').hidden, true);
+  assert.doesNotMatch(settings.element.textContent, /private chat/);
+  reply = { enabled: false, notes: '', useInChat: false };
+  settings.update({ id: 'b', recipeKind: 'general', model: { id: 'local' }, useModelMemory: false }, false);
+  settings.load(); await tick();
+  assert.match(settings.element.textContent, /This private chat neither uses nor contributes to memory/);
 });

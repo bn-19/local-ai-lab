@@ -20,14 +20,15 @@ export function chatContextPanel(api, { onPinsChanged = () => {} } = {}) {
   // A group, not a form: the composer's form stays the chat's only form.
   const add = el('button', { type: 'button', class: 'secondary' }, 'Pin');
   const form = el('div', { class: 'context-pin-form', role: 'group', 'aria-label': 'Pin a fact' }, el('label', { for: field.id, class: 'sr-only' }, 'Fact to pin'), field, add);
-  const summariesTitle = el('h4', { id: uid + '-summaries' }, 'Summaries of earlier parts');
-  const summariesNote = el('p', { class: 'muted' }, 'Written on this Mac by this chat’s model when earlier turns no longer fit. Used instead of those turns.');
+  const summariesTitle = el('h4', { id: uid + '-summaries' }, 'Earlier in this chat');
+  const summariesNote = el('p', { class: 'muted' }, 'Summaries written on this Mac by this chat’s model when earlier turns no longer fit. Used instead of those turns.');
   const summaries = el('ul', { class: 'context-summaries', role: 'list', 'aria-labelledby': summariesTitle.id });
-  const recalledTitle = el('h4', { id: uid + '-recalled' }, 'Recalled for the last reply');
+  const recalledTitle = el('h4', { id: uid + '-recalled' }, 'Recalled passages');
+  const recalledNote = el('p', { class: 'muted' }, 'Used for the last reply.');
   const recalled = el('div', { class: 'context-recalled', role: 'group', 'aria-labelledby': recalledTitle.id });
   const status = el('p', { class: 'muted context-status', role: 'status' });
   const summarySection = el('section', { class: 'context-section', 'aria-labelledby': summariesTitle.id }, summariesTitle, summariesNote, summaries);
-  const recalledSection = el('section', { class: 'context-section', 'aria-labelledby': recalledTitle.id }, recalledTitle, recalled);
+  const recalledSection = el('section', { class: 'context-section', 'aria-labelledby': recalledTitle.id }, recalledTitle, recalledNote, recalled);
   const element = el('section', { class: 'chat-context-panel', 'aria-labelledby': heading.id, hidden: true }, heading,
     el('section', { class: 'context-section', 'aria-labelledby': pinsTitle.id }, pinsTitle, pinsNote, pins, noPins, form),
     summarySection, recalledSection, status);
@@ -64,7 +65,7 @@ export function chatContextPanel(api, { onPinsChanged = () => {} } = {}) {
     busy = true; render();
     try {
       const result = await work();
-      if (Array.isArray(result?.pins)) task = { ...task, pins: result.pins };
+      if (Array.isArray(result?.pins)) { task = { ...task, pins: result.pins }; local = { id: task.id, pins: result.pins, at: Date.now() }; }
       status.textContent = done;
       onPinsChanged(task);
       return result;
@@ -95,9 +96,16 @@ export function chatContextPanel(api, { onPinsChanged = () => {} } = {}) {
     return done ? 'Pinned to this chat.' : status.textContent;
   }
   let shown = '';
-  function update(record, { available = true } = {}) {
+  // The pins this window just changed, kept only until the companion's
+  // snapshot catches up (a few seconds): after that the companion's record
+  // wins, so pins removed in another window never come back here.
+  let local = null;
+  const LOCAL_MS = 4000;
+  function update(record, { available = true, now = Date.now() } = {}) {
     const same = task?.id === record?.id;
-    task = record && same && !record.pins && task.pins ? { ...record, pins: task.pins } : record;
+    const serverPins = list(record?.pins);
+    if (local && (local.id !== record?.id || JSON.stringify(serverPins) === JSON.stringify(local.pins) || now - local.at > LOCAL_MS)) local = null;
+    task = record && local ? { ...record, pins: local.pins } : record;
     if (!same) status.textContent = '';
     element.hidden = !available || !record || !['general', 'email'].includes(record.recipeKind);
     // Re-render only on a change, so focus stays on a Remove button or the field.

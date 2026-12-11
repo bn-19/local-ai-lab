@@ -195,7 +195,7 @@ def _evaluate(mode, run, manifest, model_path, mx):
 
 
 def _run(run, manifest):
-    if manifest.get('requireCriticalGate') and not manifest.get('personalProfile') and manifest.get('baselineAdapter') is not None:
+    if manifest.get('requireCriticalGate') and not (manifest.get('personalProfile') or manifest.get('modelImprovement')) and manifest.get('baselineAdapter') is not None:
         raise ValueError('Reviewed tool training baseline must be the unchanged foundation model')
     started = time.monotonic()
     phases = [

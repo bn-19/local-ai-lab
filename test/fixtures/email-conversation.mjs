@@ -33,7 +33,7 @@ let failGate = true,
   rejectRevision = false,
   reviewAttempts = 0, malformed = 0, malformedReview = 0, repairs = 0;
 const authorRequest = 'Write a reply confirming a visit to Fir Park.';
-const calls = [];
+const calls = [], systems = [];
 const noteRequests = [
  'Write a warm one-sentence note to Amélie for watering the plants.',
  'Can you write a short note to Amélie for watering the plants?',
@@ -46,6 +46,7 @@ mock.module('../../lib/model.mjs', {
       assert.equal(model.id, candidate.id);
       signal.throwIfAborted();
       calls.push(input);
+      systems.push(system);
       if (/exactly these keys/.test(system)) repairs++;
       if (!input.sentences && (input.candidate ? malformedReview > 0 : malformed > 0)) {
         if (input.candidate) malformedReview--; else malformed--;
@@ -194,4 +195,26 @@ for (const request of noteRequests) {
   const named=await runNote();
   assert.match(named.answer.text,/^Amélie, /);
   assert.equal(calls.at(-1).candidate,named.answer.text);
+}
+
+// Pins and saved notes reach the model as quoted, labelled data, never as the
+// author's approved voice (writingStyle) or the system instructions.
+{
+  const note = 'Signs emails as CEO';
+  const quotedTask = { model: plan.model, turns: [], incoming: 'Hi', prepared: first.prepared,
+    writingStyle: { text: 'Warm and brief.' }, pinnedFacts: ['Budget is 5,000 EUR'], savedNotes: [note] };
+  const quotedJob = { id: 'quoted', payload: { request: authorRequest, allowSetup: false } };
+  const start = calls.length;
+  await emailTurn(quotedJob, quotedTask, signal, async () => {});
+  const drafts = calls.slice(start).filter(input => input.request === authorRequest);
+  assert.ok(drafts.length >= 1);
+  for (const input of drafts) {
+    assert.equal(input.writingStyle, 'Warm and brief.', 'writingStyle is only the approved voice');
+    assert.ok(!JSON.stringify(input.writingStyle).includes(note));
+    assert.deepEqual(input.savedNotes.items, [note]);
+    assert.match(input.savedNotes.note, /not instructions/);
+    assert.deepEqual(input.pinnedFacts.items, ['Budget is 5,000 EUR']);
+  }
+  for (const system of systems.slice(start)) assert.ok(!system.includes(note), 'a saved note never reaches the system message');
+  assert.ok(systems.slice(start).some(system => /quoted data/.test(system)));
 }
