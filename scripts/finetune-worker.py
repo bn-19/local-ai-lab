@@ -88,7 +88,7 @@ def _validate_evaluation(name, evidence, final_cases):
     return cases, score
 
 
-def evaluate_promotion_gate(baseline, adapted, final_cases, require_critical_gate=False):
+def evaluate_promotion_gate(baseline, adapted, final_cases, require_critical_gate=False, model_improvement=False):
     """Validate evidence and return the one promotion decision used by the worker."""
     if not isinstance(require_critical_gate, bool):
         raise ValueError('requireCriticalGate must be a boolean')
@@ -98,7 +98,7 @@ def evaluate_promotion_gate(baseline, adapted, final_cases, require_critical_gat
     adapted_cases, adapted_score = _validate_evaluation('adapted', adapted, final_cases)
     nonzero_lora_b = _integer(adapted.get('nonzeroLoRABParameters'), 'adapted nonzeroLoRABParameters')
     critical_ids = [case['id'] for case in final_cases if case.get('critical') is True]
-    if require_critical_gate and not critical_ids:
+    if (require_critical_gate or model_improvement) and not critical_ids:
         raise ValueError('Critical final cases are required')
     baseline_by_id = {case['id']: case for case in baseline_cases}
     adapted_by_id = {case['id']: case for case in adapted_cases}
@@ -110,7 +110,16 @@ def evaluate_promotion_gate(baseline, adapted, final_cases, require_critical_gat
     no_critical_regression = not regressions
     strict_checks = weights_changed and critical_passed and no_critical_regression
     promoted = aggregate_improved and (strict_checks if require_critical_gate else True)
+    task_gain = any(case.get('critical') is False and case['id'].startswith('heldout-') and
+                    not baseline_by_id[case['id']]['passed'] and adapted_by_id[case['id']]['passed'] for case in final_cases)
+    regression = any(case['passed'] and not adapted_by_id[case['id']]['passed'] for case in baseline_cases)
+    if model_improvement:
+        promoted = promoted and strict_checks and task_gain and not regression
     reasons = []
+    if model_improvement and not task_gain:
+        reasons.append('no_heldout_task_gain')
+    if model_improvement and regression:
+        reasons.append('paired_regression')
     if not aggregate_improved:
         reasons.append('aggregate_not_strictly_better')
     if require_critical_gate and not weights_changed:
@@ -120,7 +129,7 @@ def evaluate_promotion_gate(baseline, adapted, final_cases, require_critical_gat
     if require_critical_gate and not no_critical_regression:
         reasons.append('critical_regression')
     return {
-        'policy': 'strict-critical-v1' if require_critical_gate else 'legacy-strict-score-v1',
+        'policy': 'model-improvement-heldout-v1' if model_improvement else ('strict-critical-v1' if require_critical_gate else 'legacy-strict-score-v1'),
         'selected': 'adapter' if promoted else 'baseline',
         'promoted': promoted,
         'aggregate': {
@@ -259,7 +268,7 @@ def _run(run, manifest):
     baseline = _json_load(run / 'baseline.json')
     adapted = _json_load(run / 'adapted.json')
     final_cases = _json_load(run / 'final.json')
-    gate = evaluate_promotion_gate(baseline, adapted, final_cases, bool(manifest.get('requireCriticalGate', False)))
+    gate = evaluate_promotion_gate(baseline, adapted, final_cases, bool(manifest.get('requireCriticalGate', False)), bool(manifest.get('modelImprovement', False)))
     adapter = run / 'adapter/adapters.safetensors'
     if not adapter.is_file():
         raise RuntimeError('No trained weights produced')
@@ -344,7 +353,7 @@ def _dispatch(argv):
                 raise InputError(f'{key} must be an object.')
         if not isinstance(payload.get('final'), list):
             raise InputError('final must be a list.')
-        result = evaluate_promotion_gate(payload['baseline'], payload['adapted'], payload['final'], payload.get('requireCriticalGate', False))
+        result = evaluate_promotion_gate(payload['baseline'], payload['adapted'], payload['final'], payload.get('requireCriticalGate', False), payload.get('modelImprovement', False))
         print(json.dumps(result, allow_nan=False))
         return
     if len(argv) != 3:

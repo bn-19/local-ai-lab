@@ -33,10 +33,14 @@ async function fixture(t) {
   await put(path.join(parent, 'outside', 'adapters.safetensors'), 'do not touch');
   const actor = await projectActor();
   const state = async () => JSON.parse(await actor.read());
-  let failNext = null;
+  let failNext = null, protectOnIntent = false, protection = null;
   const save = async (key, value) => {
     if (failNext?.(key, value)) { failNext = null; throw Error('Simulated crash'); }
     await actor.put(key, JSON.stringify(value));
+    if (protectOnIntent && key.startsWith('model:') && value.status === 'deleting') {
+      protectOnIntent = false;
+      protection = { id: id(), accountId: id(), status: 'running' };
+    }
   };
   const ids = { tuned1: id(), tuned2: id(), quick: id(), tool: id(), report: id(), profile: id(), evil: id() };
   const adapter = run => ({ base: { repository: mlx.repository, path: path.join(root, 'models', 'qwen3-4b-mlx') },
@@ -55,7 +59,7 @@ async function fixture(t) {
     ['profile:' + ids.profile]: { id: ids.profile, name: 'My writing', kind: 'writing', binding: null, createdAt: 800 },
   };
   for (const [key, value] of Object.entries(records)) await actor.put(key, JSON.stringify(value));
-  const storageContext = async () => ({ ownerId, projects: [{ ownerId, records: await state() }], device: { queue: [], active: null, activeReport: null, history: [] } });
+  const storageContext = async () => ({ ownerId, projects: [{ ownerId, records: await state() }], device: { queue: [], active: protection, activeReport: null, history: [] } });
   // The same steps as account-workspace forgetChat: keep storage references, then forget.
   let forgetFails = false;
   const forgetChat = async (chatId, input) => {
@@ -69,8 +73,10 @@ async function fixture(t) {
     return { deleted: true };
   };
   let clock = 10 * 86400000;
-  const store = modelStore({ state, save, storageContext, forgetChat, root, now: () => clock });
-  return { root, parent, actor, state, save, store, ids, setClock: value => { clock = value; }, crashOn: fn => { failNext = fn; },
+  const restart = () => modelStore({ state, save, storageContext, forgetChat, root, now: () => clock });
+  const store = restart();
+  return { root, parent, actor, state, save, store, restart,
+    protectOnIntent: () => { protectOnIntent = true; }, clearProtection: () => { protection = null; }, ids, setClock: value => { clock = value; }, crashOn: fn => { failNext = fn; },
     crashOnForget: () => { forgetFails = true; }, adapter, chat };
 }
 
@@ -132,6 +138,32 @@ test('make a model from a chat, rename it, save it, and validate every input', a
   assert.equal((await f.store.save(tunedId)).status, 'saved');
   assert.equal((await f.store.save(tunedId)).status, 'saved');
   assert.equal((await f.store.get(tunedId)).name, 'Email tone');
+});
+
+test('temporary storage protection after the deletion intent leaves a retryable receipt', async t => {
+  const f = await fixture(t);
+  const modelId = stableModelId('adapter:run-a');
+  const ownedFile = path.join(f.root, 'finetune', 'run-a', 'adapter', 'adapters.safetensors');
+  const sharedFile = path.join(f.root, 'models', 'qwen3-4b-mlx', 'weights');
+  f.protectOnIntent();
+  await assert.rejects(f.store.remove(modelId, { deleteChats: false }), error => error.status === 409 && /still protected/.test(error.message));
+  const receipt = (await f.state())['model:' + modelId];
+  assert.equal(receipt.status, 'deleting');
+  assert.deepEqual(receipt.deletion.chatsDone, []);
+  assert.deepEqual(receipt.deletion.released, {});
+  assert.ok(await exists(ownedFile));
+  assert.ok(await exists(sharedFile));
+
+  // A receipt written by the previous implementation may contain a false release.
+  const artifactId = receipt.deletion.release[0].artifactId;
+  receipt.deletion.released[artifactId] = { released: false, deleted: false, reclaimedBytes: 0 };
+  await f.save('model:' + modelId, receipt);
+  f.clearProtection();
+  const finished = await f.restart().remove(modelId, { deleteChats: false });
+  assert.equal(finished.deleted, true);
+  assert.equal(await exists(ownedFile), false);
+  assert.ok(await exists(sharedFile));
+  for (const chatId of [f.ids.tuned1, f.ids.tuned2]) assert.equal((await f.state())['task:' + chatId].formerModel.id, modelId);
 });
 
 test('delete frees the model’s own weights, keeps the shared base and the chats, survives a crash and repeats safely', async t => {

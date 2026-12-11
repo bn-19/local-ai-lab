@@ -235,13 +235,14 @@ test('New chat in a model sends its id, and the chat pill and ••• menu nam
     get: async path => path.startsWith('/api/conversations/setup') ? { runtimeReady: true, modelCached: true } : { tasks: [], jobs: [] },
     post: async (url, body) => {
       posts.push({ url, body });
+      if (url === '/api/conversations/plan') return { modelCached: true, runtimeReady: true };
       if (url === '/api/models') return record({ id: 'e5d4c3b2-a1f0-5e9d-8c7b-6a5f4e3d2c1b', name: 'Write the weekly update', chatIds: [body.chatId], purpose: '' });
       return { jobId: 'job-' + posts.length };
     },
   };
   let changed = 0;
   const opened = [];
-  const chat = conversationWorkspace(api, { canChat: () => true, onModelsChanged: () => changed++, onOpenModel: model => opened.push(model.id) });
+  const chat = conversationWorkspace(api, { canChat: () => true, canPlanTasks: () => true, onModelsChanged: () => changed++, onOpenModel: model => opened.push(model.id) });
   document.body.append(chat.element);
   const root = chat.element;
   chat.observe({ tasks: [], jobs: [], models: [record()] });
@@ -255,6 +256,8 @@ test('New chat in a model sends its id, and the chat pill and ••• menu nam
   root.querySelector('form').dispatchEvent(new window.Event('submit', { cancelable: true })); await flush();
   const turn = posts.find(post => post.url.endsWith('/turns'));
   assert.ok(turn, 'the first message was sent');
+  const plan = posts.find(post => post.url === '/api/conversations/plan');
+  assert.equal(plan.body.modelId, MODEL);
   assert.equal(turn.body.modelId, MODEL);
   assert.equal(turn.body.kind, 'general');
 

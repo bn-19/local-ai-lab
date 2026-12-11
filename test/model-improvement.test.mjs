@@ -105,11 +105,12 @@ test('split keeps held-out examples apart from training and always adds the fixe
 });
 
 test('evaluation gate: promote only when strictly better with every fixed check and nothing lost', () => {
-  const final = [{ id: 'h1' }, { id: 'h2' }, { id: 'h3' }, { id: 'fixed-isolation', critical: true }];
+  const final = [{ id: 'heldout-1', critical: false }, { id: 'heldout-2', critical: false },
+    { id: 'heldout-3', critical: false }, { id: 'fixed-isolation', critical: true }];
   const run = (before, after, weights = 10) => promotionDecision({ baseline: cases(final, before), adapted: { ...cases(final, after), nonzeroLoRABParameters: weights } }, final);
   assert.equal(run([1, 0, 0, 1], [1, 1, 0, 1]).promoted, true);
   const equal = run([1, 0, 0, 1], [1, 0, 0, 1]);
-  assert.equal(equal.promoted, false); assert.match(equal.reason, /Not better/);
+  assert.equal(equal.promoted, false); assert.match(equal.reason, /No held-out user task/);
   const regression = run([1, 0, 0, 1], [0, 1, 1, 1]);
   assert.equal(regression.promoted, false, 'better overall but lost a case the current version passed');
   assert.match(regression.reason, /wrong that the current version got right/);
@@ -117,6 +118,30 @@ test('evaluation gate: promote only when strictly better with every fixed check 
   assert.equal(fixed.promoted, false); assert.match(fixed.reason, /fixed check/);
   assert.equal(run([0, 0, 0, 1], [1, 1, 1, 1], 0).promoted, false, 'unchanged weights are never promoted');
   assert.throws(() => promotionDecision({ baseline: { score: 1, cases: [] } }, final), /incomplete/);
+});
+
+test('worker and server require a paired held-out user-task gain and keep both fixed checks', () => {
+  const final = [
+    { id: 'heldout-1', critical: false, expected: { text: 'Sent on Monday' } },
+    { id: 'heldout-2', critical: false, expected: { text: 'Order by date' } },
+    ...FIXED_CHECKS,
+  ];
+  const evidence = bits => ({ score: bits.filter(Boolean).length, cases: final.map((item, index) => ({
+    id: item.id, expected: item.expected, plan: { text: bits[index] ? item.expected.text : 'different' }, passed: Boolean(bits[index]),
+  })) });
+  for (const [before, after, expected] of [
+    [[0, 0, 1, 0], [0, 0, 1, 1], false],
+    [[0, 0, 1, 0], [1, 0, 1, 1], true],
+    [[1, 0, 1, 0], [0, 1, 1, 1], false],
+    [[0, 0, 1, 1], [1, 0, 1, 0], false],
+  ]) {
+    const baseline = evidence(before), adapted = { ...evidence(after), nonzeroLoRABParameters: 2 };
+    assert.equal(promotionDecision({ baseline, adapted }, final).promoted, expected);
+    const worker = spawnSync('python3', ['-I', 'scripts/finetune-worker.py', 'gate'], { encoding: 'utf8',
+      input: JSON.stringify({ baseline, adapted, final, requireCriticalGate: true, modelImprovement: true }) });
+    assert.equal(worker.status, 0, worker.stderr);
+    assert.equal(JSON.parse(worker.stdout).promoted, expected);
+  }
 });
 
 test('gating: pause, examples, interval, idle, power (unknown waits unless allowed) and memory', () => {
@@ -151,6 +176,38 @@ test('gating: pause, examples, interval, idle, power (unknown waits unless allow
   // Email models and non-MLX chats are not supported.
   const email = world(); email.records['task:' + email.main.id] = { ...email.main, recipeKind: 'email' };
   assert.equal(improvementGate({ records: email.records, model: email.model, machine: idleMachine, now: NOW }).code, 'unsupported');
+});
+
+test('adopted pre-account chats obey the owning account memory policy when collecting examples', () => {
+  const { records, model, main } = world({ good: 12 });
+  main.personalChat = false;
+  assert.equal(collectExamples(records, model.chatIds, { personal: true, allowed: false }).length, 0);
+  assert.equal(collectExamples(records, model.chatIds, { personal: true, allowed: true }).length, 12);
+});
+
+test('an already tuned original is the baseline and an unverified current version never trains', async () => {
+  const { records, model, main } = world({ good: 12 });
+  const original = { base, adapter: { path: '/original' }, fingerprint: 'original' };
+  main.prepared = { binding: original, selected: 'adapter' };
+  const db = await store(records);
+  let checked = [];
+  const deps = {
+    read: db.read, change: db.change, model: () => model, verify: async binding => checked.push(binding.fingerprint),
+    train: async (_job, _signal, _progress, { data, baselineAdapter }) => {
+      assert.equal(baselineAdapter, '/original');
+      return { baseline: cases(data.final, data.final.map(() => true)) };
+    },
+  };
+  const signal = new AbortController().signal;
+  const reply = await runModelImprovement({ id: 'v1', payload: { modelRecordId: model.id } }, signal, async () => {}, deps);
+  assert.equal(reply.promoted, false);
+  assert.deepEqual(checked, ['original']);
+  await db.put(recordKey(model.id), { current: 2, versions: [{ number: 2, status: 'kept',
+    binding: { ...original, base: { ...base, fingerprint: 'foreign' } } }] });
+  await assert.rejects(runModelImprovement({ id: 'unverified', payload: { modelRecordId: model.id } }, signal, async () => {}, {
+    ...deps, train: async () => assert.fail('must verify the active adapter first'),
+  }), /active model version cannot be verified/);
+  assert.deepEqual(checked, ['original']);
 });
 
 test('Device: model-improve runs last, an interactive request drops a waiting run and stops a running one', async () => {
@@ -472,7 +529,7 @@ test('rollback: use any kept version or v1; a freed version is refused; a runnin
   await useVersion(model.id, 3, deps);
   saved = await db.read();
   const other = { ...saved['task:' + model.chatIds[0]], prepared: { binding: { base: { ...base, fingerprint: 'other' } } } };
-  assert.equal(improvedBinding(saved, model.id, other), null);
+  assert.throws(() => improvedBinding(saved, model.id, other), /active model version cannot be verified/);
 });
 
 test('improvement changes are single actor updates: interleaved release, attempt, pause and use never lose each other', async () => {

@@ -14,15 +14,16 @@ const { Project } = await import('data:text/javascript;base64,' + Buffer.from(ou
 const actor = new Project();
 const read = async () => JSON.parse(await actor.read());
 mock.module('../../lib/actors.mjs', { namedExports: {
-  state: read,
+  state: read, device: {},
   save: (key, value) => actor.put(key, JSON.stringify(value)),
   project: {
     chatPins: (...args) => actor.chatPins(...args), chatSummary: (...args) => actor.chatSummary(...args),
     memoryChange: (...args) => actor.memoryChange(...args), put: (...args) => actor.put(...args),
   },
 } });
+let accountPolicy = { personal: true, allowed: true, revision: 0 };
 mock.module('../../lib/personal-accounts.mjs', { namedExports: {
-  accountId: () => 'analytics', accountMemoryPolicy: () => ({ personal: false, allowed: true }), reserveConversation: () => {},
+  legacyOwner: 'analytics', accountId: () => 'analytics', accountMemoryPolicy: () => accountPolicy, reserveConversation: () => {},
 } });
 const seen = [];
 let window = null;
@@ -194,10 +195,16 @@ await memory.memorySettings({ learnFromUse: false });
 const modelId = crypto.randomUUID();
 const scoped = chat({ modelId });
 await actor.put('task:' + scoped.id, JSON.stringify(scoped));
+await actor.put('model:' + modelId, JSON.stringify({ id: modelId, kind: 'chat', name: 'Writing' }));
 await memory.addMemory({ text: 'Signs as Dr. Reis', scope: 'model', modelId });
 await memory.memorySettings({ modelId, useAboutYou: false });
 await send(scoped, 'Write the note.');
 assert.deepEqual(seen.at(-1).savedNotes, ['Signs as Dr. Reis']);
+await send(scoped, 'Forget that I prefer metric units.');
+assert.ok((await read()).memory.items.some(item => item.scope === 'global' && item.text === 'Prefers metric units'));
+await send(scoped, 'Remember that I use a blue notebook.');
+assert.ok((await read()).memory.items.some(item => item.modelId === modelId && item.text.includes('blue notebook')));
+await send(scoped, 'Forget that I use a blue notebook.');
 await memory.memorySettings({ modelId, useAboutYou: true, useAcrossModels: false });
 await send(scoped, 'Write it again.');
 assert.deepEqual(seen.at(-1).savedNotes, ['Signs as Dr. Reis'], 'About you is not used across models when that switch is off');
@@ -215,7 +222,9 @@ window = { used: 2, total: 12 };
 await send(long, 'Step 11');
 assert.equal(queued.length, 1);
 const history = (await read())['task:' + long.id].turns;
-assert.deepEqual(queued[0].payload, { from: 1, to: 8, fromTurnId: history[0].id, toTurnId: history[7].id });
+const { memoryStamp, ...range } = queued[0].payload;
+assert.ok(memoryStamp);
+assert.deepEqual(range, { from: 1, to: 8, fromTurnId: history[0].id, toTurnId: history[7].id });
 assert.equal(queued[0].kind, 'chat-summary');
 await send(long, 'Step 12');
 assert.equal(queued.length, 1, 'the same range is queued once');
@@ -229,7 +238,32 @@ await actor.chatSummary(long.id, JSON.stringify({ id: crypto.randomUUID(), from:
 await actor.put('job:' + queued[1].id, JSON.stringify({ ...queued[1], status: 'cancelled' }));
 await queueSummary(await read(), (await read())['task:' + long.id], enqueue);
 assert.equal(queued.length, 2, 'a summarised range is not queued again');
-// A private chat's summary stays on that chat.
+// Adopted older chats use the current account policy, including when it
+// changes while an already-saved reply is checking a proposed note.
+{
+  accountPolicy = { personal: true, allowed: false, revision: 1 };
+  const before = queued.length;
+  const adopted = await send(long, 'Remember that I paint riverboats.');
+  assert.equal(adopted.privateTurn, true);
+  assert.deepEqual(seen.at(-1).savedNotes, []);
+  assert.equal(seen.at(-1).useChatSummaries, false);
+  assert.equal(queued.length, before);
+  accountPolicy = { personal: true, allowed: true, revision: 2 };
+  await memory.memorySettings({ learnFromUse: true });
+  const stopped = (await read())['task:' + open.id];
+  proposal = { items: ['Writes local history books'] };
+  const proposalsBefore = proposals.length;
+  await runConversation({ id: crypto.randomUUID(), taskId: open.id, payload: {
+    turnId: crypto.randomUUID(), parent: stopped.turns.at(-1).id, request: 'I am a local history writer.', mode: 'respond',
+  } }, new AbortController().signal, async stage => {
+    if (stage.includes('checking what to remember')) {
+      accountPolicy = { personal: true, allowed: false, revision: 3 };
+      accountPolicy = { personal: true, allowed: true, revision: 4 };
+    }
+  });
+  assert.equal(proposals.length, proposalsBefore + 1, 'the note was proposed before the stale write was checked');
+  assert.ok(!(await read()).memory.items.some(item => item.text === 'Writes local history books'));
+}
 window = null;
 // Pins alone never make every message too large: measured in UTF-8 bytes.
 {

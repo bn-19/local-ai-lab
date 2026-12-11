@@ -39,8 +39,9 @@ function archiveControls(api, onRestored, { level = 2 } = {}) {
     const submit = el('button', { type: 'submit', class: 'secondary' }, saving ? 'Prepare encrypted file' : 'Restore into this account');
     if (!saving) form.append(el('label', {}, 'Workspace archive', file));
     form.append(el('label', {}, 'Archive passphrase (12 or more characters)', secret));
-    if (saving) form.append(el('label', {}, 'Confirm passphrase', confirm));
-    else form.append(el('p', {}, 'Restore adds saved work and applies the archive’s account and model memory settings. Open a restored chat to review any required model download.'));
+    if (saving) form.append(el('label', {}, 'Confirm passphrase', confirm),
+      el('p', {}, 'Workspace archives cannot transfer named models, their saved versions, or model-only notes.'));
+    else form.append(el('p', {}, 'Restore adds supported saved work and applies the archive’s account and model memory settings. Open a restored chat to review any required model download.'));
     form.append(submit);
     form.onsubmit = async event => {
       event.preventDefault();
