@@ -15,7 +15,7 @@ import { settingsDialog, applyAppearance, readAppearance, saveAppearance } from 
 import { modelsPage } from './models-page.js';
 import { modelPage, formatBytes } from './model-page.js';
 import { personalisationPanel, modelSuggestion, suggestionCard, personalStarters, landingBanner } from './memory.js';
-import { improvementNotice, improvementSettingsPanel } from './improvement.js';
+import { improvementNotice, improvementOfferCard, improvementSettingsPanel } from './improvement.js';
 import { welcomePanel, shouldShowWelcome, welcomeDismissed, dismissWelcome, WELCOME_GREETING, fitBadge } from './welcome.js';
 import { offlineBanner, reachabilityTracker } from './states.js';
 import { dataPanel } from './data-panel.js';
@@ -148,6 +148,7 @@ const modelView = modelPage(api, {
   onWritingStyle: model => { openChat(model.chats[0].id); if (!conversation.openChatSettings()) notify('Open one of this model’s chats to change its writing style.'); },
   improvementAvailable: () => lifecycle() && supports('modelImprovement'),
   onImprovementChanged: () => { void refreshSavedCount(); },
+  onReviewImprovement: from => openSettings('improvement', from),
 });
 $('model-view').append(modelView.element);
 let shownModelId = null;
@@ -807,14 +808,20 @@ function updateSaved(state) {
 }
 // "This model improved · v3 · What changed" in the open chat of a model whose
 // newer version took over (state.models[].improvement.notice).
-let noticeKey = '';
+// Otherwise, once per model until answered, the offer to keep improving it
+// (state.models[].improvement.offer === 'ask'); an answer stays shown in that chat.
+let noticeKey = '', offerAnsweredIn = '';
 function syncImprovementNotice() {
   const chatId = conversation.current();
-  const model = supports('modelImprovement') && chatId ? (latestState?.models || []).find(item => item?.chatIds?.includes(chatId) && item.improvement?.notice) : null;
-  const key = model ? model.id + ':' + model.improvement.notice.number + ':' + chatId : '';
+  const models = supports('modelImprovement') && chatId ? (latestState?.models || []).filter(item => item?.chatIds?.includes(chatId)) : [];
+  const model = models.find(item => item.improvement?.notice) || null;
+  const asking = model ? null : models.find(item => item.improvement?.offer === 'ask') || null;
+  const key = model ? model.id + ':' + model.improvement.notice.number + ':' + chatId : asking ? 'offer:' + asking.id + ':' + chatId : '';
   if (key === noticeKey) return;
-  noticeKey = key;
-  conversation.setImprovementNotice(model ? improvementNotice(api, model, {onOpenModel: item => showModelPage(item.id), onDone: () => { void refreshSavedCount(); }}) : null);
+  if (!key && offerAnsweredIn && offerAnsweredIn === chatId) return;
+  noticeKey = key; offerAnsweredIn = '';
+  conversation.setImprovementNotice(model ? improvementNotice(api, model, {onOpenModel: item => showModelPage(item.id), onDone: () => { void refreshSavedCount(); }})
+    : asking ? improvementOfferCard(api, asking, {onReviewSettings: from => openSettings('improvement', from), onAnswered: () => { offerAnsweredIn = chatId; void refreshSavedCount(); }}) : null);
 }
 // "You've asked for email replies 4 times. Make a model for this?" on the landing.
 const answeredSuggestions = new Set();
@@ -828,7 +835,8 @@ function showSuggestion(state) {
   if (shown && shown.dataset.key === suggestion?.key) return;
   shown?.remove();
   const card = suggestionCard(api, suggestion, {
-    onMade: made => { answeredSuggestions.add(suggestion.key); notify(made.name + ' is now a model. It is in Models, ready for new chats.'); modelsChanged(); },
+    onMade: made => { answeredSuggestions.add(suggestion.key); notify(made.name + ' is now a model. It is in Models, ready for new chats.' +
+      (made.improvement?.offer === 'ask' ? ' Open it to turn on improvement.' : made.improvement?.offer === 'on' ? ' Improvement is on.' : '')); modelsChanged(); },
     onDismissed: () => answeredSuggestions.add(suggestion.key)});
   if (card) conversation.banners.append(card);
 }

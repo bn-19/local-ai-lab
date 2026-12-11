@@ -3,7 +3,8 @@
 ## Unreleased
 
 - Add a cloud price comparison in Settings › General: roughly what the tokens processed on this Mac would cost at a paid API's list prices (default Claude Sonnet 5.5, prices checked 2026-12-11), for today, this month and all time. Counts come from the local runtime where reported and are otherwise marked as estimates. Totals are read from local chats only (`GET /api/usage/cloud-cost`).
-- Add learned preferences: models on any Mac and runtime, including Ollama chats and Macs too small for weight tuning, learn a short, viewable guide from replies explicitly marked Good, with Turn off and Go back on the model page.
+- Offer a one-time shortcut to Settings › Improvement when a model is made from a chat. Scheduled improvement is off by default and can only be enabled in account Settings. Dismissing the suggestion applies only to that model. Show improvement progress on model cards and pages.
+- Add learned preferences for eligible local MLX and Ollama chats, including on Macs too small for weight tuning. The guide uses replies explicitly marked Good and can be viewed, turned off, or rolled back on the model page.
 - Attach a text or code file, a PDF or a Word document to a message in an ordinary chat. The file stays on this Mac, is quoted to the model as data (whole when it fits, otherwise matching passages, and the message says so), and turns with a file never feed background improvement. CSV attachments keep their existing analytics path.
 - Label every reviewed model as running well, close, or too big for this Mac, suggest one starter model on first launch by memory tier, and prefer larger reviewed models on Macs with more memory.
 - Stream plain-text chat replies from Ollama models so words appear while the local model writes; the validated reply still replaces the preview when it is saved. MLX replies still arrive whole.
