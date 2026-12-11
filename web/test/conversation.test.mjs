@@ -37,7 +37,7 @@ test('the first answer waits for checks, retry keeps the question and follow-up 
   const selectedChats = [];
   const chat = salesConversation(api, { onChatSelected: id => selectedChats.push(id) });
   document.body.append(chat.element);
-  const file = chat.element.querySelector('[aria-label="CSV file"]');
+  const file = chat.element.querySelector('[aria-label="File to attach"]');
   const prompt = chat.element.querySelector('[aria-label="Your question"]');
   const send = chat.element.querySelector('[type=submit]');
   const status = chat.element.querySelector('.chat-status');
@@ -155,7 +155,7 @@ test('a monthly CSV question carries its original attachment into the report rev
     },
   );
   document.body.append(chat.element);
-  Object.defineProperty(chat.element.querySelector('[aria-label="CSV file"]'), 'files', { value: selected });
+  Object.defineProperty(chat.element.querySelector('[aria-label="File to attach"]'), 'files', { value: selected });
   chat.element.querySelector('[aria-label="Your question"]').value = 'Total hours each month';
   chat.element
     .querySelector('form')
@@ -195,7 +195,7 @@ test('a plain-language email starts without a file and reopened replies keep the
     root.querySelector('form').dispatchEvent(new window.Event('submit', { cancelable: true }));
     await new Promise((resolve) => setImmediate(resolve));
   };
-  assert.equal(root.querySelector('[aria-label="CSV file"]').hasAttribute('required'), false);
+  assert.equal(root.querySelector('[aria-label="File to attach"]').hasAttribute('required'), false);
   quote.value = 'Which day works?';
   await submit('Reply to Kim that Friday works.');
   assert.equal(lookups[0], '/api/conversations/setup?kind=email');
