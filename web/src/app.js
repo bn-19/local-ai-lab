@@ -206,7 +206,7 @@ const conversation=conversationWorkspace(api,{
     if (id && health?.accounts?.account) void api.post('/api/accounts/last-chat', { chatId: id }).catch(error => notify(error.message, true));
   },
   // While the welcome shows, it explains and offers the first download itself.
-  chatSetupOffer:()=>api.connected && !api.needsSignIn && !welcomeShown ? health?.chatSetup : null,
+  chatSetupOffer:()=>api.connected && !api.needsSignIn && !welcomeShown ? (health?.chatSetup?.revision ? health.chatSetup : null) : null,
   personalChats:()=>Boolean(health?.accounts),
   canChat:()=>supports('generalConversations'), canPlanTasks:()=>supports('taskPlanning'), canUseSalesCsv:()=>supports('salesConversations'),
   canReviewCsv:()=>supports('csvTrends'), canPlanTrip:()=>supports('tripConversations'),
@@ -233,10 +233,16 @@ $('conversation-view').append(conversation.element);
 // A welcome on the new-chat landing until it is skipped or there is any chat
 // or model. The first download starts only from its Download button.
 const welcome = welcomePanel({
-  onDownload: async offer => {
-    if (!offer?.revision) throw Error('The text model is already on this Mac.');
-    await api.post('/api/chat-model/prepare', {revision: offer.revision});
+  onDownload: async (offer, job) => {
+    const approval = offer?.runtime === 'ollama'
+      ? { runtime: offer.runtime, modelId: offer.modelId, digest: offer.digest, byteLimit: offer.byteLimit,
+        ...(['failed','cancelled','interrupted','ready'].includes(job?.status) ? { retryJobId:job.id } : {}) }
+      : offer?.revision ? { revision: offer.revision } : null;
+    if (!approval) throw Error('The text model is already on this Mac.');
+    const receipt = await api.post('/api/chat-model/prepare', approval);
     await refreshSavedCount();
+    if (['failed','cancelled','interrupted'].includes(receipt?.status))
+      throw Error('The previous download stopped. Choose Try download again to approve another attempt.');
   },
   // A larger reviewed starter uses the same approval as Setup details: the
   // server's saved approval for this recommendation, never more than the size on the button.
@@ -253,15 +259,22 @@ const welcome = welcomePanel({
 });
 // The job that sets up the suggested starter: the chat download, or the approved catalog install.
 function starterJob(job) {
-  const starter = health?.starter;
+  const starter = health?.starter, offer = health?.chatSetup;
+  if (offer?.runtime === 'ollama') return job?.kind === 'install' &&
+    job.payload?.approval?.model === offer.modelId && job.payload.approval.digest === offer.digest &&
+    ['queued', 'running', 'failed', 'cancelled', 'interrupted', 'ready'].includes(job.status);
   if (starter?.setup === 'catalog') return job?.kind === 'install' && job.payload?.approval?.model === starter.modelId;
   return job?.kind === 'chat-setup';
 }
 function syncWelcome() {
   const show = shouldShowWelcome({connected: api.connected && !api.needsSignIn && hasConversations(), state: latestState, dismissed: welcomeDismissed()});
   if (show) {
-    const setupJob = (latestState?.jobs || []).filter(starterJob).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))[0] || null;
-    welcome.update({health, offer: health?.chatSetup || null, setupJob});
+    const matches = (latestState?.jobs || []).filter(starterJob);
+    // The actor uses the same ledger order across Welcome and Models installs.
+    const setupJob = health?.chatSetup?.runtime === 'ollama'
+      ? matches.findLast(job => ['queued', 'running'].includes(job.status)) ?? matches.at(-1)
+      : matches.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))[0];
+    welcome.update({health, offer: health?.chatSetup || null, setupJob: setupJob ?? null});
   }
   if (show === welcomeShown) return;
   welcomeShown = show;
@@ -271,14 +284,16 @@ function syncWelcome() {
 let healthReload = null;
 function reloadHealthAfterSetup(state) {
   const offer = health?.chatSetup, starter = health?.starter;
-  const chatDone = offer && (state?.jobs || []).some(job => job?.kind === 'chat-setup' && job.status === 'ready' && job.payload?.revision === offer.revision);
+  const chatDone = offer && (state?.jobs || []).some(job => job.status === 'ready' && (offer.runtime === 'ollama'
+    ? starterJob(job)
+    : job.kind === 'chat-setup' && job.payload?.revision === offer.revision));
   const starterDone = starter?.setup === 'catalog' && !starter.installed && (state?.jobs || []).some(job => starterJob(job) && job.status === 'ready');
   if (healthReload || !(chatDone || starterDone)) return;
   const generation = epoch;
   healthReload = api.get('/api/health').then(next => {
     if (generation !== epoch || !health) return;
     health.chatSetup = next.chatSetup ?? null; health.machine = next.machine ?? health.machine; health.runtimes = next.runtimes ?? health.runtimes;
-    health.chatReady = next.chatReady; health.chatSetupError = next.chatSetupError; health.starter = next.starter ?? null;
+    health.chatReady = next.chatReady; health.chatReadyModel = next.chatReadyModel; health.chatSetupError = next.chatSetupError; health.starter = next.starter ?? null;
     health.catalogFit = next.catalogFit ?? health.catalogFit; health.models = next.models ?? health.models;
     conversation.refreshCapabilities(); syncWelcome();
   }).catch(() => {}).finally(() => { healthReload = null; });

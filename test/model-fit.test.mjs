@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {spawnSync} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
 import {recommendModels, catalog, catalogModel} from '../lib/model-catalog.mjs';
 import {modelFit, starterPick, catalogFit, memoryTier, modelName, FIT_LABELS} from '../lib/model-fit.mjs';
 import {starterView} from '../web/src/welcome.js';
@@ -165,4 +167,54 @@ test('welcome uses verified chat readiness even if the separate catalog install 
   assert.equal(suggestion.setup, 'catalog');
   assert.equal(starterView({ starter: suggestion, chatReady: true, chatReadyModel }).action, null);
   assert.match(starterView({ starter, catalogFit: fit, chatReady: false }).text, /No reviewed model runs/);
+});
+
+
+test('8 GiB fallback exposes the exact Ollama artifact and requires a matching explicit approval', async () => {
+  const {chatSetupStatus, approveChatSetup} = await import('../lib/chat-setup.mjs');
+  const {modelBytes, reviewedManifest} = await import('../lib/model-download.mjs');
+  const machine = mac(8, {availableMemoryGB:4, freeDiskGB:4});
+  const missing = async () => ({modelCached:false, runtimeReady:false, setupDownloadBytes:0});
+  const status = await chatSetupStatus(env(machine), missing);
+  const {name, downloadGB, ...receipt} = status.offer;
+  assert.deepEqual(receipt, {runtime:'ollama', modelId:CODER.id, digest:CODER.digest, byteLimit:modelBytes(reviewedManifest(CODER))});
+  assert.equal(downloadGB, receipt.byteLimit / 1e9);
+  assert.match(name, /Qwen.*Coder.*1.5B/);
+  const starter = starterPick(machine, catalog), fit = catalogFit(machine, catalog);
+  assert.equal(starter, null, 'the general-only catalog suggestion has no compatible model');
+  const shown = starterView({starter, offer:status.offer, chatReady:status.ready, catalogFit:fit});
+  assert.equal(shown.action, 'chat');
+  assert.equal(shown.button, 'Download · 0.99 GB');
+  assert.match(shown.text, /Qwen.*Coder.*offline/);
+  const queued = [];
+  const enqueue = async () => assert.fail('Ollama must use the durable Welcome admission');
+  const enqueueWelcome = async (candidate, retryJobId) => {
+    queued.push({candidate, retryJobId});
+    return {id:'fixture-install'};
+  };
+  for (const invalid of [null, {revision:'old'}, {...receipt,byteLimit:receipt.byteLimit + 1}, {...receipt,digest:'wrong'},
+    {...receipt,modelId:QWEN.id}, {...receipt,runtime:'mlx'}, {...receipt,retryJobId:'invalid'}])
+    await assert.rejects(approveChatSetup(invalid, status.offer, enqueue, enqueueWelcome), /availability changed/);
+  assert.deepEqual(queued, []);
+  assert.equal((await approveChatSetup(receipt, status.offer, enqueue, enqueueWelcome)).id, 'fixture-install');
+  assert.equal(queued[0].candidate.byteLimit, receipt.byteLimit);
+  const retryJobId = crypto.randomUUID();
+  await approveChatSetup({...receipt,retryJobId}, status.offer, enqueue, enqueueWelcome);
+  assert.equal(queued[1].retryJobId, retryJobId);
+  const cached = await chatSetupStatus(env(machine, {models:[{id:CODER.id,digest:CODER.digest}]}), missing);
+  assert.equal(cached.ready, true);
+  assert.equal(cached.model.runtime, 'ollama');
+  assert.equal(cached.offer, null);
+  assert.equal(starterView({chatReady:cached.ready,chatReadyModel:cached.model,catalogFit:fit}).action, null);
+  const blocked = await chatSetupStatus(env({...machine,availableMemoryGB:1}), missing);
+  assert.equal(blocked.offer, null);
+  assert.ok(blocked.error);
+});
+
+
+test('Welcome admits once per artifact and explicit terminal retry through the real actors', () => {
+  const fixture = fileURLToPath(new URL('./fixtures/welcome-download-admission.mjs', import.meta.url));
+  const result = spawnSync(process.execPath, ['--experimental-test-module-mocks', fixture], {encoding:'utf8',timeout:15000});
+  const details = result.stderr?.split(String.fromCharCode(10)).filter(line => !line.startsWith('data:'));
+  assert.equal(result.status, 0, details?.join(String.fromCharCode(10)));
 });
