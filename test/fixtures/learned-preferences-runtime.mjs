@@ -6,13 +6,17 @@
 import assert from 'node:assert/strict';
 import { mock } from 'node:test';
 import { readFile } from 'node:fs/promises';
+import { modelRoute } from '../../lib/model-routes.mjs';
 import ts from 'typescript';
 
 const source = await readFile(new URL('../../src/actor.ts', import.meta.url), 'utf8');
 const shimmed = source.replace(/^import \{ Actor, Persisted \} from "terse-sdk\/actor";$/m, 'class Actor {}\nconst Persisted = () => {};\n');
 const { outputText } = ts.transpileModule(shimmed, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } });
 const { Project } = await import('data:text/javascript;base64,' + Buffer.from(outputText).toString('base64'));
-const actor = new Project();
+let actor = new Project();
+const primary = actor;
+let account = 'analytics', memoryAllowed = true;
+let memoryGB = 8;
 const read = async () => JSON.parse(await actor.read());
 const save = (key, value) => actor.put(key, JSON.stringify(value));
 mock.module('../../lib/actors.mjs', { namedExports: {
@@ -24,12 +28,12 @@ mock.module('../../lib/actors.mjs', { namedExports: {
   },
 } });
 mock.module('../../lib/personal-accounts.mjs', { namedExports: {
-  legacyOwner: 'analytics', accountId: () => 'analytics', reserveConversation: () => {},
-  accountMemoryPolicy: () => ({ personal: true, allowed: true, revision: 0 }),
+  legacyOwner: 'analytics', accountId: () => account, reserveConversation: () => {},
+  accountMemoryPolicy: () => ({ personal: true, allowed: memoryAllowed, revision: 0 }),
 } });
 let trained = 0;
 mock.module('../../lib/health.mjs', { namedExports: {
-  machineFacts: async () => ({ power: { source: 'ac' }, memoryGB: 8, availableMemoryGB: 3, freeDiskGB: 30 }),
+  machineFacts: async () => ({ power: { source: 'ac' }, platform: 'darwin', arch: 'arm64', memoryGB, availableMemoryGB: memoryGB >= 24 ? 12 : 3, freeDiskGB: 30 }),
   powerSource: async () => ({ source: 'ac' }),
   health: async () => { trained++; throw Error('weight tuning must not start'); },
 } });
@@ -75,6 +79,14 @@ const enqueue = async (kind, taskId, payload) => {
   return job;
 };
 const finish = async job => save('job:' + job.id, { ...(await read())['job:' + job.id], status: 'ready', finishedAt: 0 });
+const requestImprove = id => modelRoute({method:'POST', pathname:'/api/models/' + id + '/improvement/run',
+  improvement:{run:id => runtime.improveNow(id, enqueue)}});
+const sameRun = async (modelId, jobId, state) => {
+  const receipt = await requestImprove(modelId);
+  assert.equal(receipt.status, 202);
+  assert.equal(receipt.body.jobId, jobId);
+  assert.equal(receipt.body.status.job.status, state);
+};
 
 // Off by default: no pass queues anything, not even the light path.
 assert.equal(await runtime.improvementPassFor(enqueue), null);
@@ -82,6 +94,8 @@ let status = await runtime.modelImprovement(modelId);
 assert.equal(status.supported, true, 'an Ollama model on an 8 GB Mac can still improve');
 assert.equal(status.weightsSupported, false);
 assert.equal(status.state, 'paused');
+assert.equal(status.progress.text, 'Learned preferences · Background improvement is off');
+assert.equal((await runtime.improvementSummaries(await read(), [{ id: modelId, kind: 'chat', chatIds: [chatId] }]))[modelId].progress.text, status.progress.text);
 await save('improvementSettings', { ...(await read()).improvementSettings, onlyWhenIdle: false });
 assert.equal(await runtime.improvementPassFor(enqueue), null, 'switches other than the opt-in never start it');
 
@@ -101,6 +115,8 @@ assert.equal(generated.at(-1).brief.examples.length, 4);
 await finish(job);
 status = await runtime.modelImprovement(modelId);
 assert.equal(status.label, 'Learned from 4 replies marked Good');
+assert.equal(status.progress.text, 'Learned preferences · Learned from 4 replies marked Good');
+assert.match(status.weightsReason, /can’t be tuned/);
 assert.equal(status.preferences.current.text, guide);
 
 // A reply in the model's chat gets the guide; the turn records which version.
@@ -155,3 +171,199 @@ turn = await send('Summarise a synthetic private review.');
 assert.equal(seen.at(-1).learnedPreferences, undefined);
 assert.equal(turn.preferencesVersion, undefined);
 assert.equal(turn.privateTurn, true);
+
+
+// An account-level opt-out is independent of a chat's memory switch.
+await save('task:' + chatId, { ...(await read())['task:' + chatId], useModelMemory: true });
+memoryAllowed = false;
+turn = await send('Summarise a synthetic account-private review.');
+assert.equal(seen.at(-1).learnedPreferences, undefined);
+assert.equal(turn.preferencesVersion, undefined);
+assert.equal(turn.privateTurn, true);
+memoryAllowed = true;
+await finish(manualJob);
+
+// Use a synthetic MLX account with separate text-only and attachment chats.
+// The Project actor records Good ratings, including file-derived follow-ups.
+const { collectExamples, improvementGate, runModelImprovement, settingsOf } = await import('../../lib/model-improvement.mjs');
+const { preferencesGate } = await import('../../lib/learned-preferences.mjs');
+const { deriveModels } = await import('../../lib/model-records.mjs');
+const mlx = { id: 'mlx-community/Qwen3-4B-4bit', runtime: 'mlx', revision: 'fixture', context: 8192 };
+const base = { base: { fingerprint: 'fixture-base', path: '/synthetic/base' } };
+const toolArtifacts = await import('../../lib/tool-artifacts.mjs');
+mock.module('../../lib/tool-artifacts.mjs', { namedExports: {
+  ...toolArtifacts,
+  verifyToolArtifacts: async binding => assert.deepEqual(binding, base),
+} });
+const weightedId = crypto.randomUUID(), fileOnlyModelId = crypto.randomUUID();
+const textId = crypto.randomUUID(), fileId = crypto.randomUUID(), fileOnlyId = crypto.randomUUID();
+async function exampleChat(id, namedId, file = false) {
+  const reports = Array.from({ length: 12 }, (_, index) => ({ id: crypto.randomUUID(), at: 100 + index,
+    request: (file ? 'Synthetic file-derived report ' : 'Synthetic ordinary report ') + index,
+    answer: { kind: 'text', text: (file ? 'File-derived answer ' : 'Ordinary answer ') + index } }));
+  if (file) reports[0].attachment = { id: crypto.randomUUID(), name: 'synthetic.txt' };
+  await save('task:' + id, { id, modelId: namedId, model: mlx, kind: 'conversation', recipeKind: 'general',
+    status: 'ready', personalChat: true, turns: reports, taskPlan: { key: 'weighted-test' },
+    prepared: { binding: base }, createdAt: 1, request: reports[0].request });
+  for (const report of reports) await actor.turnFeedback(id, report.id, JSON.stringify({ rating: 'good', at: report.at }));
+}
+const modelRecord = (id, source, chatIds) => ({ id, name: 'Synthetic ' + id.slice(0, 6), kind: 'chat', baseModel: mlx,
+  recipeKind: 'general', chatIds, createdFromChat: source, createdAt: 1 });
+await exampleChat(textId, weightedId);
+await exampleChat(fileId, weightedId, true);
+await exampleChat(fileOnlyId, fileOnlyModelId, true);
+await save('model:' + weightedId, modelRecord(weightedId, textId, [textId, fileId]));
+await save('model:' + fileOnlyModelId, modelRecord(fileOnlyModelId, fileOnlyId, [fileOnlyId]));
+const snapshot = await read();
+assert.equal(snapshot['task:' + fileId].attachmentHistory, true);
+assert.ok(snapshot['task:' + fileId].turns.every(turn => turn.feedback.excludedFromTuning));
+
+await assert.rejects(runtime.answerImprovementOffer(weightedId, { answer: 'turn-on' }), /account Settings/);
+assert.equal((await runtime.answerImprovementOffer(weightedId, { answer: 'not-now' })).offer, 'not-now');
+assert.equal((await runtime.modelImprovement(fileOnlyModelId)).offer, 'ask');
+assert.equal(settingsOf(await read()).scheduleConsent, undefined);
+assert.equal(await runtime.improvementPassFor(enqueue), null, 'model-scoped action never enables a schedule');
+
+const other = new Project(), otherId = crypto.randomUUID(), otherModel = crypto.randomUUID();
+actor = other;
+account = 'fixture-second-account';
+await exampleChat(otherId, otherModel);
+await save('model:' + otherModel, modelRecord(otherModel, otherId, [otherId]));
+assert.equal((await runtime.modelImprovement(otherModel)).offer, 'ask');
+assert.equal(await runtime.improvementPassFor(enqueue), null);
+
+actor = primary;
+account = 'analytics';
+await runtime.changeImprovementSettings({ scheduleEnabled: true });
+const records = await read();
+const { byId } = deriveModels(records, { artifactsOf: () => [] });
+const machine = { power: { source: 'ac' }, platform: 'darwin', arch: 'arm64', memoryGB: 32, availableMemoryGB: 12, freeDiskGB: 30 };
+const mixed = byId.get(weightedId);
+assert.ok(mixed.chatIds.includes(textId));
+assert.ok(mixed.chatIds.includes(fileId));
+const sources = collectExamples(records, mixed.chatIds);
+assert.equal(sources.length, 12);
+assert.ok(sources.every(example => example.chatId === textId));
+assert.equal(improvementGate({ records, model: mixed, machine }).ready, true);
+const light = preferencesGate({ records, model: mixed, machine });
+assert.deepEqual([light.ready, light.examples, light.packed], [true, 12, 12]);
+const files = byId.get(fileOnlyModelId);
+assert.deepEqual([improvementGate({ records, model: files, machine }).examples,
+  preferencesGate({ records, model: files, machine }).examples], [0, 0]);
+
+memoryGB = 32;
+const weightJob = await runtime.improvementPassFor(enqueue);
+assert.ok(weightJob);
+assert.doesNotMatch((await runtime.modelImprovement(weightedId)).progress.text, /Learned preferences/);
+assert.equal(weightJob.payload.modelRecordId, weightedId);
+assert.equal(weightJob.payload.mode, undefined, 'weights are scheduled first where supported');
+assert.equal(weightJob.payload.examples, 12);
+const beforeWeightsReplay = queued.length;
+await sameRun(weightedId, weightJob.id, 'queued');
+await save('job:' + weightJob.id, { ...weightJob, status:'running' });
+await sameRun(weightedId, weightJob.id, 'running');
+assert.equal(queued.length, beforeWeightsReplay);
+const activeWeights = await runtime.modelImprovement(weightedId);
+assert.equal(activeWeights.state, 'improving');
+assert.equal(activeWeights.progress.text, 'Weight tuning · Improving in the background');
+assert.equal(activeWeights.preferences.job, null);
+assert.equal(activeWeights.preferences.label, 'Waiting for weight tuning to finish');
+const abort = new AbortController();
+let received = 0;
+await assert.rejects(runModelImprovement(weightJob, abort.signal, async () => {}, {
+  read,
+  model: () => mixed,
+  change: async (id, value) => JSON.parse(await actor.improvementChange(id, JSON.stringify(value))),
+  writeExamples: async (_id, examples) => {
+    assert.equal(examples.length, 12);
+    assert.ok(examples.every(example => example.chatId === textId));
+  },
+  train: async (_job, _signal, _progress, { data }) => {
+    const examples = [...data.train, ...data.valid, ...data.final.slice(0, -2)];
+    received = examples.length;
+    assert.ok(examples.every(example => !JSON.stringify(example).includes('file-derived')));
+    abort.abort(Error('Synthetic trainer stopped before performing any training.'));
+    return {};
+  },
+}), /Synthetic trainer stopped/);
+assert.ok(received > 0);
+assert.equal((await runtime.modelImprovement(weightedId)).current.number, 1);
+await finish(weightJob);
+
+memoryGB = 8;
+const guideJob = await runtime.improvementPassFor(enqueue);
+assert.ok(guideJob);
+assert.match((await runtime.modelImprovement(weightedId)).progress.text, /^Learned preferences · /);
+assert.deepEqual([guideJob.payload.modelRecordId, guideJob.payload.mode, guideJob.payload.examples], [weightedId, 'preferences', 12]);
+answer = { text: guide };
+const lightRun = await runtime.improvementJob(guideJob, new AbortController().signal, async () => {});
+assert.equal(lightRun.kept, true);
+assert.equal(generated.at(-1).brief.examples.length, 12);
+assert.ok(!JSON.stringify(generated.at(-1).brief).includes('file-derived'));
+assert.equal(trained, 0);
+
+// The smaller supported MLX Mac can learn a guide before enough feedback
+// exists for weights. Use the actual status and schedule entry points.
+const smallId = crypto.randomUUID(), smallModel = crypto.randomUUID();
+await exampleChat(smallId, smallModel);
+const smallChat = (await read())['task:' + smallId];
+await save('task:' + smallId, {...smallChat, turns:smallChat.turns.slice(0,3)});
+await save('model:' + smallModel, modelRecord(smallModel, smallId, [smallId]));
+await finish(guideJob);
+const smallStatus = await runtime.modelImprovement(smallModel);
+assert.equal(smallStatus.weightsSupported, true);
+assert.equal(smallStatus.weightsReady, false);
+assert.equal(smallStatus.state, 'ready');
+assert.equal(smallStatus.label, 'Ready to learn your preferences');
+assert.equal(smallStatus.progress.text, 'Learned preferences · Ready to learn your preferences');
+assert.equal(smallStatus.weightProgress.text, 'Waiting for 7 more feedback examples');
+const smallSummary = (await runtime.improvementSummaries(await read(), [{id:smallModel,kind:'chat',chatIds:[smallId]}]))[smallModel];
+assert.equal(smallSummary.progress.text, smallStatus.progress.text);
+const fewId = crypto.randomUUID(), fewModel = crypto.randomUUID();
+await exampleChat(fewId, fewModel);
+const fewChat = (await read())['task:' + fewId];
+await save('task:' + fewId, {...fewChat, turns:fewChat.turns.slice(0,2)});
+await save('model:' + fewModel, modelRecord(fewModel, fewId, [fewId]));
+const beforeGuide = queued.length;
+await assert.rejects(requestImprove(fewModel), {status:409, message:/Not enough examples yet/});
+assert.equal(queued.length, beforeGuide);
+
+const [initial, repeated] = await Promise.all([requestImprove(smallModel), requestImprove(smallModel)]);
+assert.equal(initial.status, 202);
+assert.equal(repeated.status, 202);
+assert.equal(initial.body.jobId, repeated.body.jobId);
+const smallJob = (await read())['job:' + initial.body.jobId];
+assert.equal(smallJob.payload.modelRecordId, smallModel);
+assert.equal(smallJob.payload.mode, 'preferences');
+assert.equal(smallJob.payload.trigger, 'manual');
+await sameRun(smallModel, smallJob.id, 'queued');
+await assert.rejects(requestImprove(fewModel), {status:409});
+await save('job:' + smallJob.id, { ...smallJob, status:'running', stage:'Learning your preferences from 3 replies' });
+await sameRun(smallModel, smallJob.id, 'running');
+assert.equal(queued.length, beforeGuide + 1);
+const activeGuide = await runtime.modelImprovement(smallModel);
+assert.equal(activeGuide.state, 'learning');
+assert.equal(activeGuide.progress.text, 'Learned preferences · Learning your preferences from 3 replies');
+assert.equal(activeGuide.weightProgress.text, 'Waiting for 7 more feedback examples');
+assert.equal(activeGuide.examples, 3);
+
+actor = other;
+account = 'fixture-second-account';
+await assert.rejects(requestImprove(smallModel), {status:404, message:'Model not found.'});
+assert.equal(queued.length, beforeGuide + 1);
+
+actor = primary;
+account = 'analytics';
+await finish(smallJob);
+const scheduledSmall = await runtime.improvementPassFor(enqueue);
+assert.equal(scheduledSmall.payload.modelRecordId, smallModel);
+assert.equal(scheduledSmall.payload.mode, 'preferences');
+assert.equal(scheduledSmall.payload.trigger, 'scheduled');
+await finish(scheduledSmall);
+
+actor = other;
+account = 'fixture-second-account';
+assert.equal(settingsOf(await read()).scheduleConsent, undefined);
+assert.equal(await runtime.improvementPassFor(enqueue), null, 'the other account remains off');
+
+console.log('Combined consent, guide, weight eligibility and attachment controls passed.');
