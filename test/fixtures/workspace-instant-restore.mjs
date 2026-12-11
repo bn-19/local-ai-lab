@@ -53,13 +53,23 @@ mock.module('../../lib/general-conversation.mjs', {namedExports:{
 
 try {
   const { exportWorkspace, restoreWorkspace, workspaceArchiveScope } = await import('../../lib/workspace-portability.mjs');
+  const { memoryKey, allowsChatMemory, recalledNotes } = await import('../../lib/chat-settings.mjs');
+  const { recallCandidates } = await import('../../lib/history-recall.mjs');
+  const { catalog } = await import('../../lib/model-catalog.mjs');
+  const { workspaceExportRecords } = await import('../../lib/workspace-records.mjs');
   const { checkChatId } = await import('../../lib/account-workspace.mjs');
   const { conversationPlan, queueConversation } = await import('../../lib/conversations.mjs');
   const password = 'only for the synthetic archive';
   const { account:source } = await registerAccount({name:'Fixture source',password,adoptExisting:true});
+  const { account:fullTarget } = await registerAccount({name:'Fixture full archive destination',password});
   const { account:target } = await registerAccount({name:'Fixture destination',password});
   projects.set(source.id, {});
+  projects.set(fullTarget.id, {});
   projects.set(target.id, {});
+  const { account:restricted } = await registerAccount({name:'Fixture destination with opt-out',password,memoryAllowed:false});
+  const { account:scopeRestricted } = await registerAccount({name:'Fixture destination with model opt-out',password});
+  projects.set(restricted.id, {});
+  projects.set(scopeRestricted.id, {});
   const request = 'Give me a hint: 5x + 3 = 18';
   const id = crypto.randomUUID(), turnId = crypto.randomUUID(), backedId = crypto.randomUUID();
   const turn = {kind:'general', request, turnId, parent:null, allowSetup:false};
@@ -82,7 +92,7 @@ try {
     return exportWorkspace(password);
   });
   try {
-    await withAccount(target.id, async () => {
+    await withAccount(fullTarget.id, async () => {
       const imported = await restoreWorkspace(handle, password);
       assert.equal(imported.chats, 2);
       assert.equal(imported.files, 0);
@@ -128,6 +138,10 @@ try {
   const { openWorkspace, sealWorkspace, fileChunks } = await import('../../lib/workspace-archive.mjs');
   const documentId = crypto.randomUUID(), namedId = crypto.randomUUID(), keptId = crypto.randomUUID();
   const text = 'Synthetic worksheet with a local attachment.';
+  const ordinaryScope = memoryKey({ model });
+  const knownModel = catalog[0];
+  const otherModel = { runtime: 'ollama', id: knownModel.id, digest: knownModel.digest };
+  const offScope = memoryKey({ model: otherModel });
   await mkdir('.local-lab/documents', { recursive: true });
   await writeFile('.local-lab/documents/' + documentId, text);
   await writeFile('.local-lab/documents/' + documentId + '.txt', text);
@@ -143,7 +157,34 @@ try {
       { id: crypto.randomUUID(), text: 'Ordinary account note', scope: 'global', source: 'user', createdAt: 1 },
       { id: crypto.randomUUID(), text: 'Named note stays local', scope: 'model', modelId: namedId, source: 'user', createdAt: 1 },
     ] };
-    source['modelMemory:' + 'a'.repeat(64)] = { enabled: false, notes: 'Local scope' };
+    const namedScope = memoryKey(backed, namedId);
+    source[namedScope] = { enabled: false, notes: 'Excluded named settings' };
+    source[ordinaryScope] = { enabled: true, notes: 'Use headings in ordinary chats', includeEarlierChats: true };
+    source[offScope] = { enabled: false, notes: '' };
+    source['modelMemory:' + 'a'.repeat(64)] = { enabled: false, notes: 'Excluded unproven settings' };
+    assert.notEqual(namedScope, ordinaryScope, 'same base weights do not make named and unnamed memory interchangeable');
+    const add = (request, extra = {}) => {
+      const id = crypto.randomUUID();
+      source['task:' + id] = { id, kind: 'conversation', recipeKind: 'general', model, request,
+        personalChat: true, useModelMemory: true,
+        turns: [{ id: crypto.randomUUID(), request, action: 'respond', memoryScope: ordinaryScope }], ...extra };
+      return source['task:' + id];
+    };
+    const ordinary = add('Blue workbook is in the west cabinet.');
+    const oldScopeTurn = { id: crypto.randomUUID(), request: 'Turn from the omitted named scope', memoryScope: namedScope };
+    ordinary.turns.push({ id: crypto.randomUUID(), request: 'Historically private turn', privateTurn: true, memoryScope: ordinaryScope },
+      oldScopeTurn);
+    add('Ordinary chat asking for recall.');
+    add('Explicit chat opt-out.', { useModelMemory: false });
+    add('Explicit model opt-out.', { model: otherModel });
+    add('Ambiguous saved model.', { model: { id: model.id, runtime: model.runtime } });
+    source.memory.settings = { useAcrossModels: false };
+    const allRestricted = workspaceExportRecords(source, accountId());
+    assert.ok(allRestricted.exclusions.includes('model-memory'));
+    assert.equal(allRestricted.records['task:' + ordinary.id].useModelMemory, false,
+      'workspace-wide About You opt-out cannot widen during a partial restore');
+    delete source.memory.settings;
+
     assert.deepEqual((await workspaceArchiveScope()).exclusions, exclusions);
     await assert.rejects(exportWorkspace(password), /Review and confirm/);
     await assert.rejects(exportWorkspace(password, ['named-models']), /Review and confirm/);
@@ -157,12 +198,16 @@ try {
       assert.equal(contents.manifest.records['model:' + namedId], undefined);
       assert.equal(contents.manifest.records['task:' + backedId].modelId, undefined);
       assert.equal(contents.manifest.records['task:' + backedId].prepared, undefined);
+      assert.equal(contents.manifest.records[ordinaryScope].notes, 'Use headings in ordinary chats');
+      assert.equal(contents.manifest.records[offScope].enabled, false);
+      assert.equal(contents.manifest.records[memoryKey({ model }, namedId)], undefined);
+      assert.equal(contents.manifest.records['modelMemory:' + 'a'.repeat(64)], undefined);
     } finally { await contents.plain.close(); }
     await withAccount(target.id, async () => {
       const imported = await restoreWorkspace(namedArchive.handle, password);
       assert.deepEqual(imported.exclusions, exclusions);
       assert.equal(imported.files, 2);
-      assert.equal(imported.chats, 3);
+      assert.equal(imported.chats, 8);
       const moved = Object.values(records()).filter(record => record.kind === 'conversation' && record.documentId);
       assert.equal(moved.length, 2, 'both named and kept chats are available with the same remapped attachment');
       assert.equal(moved[0].documentId, moved[1].documentId);
@@ -176,6 +221,22 @@ try {
         assert.equal(chat.prepared, undefined);
         assert.ok((await conversationPlan({ taskId: chat.id, request: 'Continue this discussion.' })).model);
       }
+      const chats = Object.values(records()).filter(record => record.kind === 'conversation');
+      const byRequest = request => chats.find(chat => chat.request === request);
+      const ordinary = byRequest('Blue workbook is in the west cabinet.');
+      const target = byRequest('Ordinary chat asking for recall.');
+      const privateChat = byRequest('Explicit chat opt-out.');
+      const modelOff = byRequest('Explicit model opt-out.');
+      const ambiguous = byRequest('Ambiguous saved model.');
+      assert.equal(ordinary.useModelMemory, true);
+      assert.equal(allowsChatMemory(records(), ordinary), true);
+      assert.equal(recalledNotes(records(), ordinary), 'Use headings in ordinary chats');
+      assert.deepEqual(ordinary.turns.map(turn => turn.privateTurn ?? false), [false, true, true]);
+      assert.equal(privateChat.useModelMemory, false);
+      assert.equal(allowsChatMemory(records(), privateChat), false);
+      assert.equal(allowsChatMemory(records(), modelOff), false);
+      assert.equal(ambiguous.useModelMemory, false);
+      assert.deepEqual(recallCandidates(records(), target).map(item => [item.chatId, item.turnId]), [[ordinary.id, ordinary.turns[0].id]]);
       const before = structuredClone(records());
       const unsupported = await sealWorkspace({ exclusions: ['future-scope'], records: {}, memoryAllowed: true, storage: {}, models: [] }, new Map(), password);
       try { await assert.rejects(restoreWorkspace(unsupported.handle, password), /Unsupported workspace archive scope/); }
@@ -189,6 +250,15 @@ try {
       try { await assert.rejects(restoreWorkspace(bad, password)); }
       finally { await bad.close(); }
       assert.deepEqual(records(), before, 'rejected inputs made no project changes');
+    });
+    for (const destination of [restricted, scopeRestricted]) await withAccount(destination.id, async () => {
+      records()[ordinaryScope] = { enabled: false, notes: '', includeEarlierChats: false };
+      const imported = await restoreWorkspace(namedArchive.handle, password);
+      assert.equal(imported.memoryAllowed, destination.memoryAllowed);
+      const ordinary = Object.values(records()).find(record => record.request === 'Blue workbook is in the west cabinet.');
+      assert.equal(records()[ordinaryScope].enabled, false);
+      assert.equal(records()[ordinaryScope].includeEarlierChats, false);
+      assert.equal(allowsChatMemory(records(), ordinary), false);
     });
   } finally { await namedArchive.handle.close(); }
 } finally {

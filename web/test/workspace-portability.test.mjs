@@ -43,6 +43,8 @@ test('Account & storage creates a user-clicked encrypted download and restores t
   assert.deepEqual(calls.map(url=>new URL(url).pathname),['/api/workspace/export-scope']);
   assert.match(save.textContent, /Named-model names/);
   assert.match(save.textContent, /Model-only notes/);
+  assert.match(save.textContent, /Ordinary settings with a verified, unaffected scope are included/);
+  assert.match(save.textContent, /all restored chats that support memory/);
   assert.equal(status.querySelector('a'), null);
   assert.match(save.querySelector('button[type=submit]').textContent, /Prepare partial/);
   await save.onsubmit({ preventDefault() {} });
