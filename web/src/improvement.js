@@ -86,6 +86,7 @@ export function improvementSection(api, { onChanged = () => {}, onReviewSettings
   const lastRun = el('p', { class: 'improvement-last-run muted', hidden: true });
   const offerSlot = el('div', { class: 'improvement-offer-slot', hidden: true });
   const learned = el('p', { class: 'improvement-examples muted' });
+  const weightProgress = el('p', { class: 'improvement-weight-progress muted', hidden: true });
   const improveNow = el('button', { type: 'button', class: 'secondary' }, 'Improve now');
   const pause = el('button', { type: 'button', class: 'text-button' }, 'Pause');
   const reviewSettings = el('button', { type: 'button', class: 'text-button', hidden: true,
@@ -109,7 +110,7 @@ export function improvementSection(api, { onChanged = () => {}, onReviewSettings
   const preferencesNote = el('p', { class: 'muted' }, 'Written on this Mac by the model, from replies you marked Good. It describes style and is used in this model’s chats when memory is enabled. Turn it off at any time.');
   const preferencesBlock = el('div', { class: 'improvement-preferences', hidden: true }, preferencesTitle, preferencesLine, guide,
     el('div', { class: 'model-page-actions' }, preferencesToggle, preferencesBack), preferencesTried, preferencesNote);
-  const details = el('div', { class: 'improvement-details' }, learned, actions, preferencesBlock, versionsTitle, versions, tried, privacy);
+  const details = el('div', { class: 'improvement-details' }, learned, actions, preferencesBlock, weightProgress, versionsTitle, versions, tried, privacy);
   const element = el('section', { class: 'model-page-section model-page-improvement', 'aria-labelledby': heading.id, hidden: true },
     heading, line, reason, lastRun, offerSlot, details, status);
   let modelId = null, current = null, busy = false, stamp = 0, offerShown = null;
@@ -122,7 +123,7 @@ export function improvementSection(api, { onChanged = () => {}, onReviewSettings
     reason.textContent = current.reason || '';
     // The plain progress line already says why it waits.
     if (current.progress?.text) reason.hidden = true;
-    lastRun.textContent = current.progress?.lastRun || '';
+    lastRun.textContent = current.weightProgress?.lastRun ? 'Weight tuning · ' + current.weightProgress.lastRun : current.progress?.lastRun || '';
     lastRun.hidden = !supported || !lastRun.textContent;
     const asking = supported && current.offer === 'ask';
     if (asking && offerShown !== modelId) {
@@ -134,6 +135,8 @@ export function improvementSection(api, { onChanged = () => {}, onReviewSettings
     reviewSettings.hidden = !supported || asking || current.offer === undefined || current.settings?.scheduleEnabled !== false;
     const dualPath = current.weightsSupported && current.preferences?.supported;
     learned.textContent = (dualPath ? 'Weight tuning · ' : '') + examplesText(current);
+    weightProgress.textContent = current.weightProgress?.text ? 'Weight tuning · ' + current.weightProgress.text : '';
+    weightProgress.hidden = !weightProgress.textContent;
     const running = Boolean(current.job);
     improveNow.hidden = running;
     improveNow.disabled = busy;
