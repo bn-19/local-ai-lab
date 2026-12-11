@@ -24,6 +24,9 @@ test('each simulated Mac gets the expected tier, recipe and requirements', () =>
       assert.equal(result.recipe, TUNING_RECIPES[tier], name);
       assert.equal(result.requirements, TUNING_REQUIREMENTS[tier], name);
       assert.match(result.summary, new RegExp('^Your ' + machine.memoryGB + ' GB Mac uses ' + (tier === 'compact' ? 'a lighter' : 'the full') + ' tuning recipe'), name);
+      // The lighter recipe's memory figures are unmeasured: never say it fits, say it's an estimate.
+      assert.doesNotMatch(result.summary, /\bfits?\b|will (finish|succeed|work)|measured on/i, name);
+      if (tier === 'compact') assert.match(result.summary, /an estimate; it hasn’t been measured yet/, name);
     }
     if (ready) assert.equal(result.reason, null, name);
     else {
