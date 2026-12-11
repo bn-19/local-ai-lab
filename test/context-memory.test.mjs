@@ -17,7 +17,7 @@ import { queueSummary, runChatSummary, summaryNeed, summariesForHistory, BLOCK }
 import { cosine, crossChatScores, deleteChatVectors, semanticRanks, vectorsFor, embeddingProvider } from '../lib/embeddings.mjs';
 import { historyRecall, recallCandidates } from '../lib/history-recall.mjs';
 import { checkProposal, explicitMemory, looksLikeInstruction, matchingItems, notesForTurn, NOTES_BUDGET } from '../lib/memory.mjs';
-import { workspaceRecords, exportableRecords } from '../lib/workspace-records.mjs';
+import { workspaceRecords, exportableRecords, workspaceExportRecords } from '../lib/workspace-records.mjs';
 
 async function actors() {
   const source = await readFile(new URL('../src/actor.ts', import.meta.url), 'utf8');
@@ -315,10 +315,12 @@ test('memory: Delete all reaches the archive, restore merges and model-only note
   assert.equal(JSON.parse(await add('lives in faro')).added, false, 'the same text once');
   await assert.rejects(actor.put('memory', JSON.stringify({ items: [] })), /own endpoint/);
   const previous = JSON.parse(await actor.read());
-  assert.throws(() => exportableRecords(previous, 'analytics'), /cannot transfer named models/);
-  assert.throws(() => exportableRecords({ ['model:' + modelId]: { id: modelId } }, 'analytics'), /cannot transfer named models/);
+  const partial = workspaceExportRecords(previous, 'analytics');
+  assert.deepEqual(partial.exclusions, ['model-memory']);
+  assert.deepEqual(partial.records.memory.items.map(item => item.text), ['Lives in Faro']);
+  assert.deepEqual(workspaceExportRecords({ ['model:' + modelId]: { id: modelId, status: 'deleted' } }, 'analytics').exclusions, []);
   const oldArchive = workspaceRecords(previous).records;
-  assert.throws(() => workspaceRecords(oldArchive, { importing: true }), /cannot transfer named models/);
+  assert.throws(() => workspaceRecords(oldArchive, { importing: true }), /model-only notes this build cannot restore/);
   const modelNote = previous.memory.items.find(item => item.scope === 'model');
   await actor.memoryChange(JSON.stringify({ action: 'delete', id: modelNote.id }));
   const exported = workspaceRecords(exportableRecords(JSON.parse(await actor.read()), 'analytics')).records;
@@ -336,8 +338,9 @@ test('memory: Delete all reaches the archive, restore merges and model-only note
   const kept = { id: id(), text: 'Keeps a diary', source: 'user', createdAt: 3, updatedAt: 3, scope: 'global' };
   await target.memoryChange(JSON.stringify({ action: 'add', item: kept }));
   await target.workspaceRestore('begin', 't', 'r', '{}');
-  await target.workspaceRestore('commit', 't', 'r', JSON.stringify({ memory: { items: [...restored.memory.items, { ...kept, text: 'Same id, other text' },
-    { id: id(), text: 'A model note', scope: 'model', modelId: id(), source: 'user', createdAt: 4, updatedAt: 4 }] } }));
+  await assert.rejects(target.workspaceRestore('commit', 't', 'r', JSON.stringify({ memory: { items: [...restored.memory.items, { ...kept, text: 'Same id, other text' },
+    { id: id(), text: 'A model note', scope: 'model', modelId: id(), source: 'user', createdAt: 4, updatedAt: 4 }] } })), /too many saved notes/);
+  assert.equal(JSON.parse(await target.read())['workspaceImport:r'], undefined);
   const merged = JSON.parse(await target.read()).memory.items;
   assert.equal(merged.length, 200, 'full: nothing of this account is dropped for restored items');
   assert.equal(merged[0].text, 'Existing 0', 'existing items stay first');

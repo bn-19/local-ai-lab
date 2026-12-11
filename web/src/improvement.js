@@ -179,7 +179,7 @@ export function improvementSettingsPanel(api, { available = () => true } = {}) {
     const small = el('small', {}, note);
     return { input, small, row: el('label', { class: 'memory-switch', for: id }, input, el('span', {}, el('strong', {}, title), small)) };
   };
-  const on = make('improvement-on', 'Improve models in the background', 'Models made from your chats learn from replies you mark Good, correct or pin. Runs only when nothing else needs this Mac, and stops for your work.');
+  const on = make('improvement-on', 'Improve models in the background', 'Turn on scheduled local training for this account on this Mac. It uses replies you mark Good, correct, or pin and stops when your work needs the model.');
   const power = make('improvement-power', 'Only when on power', '');
   const unknown = make('improvement-power-unknown', 'Also when the power source is unknown', 'Some Macs and setups can’t report it. Off means it waits.');
   const idle = make('improvement-idle', 'Only when this Mac is idle', 'Waits 10 minutes after your last chat or task.');
@@ -198,7 +198,7 @@ export function improvementSettingsPanel(api, { available = () => true } = {}) {
     unavailable.hidden = ready || (available() && (loading || Boolean(loadError))); fields.hidden = !ready;
     stateSlot.hidden = ready || !available() || !(loading || loadError);
     if (!ready) return;
-    on.input.checked = !settings.paused;
+    on.input.checked = settings.scheduleEnabled === true;
     power.input.checked = settings.onlyOnPower;
     power.small.textContent = powerText(settings.power);
     unknown.input.checked = settings.runWhenPowerUnknown;
@@ -217,7 +217,7 @@ export function improvementSettingsPanel(api, { available = () => true } = {}) {
     catch (error) { status.textContent = error.message; }
     finally { busy = false; render(); }
   }
-  on.input.addEventListener('change', () => change({ paused: !on.input.checked }, on.input.checked ? 'Background improvement is on.' : 'Paused for all models. Any run in progress was stopped.'));
+  on.input.addEventListener('change', () => change({ scheduleEnabled: on.input.checked }, on.input.checked ? 'Background improvement is on for this account on this Mac.' : 'Background improvement is off. Scheduled runs were stopped.'));
   power.input.addEventListener('change', () => change({ onlyOnPower: power.input.checked }, 'Saved.'));
   unknown.input.addEventListener('change', () => change({ runWhenPowerUnknown: unknown.input.checked }, 'Saved.'));
   idle.input.addEventListener('change', () => change({ onlyWhenIdle: idle.input.checked }, 'Saved.'));

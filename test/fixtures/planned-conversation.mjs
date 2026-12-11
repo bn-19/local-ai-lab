@@ -187,4 +187,24 @@ assert.equal(count,beforeCsv);
   await assert.rejects(queueConversation(target, { ...next, turnId:crypto.randomUUID(), parent:next.turnId }, enqueue),
     /active model version cannot be verified/);
 }
+// A model-free chat already linked by a prior build still gives hints,
+// and an eventual model-dependent turn uses ordinary review.
+{
+  const original = 'task:' + csvId, oldModel = crypto.randomUUID();
+  store['model:' + oldModel] = { id: oldModel, kind: 'chat', name: 'Old empty model', baseModel: null,
+    recipeKind: 'general', chatIds: [csvId], createdFromChat: csvId };
+  const id = crypto.randomUUID(), parent = crypto.randomUUID();
+  store['task:' + id] = { ...store[original], id, modelId: oldModel, request: local,
+    turns: [{ id: parent, request: local, answer: { kind: 'text', text: 'First hint' } }] };
+  const nextHint = 'I subtracted 3 from both sides. Give me the next hint.';
+  assert.deepEqual(await conversationPlan({ taskId: id, request: nextHint, instantReplyVersion: 1 }), { kind: 'general', instantReply: true });
+  const reply = await queueConversation(id, { ...instant, request: nextHint, parent, turnId: crypto.randomUUID() }, enqueue);
+  assert.equal(reply.transport, 'local-instant');
+  const next = { ...instant, request, parent: reply.payload.turnId, turnId: crypto.randomUUID() };
+  const ordinary = await conversationPlan({ taskId: id, request });
+  const queued = await queueConversation(id, { ...next, planKey: ordinary.plan.key }, enqueue);
+  assert.equal(queued.payload.namedBinding, undefined);
+  await runConversation(queued, new AbortController().signal, async () => {});
+  await assert.rejects(conversationPlan({ request, modelId: oldModel }), /exact setup/);
+}
 console.log('model chat admission ok');

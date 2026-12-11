@@ -125,17 +125,19 @@ export class Project extends Actor {
       for (const [name, record] of Object.entries<any>(JSON.parse(input))) {
         if (name === 'memory') {
           // Restored memory joins what this account already has: settings and
-          // existing items stay first; About you items are added once (by id
-          // and by text) up to the limit. Model-only notes are not widened.
+          // existing items stay first. If new notes exceed capacity, the
+          // restore must fail instead of silently dropping saved notes.
           const current = state.memory ?? emptyMemory();
-          const texts = new Set(current.items.map((item: any) => item.text.toLowerCase()));
+          const texts = new Set(current.items.filter((item: any) => item.scope === 'global').map((item: any) => item.text.toLowerCase()));
           const ids = new Set(current.items.map((item: any) => item.id));
           const added: any[] = [];
           for (const item of Array.isArray(record?.items) ? record.items : []) {
             if (!item || typeof item.text !== 'string' || item.scope !== 'global' || ids.has(item.id) || texts.has(item.text.toLowerCase())) continue;
             ids.add(item.id); texts.add(item.text.toLowerCase()); added.push(item);
           }
-          state.memory = { ...current, items: [...current.items, ...added].slice(0, MAX_MEMORY) };
+          if (current.items.length + added.length > MAX_MEMORY)
+            throw Error('This account has too many saved notes to restore all notes. Free some space and retry.');
+          state.memory = { ...current, items: [...current.items, ...added] };
           continue;
         }
         if (Object.hasOwn(state, name) && !/^(modelMemory:|selectedAdapter:|storageRef:|recipe$)/.test(name))

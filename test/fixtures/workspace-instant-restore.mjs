@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, open, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { mock } from 'node:test';
@@ -52,7 +52,7 @@ mock.module('../../lib/general-conversation.mjs', {namedExports:{
 }});
 
 try {
-  const { exportWorkspace, restoreWorkspace } = await import('../../lib/workspace-portability.mjs');
+  const { exportWorkspace, restoreWorkspace, workspaceArchiveScope } = await import('../../lib/workspace-portability.mjs');
   const { checkChatId } = await import('../../lib/account-workspace.mjs');
   const { conversationPlan, queueConversation } = await import('../../lib/conversations.mjs');
   const password = 'only for the synthetic archive';
@@ -76,6 +76,9 @@ try {
       ...modelFree, id:backedId, model, prepared:{selected:'baseline'},
       turns:[{...modelFree.turns[0], id:crypto.randomUUID()}],
     };
+    const tombstone = crypto.randomUUID();
+    records()['model:' + tombstone] = { id: tombstone, status: 'deleted' };
+    assert.deepEqual((await workspaceArchiveScope()).exclusions, []);
     return exportWorkspace(password);
   });
   try {
@@ -121,6 +124,73 @@ try {
   } finally {
     await handle.close();
   }
+  const exclusions = ['adapters', 'model-memory', 'named-models'];
+  const { openWorkspace, sealWorkspace, fileChunks } = await import('../../lib/workspace-archive.mjs');
+  const documentId = crypto.randomUUID(), namedId = crypto.randomUUID(), keptId = crypto.randomUUID();
+  const text = 'Synthetic worksheet with a local attachment.';
+  await mkdir('.local-lab/documents', { recursive: true });
+  await writeFile('.local-lab/documents/' + documentId, text);
+  await writeFile('.local-lab/documents/' + documentId + '.txt', text);
+  const namedArchive = await withAccount(source.id, async () => {
+    const source = records(), backed = source['task:' + backedId];
+    source['document:' + documentId] = { id: documentId, name: 'sample.txt', kind: 'document', bytes: Buffer.byteLength(text) };
+    backed.documentId = documentId;
+    backed.modelId = namedId;
+    backed.prepared = { binding: { adapter: { path: '.local-lab/finetune/missing/adapter' } } };
+    source['model:' + namedId] = { id: namedId, name: 'Synthetic named model', kind: 'chat', chatIds: [backedId] };
+    source['task:' + keptId] = { ...backed, id: keptId, modelId: undefined, formerModel: { id: namedId, name: 'Kept chat' } };
+    source.memory = { items: [
+      { id: crypto.randomUUID(), text: 'Ordinary account note', scope: 'global', source: 'user', createdAt: 1 },
+      { id: crypto.randomUUID(), text: 'Named note stays local', scope: 'model', modelId: namedId, source: 'user', createdAt: 1 },
+    ] };
+    source['modelMemory:' + 'a'.repeat(64)] = { enabled: false, notes: 'Local scope' };
+    assert.deepEqual((await workspaceArchiveScope()).exclusions, exclusions);
+    await assert.rejects(exportWorkspace(password), /Review and confirm/);
+    await assert.rejects(exportWorkspace(password, ['named-models']), /Review and confirm/);
+    return exportWorkspace(password, exclusions);
+  });
+  try {
+    const contents = await openWorkspace(namedArchive.handle, password);
+    try {
+      assert.deepEqual(contents.manifest.exclusions, exclusions);
+      assert.equal(contents.files.size, 2);
+      assert.equal(contents.manifest.records['model:' + namedId], undefined);
+      assert.equal(contents.manifest.records['task:' + backedId].modelId, undefined);
+      assert.equal(contents.manifest.records['task:' + backedId].prepared, undefined);
+    } finally { await contents.plain.close(); }
+    await withAccount(target.id, async () => {
+      const imported = await restoreWorkspace(namedArchive.handle, password);
+      assert.deepEqual(imported.exclusions, exclusions);
+      assert.equal(imported.files, 2);
+      assert.equal(imported.chats, 3);
+      const moved = Object.values(records()).filter(record => record.kind === 'conversation' && record.documentId);
+      assert.equal(moved.length, 2, 'both named and kept chats are available with the same remapped attachment');
+      assert.equal(moved[0].documentId, moved[1].documentId);
+      assert.equal(await readFile('.local-lab/documents/' + moved[0].documentId, 'utf8'), text);
+      assert.equal(records().memory.items[0].text, 'Ordinary account note');
+      assert.equal(records().memory.items.length, 1);
+      for (const chat of moved) {
+        assert.equal(chat.useModelMemory, false);
+        assert.equal(chat.reviewRestoredModel, true);
+        assert.equal(chat.turns[0].privateTurn, true);
+        assert.equal(chat.prepared, undefined);
+        assert.ok((await conversationPlan({ taskId: chat.id, request: 'Continue this discussion.' })).model);
+      }
+      const before = structuredClone(records());
+      const unsupported = await sealWorkspace({ exclusions: ['future-scope'], records: {}, memoryAllowed: true, storage: {}, models: [] }, new Map(), password);
+      try { await assert.rejects(restoreWorkspace(unsupported.handle, password), /Unsupported workspace archive scope/); }
+      finally { await unsupported.handle.close(); }
+      const blocks = [];
+      for await (const block of fileChunks(namedArchive.handle, namedArchive.size)) blocks.push(block);
+      const damaged = Buffer.concat(blocks);
+      damaged[damaged.length - 1] ^= 1;
+      await writeFile('bad.locallab', damaged);
+      const bad = await open('bad.locallab', 'r');
+      try { await assert.rejects(restoreWorkspace(bad, password)); }
+      finally { await bad.close(); }
+      assert.deepEqual(records(), before, 'rejected inputs made no project changes');
+    });
+  } finally { await namedArchive.handle.close(); }
 } finally {
   process.chdir(original);
   await rm(directory, {recursive:true,force:true});

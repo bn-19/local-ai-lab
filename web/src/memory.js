@@ -2,6 +2,7 @@
 // (About you), the "Memory updated" chip on a reply, model suggestions from
 // repeated quick chats and personalised starters. Memory text is untrusted
 // data: it is only ever set with textContent through element().
+import { canNameChat, canStartNamedChat } from './named-chat.js';
 import { element as el } from './dashboard.js';
 import { loadingState, errorState } from './states.js';
 
@@ -221,8 +222,8 @@ export function modelSuggestion(state, now = Date.now()) {
   const settings = state?.memory?.settings || {};
   if (!state?.memory || settings.learnFromUse === false) return null;
   const dismissed = new Set(list(settings.dismissedSuggestions));
-  const inModel = new Set(list(state.models).filter(model => model.kind !== 'chat' || model.status === 'saved').flatMap(model => list(model.chatIds)));
-  const quick = list(state.tasks).filter(task => task?.kind === 'conversation' && ['general', 'email'].includes(task.recipeKind) &&
+  const inModel = new Set(list(state.models).flatMap(model => list(model.chatIds)));
+  const quick = list(state.tasks).filter(task => canNameChat(task) &&
     !task.personalProfile && task.useModelMemory !== false && typeof task.request === 'string' && !inModel.has(task.id) && !task.modelId &&
     Number.isFinite(task.createdAt) && now - task.createdAt <= 14 * DAY && task.turns?.length);
   let best = null;
@@ -273,7 +274,7 @@ export function suggestionCard(api, suggestion, { onMade = () => {}, onDismissed
 
 /** "Continue with <model>": the two most recently used chat models, first on the landing. */
 export function personalStarters(state) {
-  return list(state?.models).filter(model => ['chat', 'profile'].includes(model.kind) && model.status !== 'deleting' && model.name)
+  return list(state?.models).filter(model => canStartNamedChat(model) && model.status !== 'deleting' && model.name)
     .sort((a, b) => (b.lastUsedAt || 0) - (a.lastUsedAt || 0)).slice(0, 2)
     .map(model => ({ key: 'continue:' + model.id, label: 'Continue with ' + model.name, model }));
 }

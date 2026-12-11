@@ -58,7 +58,7 @@ function world({ good = 12, extraChats = [], settings = {}, improvement = null }
   const chats = [main, ...extraChats];
   const records = Object.fromEntries(chats.map(item => ['task:' + item.id, item]));
   const model = { id: id(), kind: 'chat', chatIds: chats.map(item => item.id), createdAt: 400, status: 'in-use' };
-  if (Object.keys(settings).length) records.improvementSettings = { ...defaultImprovementSettings(), ...settings };
+  records.improvementSettings = { ...checkedSettings({ scheduleEnabled: true }, defaultImprovementSettings()), ...settings };
   if (improvement) records[recordKey(model.id)] = { modelId: model.id, ...improvement };
   return { records, model, main };
 }
@@ -151,8 +151,8 @@ test('gating: pause, examples, interval, idle, power (unknown waits unless allow
   assert.equal(gate({ machine: { ...idleMachine, power: { source: 'battery' } } }).code, 'power');
   assert.equal(gate({ machine: { ...idleMachine, power: { source: 'unknown' } } }).code, 'power-unknown');
   assert.equal(gate({ machine: { ...idleMachine, power: undefined } }).code, 'power-unknown', 'no reading counts as unknown');
-  assert.equal(gate({ records: { ...base.records, improvementSettings: { ...defaultImprovementSettings(), runWhenPowerUnknown: true } }, machine: { ...idleMachine, power: { source: 'unknown' } } }).code, 'ready');
-  assert.equal(gate({ records: { ...base.records, improvementSettings: { ...defaultImprovementSettings(), onlyOnPower: false } }, machine: { ...idleMachine, power: { source: 'battery' } } }).code, 'ready');
+  assert.equal(gate({ records: { ...base.records, improvementSettings: { ...base.records.improvementSettings, runWhenPowerUnknown: true } }, machine: { ...idleMachine, power: { source: 'unknown' } } }).code, 'ready');
+  assert.equal(gate({ records: { ...base.records, improvementSettings: { ...base.records.improvementSettings, onlyOnPower: false } }, machine: { ...idleMachine, power: { source: 'battery' } } }).code, 'ready');
   assert.equal(gate({ records: { ...base.records, improvementSettings: { ...defaultImprovementSettings(), paused: true } } }).code, 'paused');
   assert.equal(gate({ records: { ...base.records, [recordKey(base.model.id)]: { paused: true } } }).code, 'model-paused');
   assert.equal(gate({ machine: { ...idleMachine, memoryGB: 16 } }).code, 'resources');
@@ -176,6 +176,12 @@ test('gating: pause, examples, interval, idle, power (unknown waits unless allow
   // Email models and non-MLX chats are not supported.
   const email = world(); email.records['task:' + email.main.id] = { ...email.main, recipeKind: 'email' };
   assert.equal(improvementGate({ records: email.records, model: email.model, machine: idleMachine, now: NOW }).code, 'unsupported');
+});
+
+test('scheduled improvement starts and stops only on this account’s current explicit opt-in', () => {
+  const child = spawnSync(process.execPath, ['--experimental-test-module-mocks', 'test/fixtures/scheduled-improvement.mjs'],
+    { encoding: 'utf8', timeout: 15000 });
+  assert.equal(child.status, 0, child.stdout + child.stderr);
 });
 
 test('adopted pre-account chats obey the owning account memory policy when collecting examples', () => {

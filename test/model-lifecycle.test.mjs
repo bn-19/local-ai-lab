@@ -140,6 +140,17 @@ test('make a model from a chat, rename it, save it, and validate every input', a
   assert.equal((await f.store.get(tunedId)).name, 'Email tone');
 });
 
+test('making a named model rejects an unbound or unsupported chat before writing', async t => {
+  const f = await fixture(t);
+  for (const extra of [{ model: { id: 'No model selected', runtime: 'none' } }, { recipeKind: 'research' }]) {
+    const chatId = id();
+    await f.save('task:' + chatId, f.chat(chatId, 'Synthetic topic', extra));
+    const before = await f.state();
+    await assert.rejects(f.store.create({ chatId }), /text or email chat with a saved local model/);
+    assert.deepEqual(await f.state(), before);
+  }
+});
+
 test('temporary storage protection after the deletion intent leaves a retryable receipt', async t => {
   const f = await fixture(t);
   const modelId = stableModelId('adapter:run-a');

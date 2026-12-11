@@ -4,7 +4,7 @@ import {
   googleIdentities, verifyAccountPassword, issueLinkedAccountSession, revokeOtherAccountSessions,
 } from './lib/personal-accounts.mjs';
 import { googleSignIn } from './lib/google-accounts.mjs';
-import { exportWorkspace, recoverWorkspaceRestores, restoreWorkspace } from './lib/workspace-portability.mjs';
+import { exportWorkspace, recoverWorkspaceRestores, restoreWorkspace, workspaceArchiveScope } from './lib/workspace-portability.mjs';
 import { fileChunks, readRestoreRequest } from './lib/workspace-archive.mjs';
 import { chatMemory, chatRecord, newChatWithSetup, updateMemory } from './lib/chat-settings.mjs';
 import { checkChatId, forgetChat, personalDevice, storageContext, workspaceChange } from './lib/account-workspace.mjs';
@@ -194,11 +194,14 @@ const server = createServer(async (req, res) => {
         const {editProfile}=await import('./lib/personal-profiles.mjs');return send(200,await editProfile(personalProfile[1],await jsonBody(req),enqueue,cancelJob));
       }
 
-      if (req.method === 'POST' && ['/api/workspace/export', '/api/workspace/restore'].includes(pathname)) {
+      if ((req.method === 'POST' && ['/api/workspace/export', '/api/workspace/restore'].includes(pathname)) ||
+          (req.method === 'GET' && pathname === '/api/workspace/export-scope')) {
         if (origin && origin !== localOrigin) return send(403, { error: 'Open Account & storage on this Mac.' });
         if (!accountStatus(sessionToken).account) return send(401, { error: 'Sign in to transfer a workspace.' });
+        if (pathname.endsWith('/export-scope')) return send(200, await workspaceArchiveScope());
         if (pathname.endsWith('/export')) {
-          const { handle, size } = await exportWorkspace((await jsonBody(req)).passphrase);
+          const { passphrase, exclusions } = await jsonBody(req);
+          const { handle, size } = await exportWorkspace(passphrase, exclusions);
           try {
             res.writeHead(200, { ...headers, 'Content-Type': 'application/vnd.local-lab.workspace',
               'Content-Disposition': 'attachment; filename="Local Lab Workspace.locallab"', 'Content-Length': size });

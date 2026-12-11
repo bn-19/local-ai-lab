@@ -1,3 +1,4 @@
+import { archiveExclusions, checkedArchiveScope } from './archive-scope.js';
 import { credential, remember, protectedReturnAvailable } from './account-return.js';
 import { element as el } from './dashboard.js';
 import { storageInventoryView } from './model-inventory.js';
@@ -39,8 +40,9 @@ function archiveControls(api, onRestored, { level = 2 } = {}) {
     const submit = el('button', { type: 'submit', class: 'secondary' }, saving ? 'Prepare encrypted file' : 'Restore into this account');
     if (!saving) form.append(el('label', {}, 'Workspace archive', file));
     form.append(el('label', {}, 'Archive passphrase (12 or more characters)', secret));
-    if (saving) form.append(el('label', {}, 'Confirm passphrase', confirm),
-      el('p', {}, 'Workspace archives cannot transfer named models, their saved versions, or model-only notes.'));
+    const scope = el('div', { class: 'settings-note', hidden: true });
+    let reviewedScope;
+    if (saving) form.append(el('label', {}, 'Confirm passphrase', confirm), scope);
     else form.append(el('p', {}, 'Restore adds supported saved work and applies the archive’s account and model memory settings. Open a restored chat to review any required model download.'));
     form.append(submit);
     form.onsubmit = async event => {
@@ -52,10 +54,28 @@ function archiveControls(api, onRestored, { level = 2 } = {}) {
         return;
       }
       submit.disabled = true;
-      status.textContent = saving ? 'Encrypting your workspace…' : 'Restoring your workspace…';
+      let keepPassphrase = false;
+      status.textContent = saving ? 'Checking archive contents…' : 'Restoring your workspace…';
       try {
         if (saving) {
-          const blob = await api.exportWorkspace(secret.value);
+          if (!reviewedScope) {
+            let preview;
+            try { preview = await api.get('/api/workspace/export-scope'); }
+            catch (error) { if (error.status !== 404) throw error; }
+            if (disposed) return;
+            reviewedScope = checkedArchiveScope(preview?.exclusions ?? []);
+            if (reviewedScope.length) {
+              scope.replaceChildren(el('p', {}, 'This partial archive includes your saved chat history and attachments. The following data stays on this Mac:'),
+                el('ul', {}, ...reviewedScope.map(key => el('li', {}, archiveExclusions[key]))));
+              scope.hidden = false;
+              submit.textContent = 'Prepare partial encrypted file';
+              status.textContent = 'Review the exclusions before preparing the file.';
+              keepPassphrase = true;
+              return;
+            }
+          }
+          status.textContent = 'Encrypting your workspace…';
+          const blob = await api.exportWorkspace(secret.value, reviewedScope);
           if (disposed) return;
           downloadURL = URL.createObjectURL(blob);
           offerFile();
@@ -69,20 +89,26 @@ function archiveControls(api, onRestored, { level = 2 } = {}) {
           status.textContent = result.alreadyImported ? 'This archive is already in your account.'
             : `Restored ${count(result.chats, 'chat')}, ${count(result.files, 'file')} and ${count(result.adapters, 'tuned model version')}.` +
               (result.releasedAdapters ? ' Previously released adapters: ' + result.releasedAdapters + '.' : '') +
-              (result.models.length ? ' Referenced models include ' + result.models.map(model => model.id).join(', ') + '.' : '');
+              (result.models.length ? ' Referenced models include ' + result.models.map(model => model.id).join(', ') + '.' : '') +
+              (result.exclusions?.length ? ' This was a partial archive. ' + result.exclusions.map(key => archiveExclusions[key]).join(' ') : '');
           file.value = '';
         }
       } catch (error) {
         if (!disposed) status.textContent = error.message;
       } finally {
-        secret.value = confirm.value = '';
+        if (!keepPassphrase) {
+          secret.value = confirm.value = '';
+          reviewedScope = undefined;
+          if (!downloadURL) scope.hidden = true;
+          if (saving) submit.textContent = 'Prepare encrypted file';
+        }
         submit.disabled = false;
       }
     };
     return el('details', {}, el('summary', {}, saving ? 'Save a workspace archive' : 'Open a workspace archive'), form);
   }
   section.append(el('h' + level, { class: 'account-group-title' }, 'Encrypted workspace'),
-    el('p', { class: 'settings-note' }, 'This encrypted file includes all your chats, including private chats, plus settings, attachments and tuned adapters. The file limit is 1 GiB. Shared base models travel as download references. Keep your passphrase to open the file again.'),
+    el('p', { class: 'settings-note' }, 'Back up saved chats, including private chats, and supported attachments and settings. Local Lab lists any exclusions before you create a partial archive. The file limit is 1 GiB. Keep your passphrase to open the file again.'),
     action(true), action(false), status);
   return { element: section, dispose() { disposed = true; host?.removeEventListener('local-lab-workspace-file', nativeSave); clearDownload(); } };
 }

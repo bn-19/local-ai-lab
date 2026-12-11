@@ -14,8 +14,10 @@ test('Account & storage creates a user-clicked encrypted download and restores t
     assert.equal(options.headers['X-Local-Lab-Session'],'local session');
     assert.equal(url.includes(passphrase),false);
     assert.equal(JSON.stringify(options.headers).includes(passphrase),false);
+    if (url.endsWith('/export-scope'))
+      return Response.json({ exclusions: ['model-memory', 'named-models'] });
     if (url.endsWith('/export')) {
-      assert.deepEqual(JSON.parse(options.body),{passphrase});
+      assert.deepEqual(JSON.parse(options.body),{passphrase, exclusions:['model-memory', 'named-models']});
       return new Response('encrypted fixture bytes',{headers:{'content-type':'application/vnd.local-lab.workspace'}});
     }
     let result = {};
@@ -38,6 +40,12 @@ test('Account & storage creates a user-clicked encrypted download and restores t
   assert.equal(calls.length,0);
   confirmation.value = passphrase;
   await save.onsubmit({ preventDefault() {} });
+  assert.deepEqual(calls.map(url=>new URL(url).pathname),['/api/workspace/export-scope']);
+  assert.match(save.textContent, /Named-model names/);
+  assert.match(save.textContent, /Model-only notes/);
+  assert.equal(status.querySelector('a'), null);
+  assert.match(save.querySelector('button[type=submit]').textContent, /Prepare partial/);
+  await save.onsubmit({ preventDefault() {} });
   const link = status.querySelector('a');
   assert.equal(link.getAttribute('download'),'Local Lab Workspace.locallab');
   assert.match(link.getAttribute('href'),/^blob:/);
@@ -51,5 +59,5 @@ test('Account & storage creates a user-clicked encrypted download and restores t
   assert.equal(account.memoryAllowed,false);
   assert.equal(status.querySelector('a'),null);
   panel.render(null);
-  assert.deepEqual(calls.map(url=>new URL(url).pathname),['/api/workspace/export','/api/workspace/restore','/api/state']);
+  assert.deepEqual(calls.map(url=>new URL(url).pathname),['/api/workspace/export-scope','/api/workspace/export','/api/workspace/restore','/api/state']);
 });

@@ -1,3 +1,4 @@
+import { canNameChat } from './named-chat.js';
 import {personalProfiles} from './personal-profiles.js';
 import { element as el } from './dashboard.js';
 import { chatFactCheck, conversationKind } from './task-routing.js';
@@ -605,7 +606,7 @@ export function conversationWorkspace(
   const modelOf = chatId => chatId ? records()?.find(model => model.chatIds?.includes(chatId) && model.status !== 'deleting') || null : null;
   let makingModel = false;
   modelItem.addEventListener('click', async () => {
-    if (modelItem.disabled || !task) return;
+    if (modelItem.disabled || modelItem.hidden || !task) return;
     const owner = modelOf(task.id);
     menuPopup.close({ focus: true });
     if (owner) { onOpenModel?.(owner); return; }
@@ -914,7 +915,7 @@ export function conversationWorkspace(
     privateItem.title = task ? 'Start a new chat to change this' : '';
     privateBadge.hidden = !personalChats() || !privateChat || isNew;
     const owner = task ? modelOf(task.id) : null;
-    modelItem.hidden = !records() || !task || !(owner || task.turns?.length);
+    modelItem.hidden = !records() || !task || !(owner || (canNameChat(task) && task.turns?.length));
     modelItem.textContent = owner ? 'Open ' + owner.name : 'Make a model for this';
     modelItem.disabled = makingModel || (!owner && working);
     modelChoice.hidden = !isNew || !chosenModel;

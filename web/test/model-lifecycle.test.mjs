@@ -263,7 +263,7 @@ test('New chat in a model sends its id, and the chat pill and ••• menu nam
 
   // An open chat in the model: the pill names it and ••• opens it.
   const task = { id: CHAT, kind: 'conversation', recipeKind: 'general', request: 'Write the weekly update', modelId: MODEL,
-    model: { id: 'mlx-community/Qwen3-4B-4bit', runtime: 'mlx' }, prepared: { selected: 'base' },
+    model: { id: 'mlx-community/Qwen3-4B-4bit', runtime: 'mlx', revision: 'fixture' }, prepared: { selected: 'base' },
     turns: [{ id: TURN, request: 'Write the weekly update', answer: { kind: 'text', text: 'Done.' } }] };
   chat.observe({ tasks: [task], jobs: [], models: [record()] });
   chat.open(task);
@@ -273,6 +273,12 @@ test('New chat in a model sends its id, and the chat pill and ••• menu nam
   item.click();
   assert.deepEqual(opened, [MODEL]);
 
+  for (const unsupported of [{ model: { id: 'No model selected', runtime: 'none' } }, { recipeKind: 'research' }]) {
+    const plain = { ...task, id: OTHER, modelId: undefined, ...unsupported };
+    chat.observe({ tasks: [plain], jobs: [], models: [] });
+    chat.open(plain);
+    assert.equal(root.querySelector('.chat-menu-item[role=menuitem]:last-child').hidden, true);
+  }
   // A chat outside any model: Make a model for this.
   const loose = { ...task, id: OTHER, modelId: undefined };
   chat.observe({ tasks: [loose], jobs: [], models: [] });

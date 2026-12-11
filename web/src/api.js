@@ -147,9 +147,9 @@ export class LocalAPI {
   post(path, data = {}) { return this.request(path, { method: 'POST', body: JSON.stringify(data), headers: { 'Content-Type': 'application/json' } }); }
   delete(path, data) { return this.request(path, { method: 'DELETE', ...(data === undefined ? {} : { body: JSON.stringify(data), headers: { 'Content-Type': 'application/json' } }) }); }
   patch(path, data = {}) { return this.request(path, { method: 'PATCH', body: JSON.stringify(data), headers: { 'Content-Type': 'application/json' } }); }
-  exportWorkspace(passphrase) {
+  exportWorkspace(passphrase, exclusions = []) {
     return this.request('/api/workspace/export', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ passphrase }), timeout: 300000, archive: true });
+      body: JSON.stringify({ passphrase, ...(exclusions.length ? { exclusions } : {}) }), timeout: 300000, archive: true });
   }
   restoreWorkspace(file, passphrase) {
     return this.request('/api/workspace/restore', { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' },

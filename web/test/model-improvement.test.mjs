@@ -37,7 +37,7 @@ const status = (overrides = {}) => ({
     { number: 1, label: 'v1', status: 'kept', original: true, createdAt: NOW - 9 * 86400000, canUse: true },
   ],
   tried: [{ at: NOW - 3 * 86400000, outcome: 'kept-current', reason: 'Got one check wrong that the current version got right.', candidate: 6, current: 7, total: 9, exampleCount: 20 }],
-  paused: false, settings: { paused: false, onlyOnPower: true, onlyWhenIdle: true, runWhenPowerUnknown: false, keepVersions: 2 },
+  paused: false, settings: { paused: true, scheduleEnabled: false, onlyOnPower: true, onlyWhenIdle: true, runWhenPowerUnknown: false, keepVersions: 2 },
   job: null, notice: null, lastCompletedAt: NOW - 86400000, power: 'ac',
   ...overrides,
 });
@@ -179,13 +179,17 @@ test('Settings › Improvement: pause all, power, unknown power, idle and versio
   available = true;
   await panel.load();
   const on = panel.element.querySelector('#improvement-on');
-  assert.equal(on.checked, true);
+  assert.equal(on.checked, false);
   assert.match(panel.element.textContent, /isn’t reporting its power source/);
   assert.match(panel.element.textContent, /2 earlier versions on this Mac · 168 MB/);
+  on.checked = true; on.dispatchEvent(new window.Event('change'));
+  await flush();
+  assert.deepEqual(api.calls.at(-1), ['PATCH', '/api/improvement/settings', { scheduleEnabled: true }]);
+  assert.equal(on.checked, true);
   on.checked = false; on.dispatchEvent(new window.Event('change'));
   await flush();
-  assert.deepEqual(api.calls.at(-1), ['PATCH', '/api/improvement/settings', { paused: true }]);
-  assert.match(panel.element.querySelector('[role=status]').textContent, /Paused for all models/);
+  assert.deepEqual(api.calls.at(-1), ['PATCH', '/api/improvement/settings', { scheduleEnabled: false }]);
+  assert.match(panel.element.querySelector('[role=status]').textContent, /Scheduled runs were stopped/);
   const unknown = panel.element.querySelector('#improvement-power-unknown');
   unknown.checked = true; unknown.dispatchEvent(new window.Event('change'));
   await flush();

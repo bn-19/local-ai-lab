@@ -250,7 +250,7 @@ test('Settings › Personalisation: list, add, edit, delete, Delete all with inl
 
 test('the model page switches About you for that model and links its writing style', async t => {
   dom(t);
-  const model = { id: MODEL, name: 'Weekly update writer', kind: 'chat', status: 'saved', chatIds: [CHAT], chats: [{ id: CHAT, title: 'Weekly update', at: NOW }] };
+  const model = { id: MODEL, name: 'Weekly update writer', kind: 'chat', chatSetupSupported: true, status: 'saved', chatIds: [CHAT], chats: [{ id: CHAT, title: 'Weekly update', at: NOW }] };
   let settings = { modelsWithoutAboutYou: [] };
   const opened = [];
   const api = recorder({ ['GET /api/models/' + MODEL]: model, 'PATCH /api/memory/settings': body => {
@@ -276,7 +276,8 @@ test('the model page switches About you for that model and links its writing sty
 
 test('model suggestions: three similar quick chats in 14 days, not private, not dismissed, learning on', async t => {
   dom(t);
-  const chat = (id, request, extra = {}) => ({ id, kind: 'conversation', recipeKind: 'general', request, createdAt: NOW - DAY, turns: [{ id: 't' }], ...extra });
+  const chat = (id, request, extra = {}) => ({ id, kind: 'conversation', recipeKind: 'general', request,
+    model: { id: 'fixture', runtime: 'mlx', revision: 'r1' }, createdAt: NOW - DAY, turns: [{ id: 't' }], ...extra });
   const tasks = [chat('a', 'Reply to this email from Ana'), chat('b', 'Draft a reply to the email from the landlord'),
     chat('c', 'Write an email reply to the supplier', { createdAt: NOW - 2 * DAY }), chat('d', 'Fix my code please')];
   const state = { tasks, models: [], memory: { items: [], settings: { learnFromUse: true, dismissedSuggestions: [] } } };
@@ -306,7 +307,9 @@ test('model suggestions: three similar quick chats in 14 days, not private, not 
 
 test('personalised starters come first on the landing and start a chat in that model', async t => {
   dom(t);
-  const models = [{ id: 'x', name: 'Old helper', kind: 'chat', lastUsedAt: 1 }, { id: MODEL, name: 'Weekly update writer', kind: 'chat', lastUsedAt: 5 },
+  const models = [{ id: 'x', name: 'Old helper', kind: 'chat', chatSetupSupported: true, lastUsedAt: 1 },
+    { id: MODEL, name: 'Weekly update writer', kind: 'chat', chatSetupSupported: true, lastUsedAt: 5 },
+    { id: 'unsupported', name: 'Unbindable chat', kind: 'chat', chatSetupSupported: false, lastUsedAt: 9 },
     { id: 'r', name: 'Hours report', kind: 'report', lastUsedAt: 9 }];
   assert.deepEqual(personalStarters({ models }).map(item => item.label), ['Continue with Weekly update writer', 'Continue with Old helper']);
   const chat = workspace(recorder(), { personalStarters: () => personalStarters({ models }) });

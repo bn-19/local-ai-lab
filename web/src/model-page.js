@@ -1,3 +1,4 @@
+import { canStartNamedChat } from './named-chat.js';
 import { element as el } from './dashboard.js';
 import { icons } from './sidebar.js';
 import { lastUsedLabel } from './models-index.js';
@@ -25,7 +26,7 @@ export const statusLabel = status => ({ saved: 'Saved', 'in-use': 'In use', dele
 export const sizeOnMac = bytes => !Number.isFinite(bytes) ? null : bytes > 0 ? formatBytes(bytes) + ' on this Mac' : 'No files on this Mac yet';
 const iconFor = kind => (kind === 'report' ? icons.report : kind === 'tool' ? icons.tool : icons.model)();
 const chatCount = count => count === 1 ? '1 chat' : `${count} chats`;
-export const canStartChat = model => ['chat', 'profile'].includes(model?.kind);
+export const canStartChat = canStartNamedChat;
 export const openLabel = model => model?.kind === 'tool' ? 'Open tool' : model?.kind === 'report' ? 'Run on a new file' : null;
 
 let confirmSeq = 0;
