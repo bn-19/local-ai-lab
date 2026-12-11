@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Attach a text or code file, a PDF or a Word document to a message in an ordinary chat. The file stays on this Mac, is quoted to the model as data (whole when it fits, otherwise matching passages, and the message says so), and turns with a file never feed background improvement. CSV attachments keep their existing analytics path.
 - Keep requested names and exact sentence counts in short drafts, and run installed-model comparisons only when requested.
 - Show download approval and progress during first model setup.
 - Return plain source without a single wrapping Markdown fence when explicitly requested, preserving the enclosed code.

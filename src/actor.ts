@@ -23,7 +23,7 @@ function archivedFeedback(record: any): any {
     if (!turn || typeof turn !== 'object' || !('feedback' in turn)) return turn;
     const { feedback, ...rest } = turn;
     if (!feedback || !['good', 'needs-work'].includes(feedback.rating) || !Number.isFinite(feedback.at)) return rest;
-    const excluded = chatExcluded || turn.privateTurn === true;
+    const excluded = chatExcluded || turn.privateTurn === true || Boolean(turn.attachment);
     return { ...rest, feedback: { rating: feedback.rating, at: feedback.at, ...(excluded ? { excludedFromTuning: true } : {}) } };
   }) };
 }
@@ -105,7 +105,8 @@ export class Project extends Actor {
     } else {
       // Private chats and private turns never feed tuning (redesign phase 6);
       // the mark is stored with the rating so later readers need not re-derive it.
-      const excluded = task.useModelMemory === false || turn.privateTurn === true || Boolean(task.personalProfile);
+      // A turn with an attached file never feeds tuning either (lib/chat-attachments.mjs).
+      const excluded = task.useModelMemory === false || turn.privateTurn === true || Boolean(task.personalProfile) || Boolean(turn.attachment);
       task.turns[index] = { ...turn, feedback: { rating, at, ...(excluded ? { excludedFromTuning: true } : {}) } };
     }
     this.state = JSON.stringify(records);
