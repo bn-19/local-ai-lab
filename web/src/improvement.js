@@ -10,8 +10,14 @@ import { loadingState, errorState } from './states.js';
 
 const dateLabel = at => Number.isFinite(at) ? new Date(at).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) : '';
 const plural = (count, one, many = one + 's') => `${count} ${count === 1 ? one : many}`;
-const scoreText = (score, previous) => score && Number.isFinite(score.right) && Number.isFinite(score.total)
-  ? `${score.right} of ${score.total} checks right` + (Number.isFinite(score.previousRight) && previous ? ` (v${previous} had ${score.previousRight})` : '') : '';
+// A local judge's held-out verdicts when it decided, otherwise checks passed.
+const judged = value => value && Number.isInteger(value.wins) && Number.isInteger(value.losses) && Number.isInteger(value.judged) && value.judged > 0;
+const scoreText = (score, previous) => {
+  if (score?.method === 'judge' && judged(score.judge))
+    return `judged better${previous ? ' than v' + previous : ''} on ${score.judge.wins} of ${score.judge.judged} held-out replies` + (score.judge.losses ? `, worse on ${score.judge.losses}` : '');
+  return score && Number.isFinite(score.right) && Number.isFinite(score.total)
+    ? `${score.right} of ${score.total} checks right` + (Number.isFinite(score.previousRight) && previous ? ` (v${previous} had ${score.previousRight})` : '') : '';
+};
 
 /** One line for a model card or the top of a model page. */
 export function improvementLine(status) {
@@ -45,7 +51,7 @@ export function improvementSection(api, { onChanged = () => {} } = {}) {
   const versions = el('ul', { class: 'improvement-versions', role: 'list' });
   const triedList = el('ul', { class: 'improvement-tried', role: 'list' });
   const tried = el('details', { class: 'improvement-tried-details', hidden: true }, el('summary', {}, 'Tried, not kept'), triedList);
-  const privacy = el('p', { class: 'muted improvement-privacy' }, 'Examples stay on this Mac. Private chats, chats with memory off and replies you exclude are never used. A new version is kept only when it does better on checks it never trained on. Kept versions were trained on your chats at the time, including chats you may delete later: deleting this model, or a version being removed, deletes what it learned.');
+  const privacy = el('p', { class: 'muted improvement-privacy' }, 'Examples stay on this Mac. Private chats, chats with memory off and replies you exclude are never used. A new version is kept only when it does better on checks it never trained on: a local judge on this Mac compares its replies with the current version’s, or a word-overlap check when the judge can’t run. Kept versions were trained on your chats at the time, including chats you may delete later: deleting this model, or a version being removed, deletes what it learned.');
   const status = el('p', { class: 'improvement-status', role: 'status' });
   const details = el('div', { class: 'improvement-details' }, learned, actions, versionsTitle, versions, tried, privacy);
   const element = el('section', { class: 'model-page-section model-page-improvement', 'aria-labelledby': heading.id, hidden: true },
@@ -148,7 +154,9 @@ export function improvementNotice(api, model, { storage = globalThis.localStorag
   const status = el('span', { role: 'status' });
   const back = notice.previousNumber ? el('button', { type: 'button', class: 'text-button' }, 'Go back to v' + notice.previousNumber) : null;
   const open = el('button', { type: 'button', class: 'text-button' }, 'Model page');
-  const measured = Number.isFinite(notice.right) && Number.isFinite(notice.total)
+  const measured = notice.method === 'judge' && judged(notice.judge)
+    ? `On ${notice.judge.judged} replies it never trained on, a local judge on this Mac preferred v${notice.number} for ${notice.judge.wins} and v${notice.previousNumber} for ${notice.judge.losses}. It passed every fixed check.`
+    : Number.isFinite(notice.right) && Number.isFinite(notice.total)
     ? `On checks it never trained on, v${notice.number} got ${notice.right} of ${notice.total} right; v${notice.previousNumber} got ${notice.previousRight}.`
     : `v${notice.number} did better on checks it never trained on.`;
   body.append(el('p', {}, measured + ' It learned from replies you marked Good, corrected or pinned.'), el('div', { class: 'improvement-notice-actions' }, back, open, status));

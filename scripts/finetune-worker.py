@@ -22,6 +22,11 @@ def _finite_number(value, label, minimum=0):
 # pass when their token-overlap F1 or character similarity reaches the
 # threshold. Fixed checks and every other case stay exact. This is a rough
 # measure of "close to the reply the person kept", not a judgement of quality.
+# For background improvement this is now the secondary signal: the companion
+# (lib/model-improvement.mjs promotionDecision) asks a local pairwise judge
+# (scripts/improvement-judge-worker.py) about held-out replies and uses this
+# overlap rule only when the judge can't run. The gate below is recorded in
+# result.json either way.
 SIMILAR_THRESHOLD = 0.6
 
 

@@ -337,6 +337,63 @@ test('keeping one version frees the older versions’ files on disk through the 
   assert.equal(old.status, 'removed'); assert.equal(old.freedBytes, result.freedBytes);
 });
 
+test('a run with a local judge: verdicts decide held-out replies, are kept in the version history, and a failed judge falls back to overlap', async () => {
+  const { records, model } = world({ good: 12 });
+  const db = await store(records);
+  let clock = NOW;
+  // Replies with text, so the judge has something to compare. Overlap says
+  // the candidate passes every check; the judge may disagree.
+  const trained = async (job, signal, progress, { data }) => ({
+    baseline: { ...cases(data.final, data.final.map(item => item.critical)), cases: data.final.map(item => ({ id: item.id, passed: Boolean(item.critical), plan: { text: 'old ' + item.id } })) },
+    adapted: { ...cases(data.final, data.final.map(() => true)), cases: data.final.map(item => ({ id: item.id, passed: true, plan: { text: 'new ' + item.id } })), nonzeroLoRABParameters: 4 },
+  });
+  const answer = side => prompts => prompts.map(prompt => ({ id: prompt.id,
+    raw: (prompt.id.endsWith('#current-first') === (side === 'candidate')) ? '{"verdict":"B"}' : '{"verdict":"A"}' }));
+  const calls = [];
+  const deps = judge => ({ read: db.read, change: db.change, model: () => model, train: trained, now: () => clock,
+    bind: async () => ({ base, adapter: { path: '/x/judged/' + clock } }), runArtifact: async jobId => 'adapter:' + jobId,
+    judge: async (prompts, options) => { calls.push({ prompts, base: options.base, signal: options.signal }); return judge(prompts); } });
+  const signal = new AbortController().signal, progress = async () => {};
+  // The judge prefers the current version in both orders: not kept, although overlap improved.
+  const lost = await runModelImprovement({ id: 'judged-lost', payload: { modelRecordId: model.id } }, signal, progress, deps(answer('current')));
+  assert.equal(lost.promoted, false);
+  assert.match(lost.reason, /clearly preferred the current version/);
+  assert.deepEqual(calls[0].base, base, 'the judge is given the original base weights');
+  assert.equal(calls[0].signal, signal, 'the judge runs under the job’s own stop signal');
+  assert.ok(calls[0].prompts.length >= 4 && calls[0].prompts.every(prompt => /^heldout-.+#(current|candidate)-first$/.test(prompt.id)), 'held-out cases only, both orders');
+  let record = (await db.read())[recordKey(model.id)];
+  assert.equal(record.attempts.at(-1).method, 'judge');
+  assert.equal(record.attempts.at(-1).judge.losses, calls[0].prompts.length / 2);
+  const tried = improvementStatus({ records: await db.read(), model, machine: idleMachine, now: clock }).tried[0];
+  assert.equal(tried.method, 'judge'); assert.equal(tried.judge.wins, 0);
+  // The judge prefers the candidate: promoted, verdicts recorded with the version and notice.
+  clock += MIN_INTERVAL_MS;
+  const won = await runModelImprovement({ id: 'judged-won', payload: { modelRecordId: model.id } }, signal, progress, deps(answer('candidate')));
+  assert.equal(won.promoted, true);
+  const saved = await db.read();
+  record = saved[recordKey(model.id)];
+  const version = record.versions.find(item => item.number === 2);
+  const held = calls[1].prompts.length / 2;
+  assert.equal(version.score.method, 'judge');
+  assert.deepEqual([version.score.judge.wins, version.score.judge.judged, version.score.judge.losses], [held, held, 0]);
+  assert.deepEqual(version.score.fixed, { passed: 2, total: 2 });
+  assert.equal(version.judge.cases.length, held);
+  assert.ok(version.judge.cases.every(item => item.outcome === 'candidate' && item.clear && !('text' in item)));
+  assert.deepEqual(record.notice.judge, { wins: held, losses: 0, ties: 0, judged: held });
+  const status = improvementStatus({ records: saved, model, machine: idleMachine, now: clock });
+  assert.equal(status.label, `Up to date · v2 (judged better than v1 on ${held} of ${held} held-out replies)`);
+  // A judge that cannot run: word overlap decides, and the attempt says so.
+  clock += MIN_INTERVAL_MS;
+  const fallback = await runModelImprovement({ id: 'judge-failed', payload: { modelRecordId: model.id } }, signal, progress, deps(() => { throw Error('Local process exceeded time limit'); }));
+  assert.equal(fallback.promoted, true);
+  record = (await db.read())[recordKey(model.id)];
+  const promoted = record.attempts.at(-1);
+  assert.equal(promoted.method, 'overlap');
+  assert.match(promoted.reason, /word overlap decided/);
+  assert.equal(promoted.judge.available, false);
+  assert.equal(record.versions.find(item => item.number === 3).score.method, 'overlap');
+});
+
 test('a chat deleted while a run trains: the candidate is discarded and its examples are not marked used', async () => {
   const other = chat(6);
   const { records, model } = world({ good: 8, extraChats: [other] });
