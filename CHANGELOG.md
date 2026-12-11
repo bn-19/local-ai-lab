@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Tune chats and improve models on Apple silicon Macs with 16 GB of memory using a lighter LoRA recipe; Macs with 24 GB or more keep the full recipe. Each run records which recipe it used, and Macs that can't tune say why and that chatting still works.
+- Label every reviewed model as running well, close, or too big for this Mac, suggest one starter model on first launch by memory tier, and prefer larger reviewed models on Macs with more memory.
 - Stream plain-text chat replies from Ollama models so words appear while the local model writes; the validated reply still replaces the preview when it is saved. MLX replies still arrive whole.
 - Keep requested names and exact sentence counts in short drafts, and run installed-model comparisons only when requested.
 - Show download approval and progress during first model setup.
