@@ -143,7 +143,7 @@ test('chat notice: once per version, What changed shows the measured checks, Go 
   dom(t);
   const api = fakeApi();
   const storage = memoryStore();
-  const improved = { ...model, improvement: { notice: { number: 3, previousNumber: 2, right: 7, previousRight: 5, total: 9, at: NOW } } };
+  const improved = { ...model, improvement: { notice: { number: 3, previousNumber: 2, right: 7, previousRight: 5, total: 9, at: NOW, sources: { edited: 2, good: 5, corrected: 0, pinned: 0 } } } };
   let opened = null;
   const notice = improvementNotice(api, improved, { storage, onOpenModel: item => { opened = item.id; } });
   document.body.append(notice);
@@ -153,6 +153,7 @@ test('chat notice: once per version, What changed shows the measured checks, Go 
   button(notice, 'What changed').click();
   assert.equal(body.hidden, false);
   assert.match(body.textContent, /v3 got 7 of 9 right; v2 got 5/);
+  assert.match(body.textContent, /Replies it learned from: 2 edited by you and 5 marked Good\./, 'only the recorded sources');
   button(notice, 'Model page').click();
   assert.equal(opened, MODEL);
   button(notice, 'Go back to v2').click();

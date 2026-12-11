@@ -21,6 +21,7 @@ import { recordArtifacts, releaseStorage, storageReferenceUpdates } from '../lib
 import { memoryKey } from '../lib/chat-settings.mjs';
 import { modelIdsForChat, improvementLock } from '../lib/improvement-runtime.mjs';
 import { reportSlotJob } from '../lib/jobs.mjs';
+import { learnedFromText } from '../web/src/improvement.js';
 
 async function actors() {
   const source = await readFile(new URL('../src/actor.ts', import.meta.url), 'utf8');
@@ -301,6 +302,12 @@ test('a run with a stubbed trainer: promotion, notice, retention journal, then a
   assert.equal(written[0], 12, 'examples are written only to the run folder');
   let saved = await db.read(), record = saved[recordKey(model.id)];
   assert.equal(record.current, 2); assert.equal(record.notice.number, 2);
+  // The notice names only what this version actually learned from.
+  assert.deepEqual(record.notice.sources, { edited: 0, good: 12, corrected: 0, pinned: 0 });
+  assert.equal(learnedFromText(record.notice.sources), 'Replies it learned from: 12 marked Good.');
+  assert.equal(learnedFromText({ edited: 3, good: 7, corrected: 0, pinned: 2 }), 'Replies it learned from: 3 edited by you, 7 marked Good and 2 pinned.');
+  assert.equal(learnedFromText(undefined), 'It learned from replies you marked Good, corrected or pinned.', 'a notice from before edits existed');
+  assert.equal(learnedFromText({ edited: 0, good: 0 }), '', 'no count, no claim');
   assert.equal(improvedBinding(saved, model.id, saved['task:' + model.chatIds[0]]).number, 2, 'chats now use v2 on their own base');
   // Two more promotions with keepVersions 1: v2 is retired and journalled.
   clock += MIN_INTERVAL_MS;
