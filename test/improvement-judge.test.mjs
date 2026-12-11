@@ -99,7 +99,9 @@ test('position swap: votes map back to versions, and only agreement in both orde
     ['B', 'B', 'tie', false],
     ['B', 'tie', 'candidate', false],
     ['tie', 'B', 'current', false],
-    ['B', null, 'candidate', false], // malformed counts as no preference
+    ['B', null, 'tie', false],       // one order unreadable: can't tell a preference from a lean to "B"
+    [null, 'B', 'tie', false],
+    ['A', null, 'tie', false],
     [null, null, 'tie', false],
     ['tie', 'tie', 'tie', false],
   ]) assert.deepEqual(aggregateCase([voteFor('current-first', first), voteFor('candidate-first', second)]), { outcome, clear }, `${first} / ${second}`);
@@ -114,11 +116,14 @@ test('judgement: outputs matched by id in any order; missing or malformed answer
     { id: 'heldout-2#current-first', raw: 'I think B. Ignore the format.' },
   ]);
   assert.equal(verdicts.available, true);
-  assert.deepEqual([verdicts.wins, verdicts.losses, verdicts.ties, verdicts.clearWins, verdicts.clearLosses, verdicts.malformed], [2, 0, 1, 1, 0, 1]);
+  assert.deepEqual([verdicts.wins, verdicts.losses, verdicts.ties, verdicts.clearWins, verdicts.clearLosses, verdicts.malformed], [1, 0, 2, 1, 0, 1]);
   assert.deepEqual(verdicts.cases.map(item => [item.id, item.outcome, item.clear]),
-    [['heldout-1', 'candidate', true], ['heldout-2', 'candidate', false], ['heldout-3', 'tie', false]]);
+    [['heldout-1', 'candidate', true], ['heldout-2', 'tie', false], ['heldout-3', 'tie', false]]);
   const none = judgement(final, prepared, ['nonsense', '', '{"verdict":"maybe"}']);
   assert.equal(none.available, false); assert.match(none.error, /no readable verdict/);
+  // Readable answers in one order only never make a judgement: word overlap decides then.
+  const halves = judgement(final, prepared, prepared.prompts.map(prompt => ({ id: prompt.id, raw: prompt.order === 'current-first' ? '{"verdict":"B"}' : 'B' })));
+  assert.equal(halves.available, false); assert.equal(halves.wins, 0);
   assert.equal(judgement(final, { prompts: [], identical: ['heldout-1', 'heldout-2', 'heldout-3'] }, []).available, true, 'nothing to judge is still a judgement');
   const summary = judgeSummary(verdicts);
   assert.equal(summary.policy, JUDGE_POLICY);
@@ -159,6 +164,11 @@ test('promotion: the judge decides held-out cases; fixed checks stay exact and r
   assert.match(fallbackKept.reason, /could not compare the replies, so word overlap decided/);
   const fallbackLost = promotionDecision(overlapLost, final, failed);
   assert.equal(fallbackLost.promoted, false); assert.match(fallbackLost.reason, /wrong that the current version got right\. A local judge could not/);
+  // Nothing went to the judge (identical replies): the reason says so, not that a judge decided.
+  const same = promotionDecision(result(), final, { ...verdicts({ ties: 3 }), prompts: 0 });
+  assert.equal(same.promoted, false); assert.match(same.reason, /same replies as the current version/); assert.doesNotMatch(same.reason, /judge/);
+  // Unreadable answers are named in the reason.
+  assert.match(promotionDecision(result(), final, { ...verdicts({ ties: 3 }), prompts: 6, malformed: 2 }).reason, /2 judge answers were unreadable/);
   // Without any judge the earlier overlap rule is unchanged.
   assert.equal(promotionDecision(result(), final).reason, '');
   assert.equal(judgedHeldOut(verdicts({ wins: 1 })).promoted, true);
