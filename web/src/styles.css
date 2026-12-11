@@ -1156,11 +1156,12 @@ main:has(> #conversation-view:not([hidden])) { display: flex; flex-direction: co
 .chat-bubble { max-width: 75%; margin: 0; padding: 10px 16px; border-radius: 20px; background: var(--selected-fill); color: var(--ink); font-size: 15px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
 .chat-tail > .chat-bubble { width: fit-content; margin: 28px 0 14px auto; }
 .chat-turns:empty + .chat-tail > .chat-bubble { margin-top: 0; }
+.chat-tail > .chat-reply-live { margin-bottom: 14px; }
 .chat-mark { width: 24px; height: 24px; margin-top: 2px; border-radius: 7px; background: url("../favicon.svg") center / cover; }
 .chat-reply { display: grid; grid-template-columns: 24px minmax(0, 1fr); column-gap: 14px; min-width: 0; }
 .chat-reply-body { min-width: 0; font-size: 16px; line-height: 1.65; }
 .chat-reply-body > :first-child { margin-top: 0; }
-.chat-answer { margin: 0; white-space: pre-line; overflow-wrap: anywhere; }
+.chat-answer, .chat-answer-preview { margin: 0; white-space: pre-line; overflow-wrap: anywhere; }
 .chat-answer-label { display: block; margin-bottom: 8px; color: var(--muted); font-size: 12px; font-weight: 600; }
 .chat-turn[data-answer=draft] .chat-answer { padding: 20px 24px; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); font-size: 15px; }
 .chat-reply-body details { margin-top: 10px; color: var(--muted); font-size: 13px; }

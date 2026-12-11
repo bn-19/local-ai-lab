@@ -25,6 +25,7 @@ import { memoryOf, withMemoryText } from './lib/memory.mjs';
 import { extractDocument, documentLimit } from './lib/documents.mjs';
 import { addWebAssets } from './lib/web-assets.mjs';
 import { jsonBody } from './lib/json-body.mjs';
+import { withLiveReply } from './lib/reply-stream.mjs';
 import { createServer } from "node:http";
 import {
   readFile,
@@ -368,7 +369,7 @@ const server = createServer(async (req, res) => {
             }),
           jobs: Object.entries(s)
             .filter(([k]) => k.startsWith("job:"))
-            .map(([, v]) => v),
+            .map(([, v]) => withLiveReply(v)),
           recipe: s.recipe ?? null,
           memory: memoryOf(s),
           device: personalDevice(d, s),
@@ -449,7 +450,7 @@ const server = createServer(async (req, res) => {
             if (planner?.taskId === job.taskId && planner.kind === "trend-plan")
               return send(200, {...job, waitingFor:{status:planner.status,stage:planner.stage}});
           }
-          return send(200, job);
+          return send(200, withLiveReply(job));
         }
       }
       match = pathname.match(
