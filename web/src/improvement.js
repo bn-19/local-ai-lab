@@ -45,7 +45,7 @@ export function improvementSection(api, { onChanged = () => {} } = {}) {
   const versions = el('ul', { class: 'improvement-versions', role: 'list' });
   const triedList = el('ul', { class: 'improvement-tried', role: 'list' });
   const tried = el('details', { class: 'improvement-tried-details', hidden: true }, el('summary', {}, 'Tried, not kept'), triedList);
-  const privacy = el('p', { class: 'muted improvement-privacy' }, 'Examples stay on this Mac. Private chats, chats with memory off and replies you exclude are never used. A new version is kept only when it does better on checks it never trained on. Kept versions were trained on your chats at the time, including chats you may delete later: deleting this model, or a version being removed, deletes what it learned.');
+  const privacy = el('p', { class: 'muted improvement-privacy' });
   const status = el('p', { class: 'improvement-status', role: 'status' });
   // Learned preferences (lib/learned-preferences.mjs): the guide, shown as
   // plain text, with Turn off and Go back. Works on any Mac and runtime.
@@ -69,7 +69,8 @@ export function improvementSection(api, { onChanged = () => {} } = {}) {
     details.hidden = !supported;
     reason.hidden = !supported || !current.reason || current.reason === current.label || current.state === 'up-to-date';
     reason.textContent = current.reason || '';
-    learned.textContent = examplesText(current);
+    const dualPath = current.weightsSupported && current.preferences?.supported;
+    learned.textContent = (dualPath ? 'Weight tuning · ' : '') + examplesText(current);
     const running = Boolean(current.job);
     improveNow.hidden = running;
     improveNow.disabled = busy;
@@ -92,6 +93,8 @@ export function improvementSection(api, { onChanged = () => {} } = {}) {
         el('small', {}, facts), use);
     }));
     const weights = current.weightsSupported !== false;
+    privacy.textContent = 'Examples stay on this Mac. Private chats and turns, chats with memory off or attachments, and replies you exclude are left out.' +
+      (weights ? ' A weight version is kept only when it does better on checks it never trained on. A kept version can still reflect replies from chats deleted later. Removing that version or model deletes those weights.' : '');
     versionsTitle.hidden = !weights; versions.hidden = !weights;
     renderPreferences(current.preferences);
     const attempts = weights ? current.tried || [] : [];
@@ -216,7 +219,7 @@ export function improvementSettingsPanel(api, { available = () => true } = {}) {
     const small = el('small', {}, note);
     return { input, small, row: el('label', { class: 'memory-switch', for: id }, input, el('span', {}, el('strong', {}, title), small)) };
   };
-  const on = make('improvement-on', 'Improve models in the background', 'Turn on scheduled local training for this account on this Mac. It uses replies you mark Good, correct, or pin and stops when your work needs the model.');
+  const on = make('improvement-on', 'Improve models in the background', 'Schedule improvement for eligible models in this account on this Mac. Learned preferences make a style guide from replies you mark Good. Weight tuning uses Good replies, approved corrections and pins. Runs stop when your work needs the model.');
   const power = make('improvement-power', 'Only when on power', '');
   const unknown = make('improvement-power-unknown', 'Also when the power source is unknown', 'Some Macs and setups can’t report it. Off means it waits.');
   const idle = make('improvement-idle', 'Only when this Mac is idle', 'Waits 10 minutes after your last chat or task.');

@@ -299,3 +299,34 @@ test('runtime: opt-in, the scheduler pass, the job and a reply in the model’s 
   const result = spawnSync(process.execPath, ['--experimental-test-module-mocks', fileURLToPath(new URL('./fixtures/learned-preferences-runtime.mjs', import.meta.url))], { encoding: 'utf8', timeout: 20000 });
   assert.equal(result.status, 0, result.stdout + result.stderr);
 });
+
+test('standalone model status distinguishes a ready or active guide from weight activity', () => {
+  const small = world({good:3, runtime:mlx});
+  const statusOf = (setup, machine) => {
+    const input = {records:setup.records, model:setup.model, machine, now:NOW};
+    return withPreferences(improvementStatus(input), input);
+  };
+  const ready = statusOf(small, idle);
+  assert.equal(ready.label, 'Ready to learn your preferences');
+  assert.equal(ready.state, 'ready');
+  assert.equal(ready.weightsReady, false);
+  assert.equal(ready.preferences.examples, 3);
+  assert.equal(ready.job, null);
+
+  const guide = {id:id(), kind:'model-improve', status:'running', stage:'Learning your preferences from 3 replies',
+    payload:{modelRecordId:small.model.id,mode:'preferences'}};
+  small.records['job:' + guide.id] = guide;
+  const activeGuide = statusOf(small, idle);
+  assert.equal(activeGuide.label, guide.stage);
+  assert.equal(activeGuide.state, 'learning');
+  assert.equal(activeGuide.preferences.job.id, guide.id);
+
+  const roomy = world({good:12, runtime:mlx});
+  const weight = {id:id(), kind:'model-improve', status:'running', payload:{modelRecordId:roomy.model.id}};
+  roomy.records['job:' + weight.id] = weight;
+  const activeWeights = statusOf(roomy, {...idle,memoryGB:32,availableMemoryGB:12});
+  assert.match(activeWeights.label, /^Weight tuning · Improving in the background/);
+  assert.equal(activeWeights.job.id, weight.id);
+  assert.equal(activeWeights.preferences.job, null);
+  assert.equal(activeWeights.preferences.label, 'Waiting for weight tuning to finish');
+});

@@ -13,17 +13,24 @@ function withoutFeedback(record: any): any {
   }) };
 }
 
-// A restored rating keeps only its rating and time; the tuning exclusion is
-// worked out again from the restored chat, never taken from the archive.
-// Malformed ratings are dropped.
+// Keep chat-wide attachment provenance even if a later write omits the
+// original turn. Replies and summaries can contain material from that turn.
+function hasAttachmentHistory(record: any): boolean {
+  return record?.attachmentHistory === true ||
+    (Array.isArray(record?.turns) && record.turns.some((turn: any) => Boolean(turn?.attachment)));
+}
+
+// Recompute exclusions from restored chat state. Retaining any additional
+// archived exclusion can only make a reply less eligible for tuning.
 function archivedFeedback(record: any): any {
   if (record?.kind !== 'conversation' || !Array.isArray(record.turns)) return record;
-  const chatExcluded = record.useModelMemory === false || Boolean(record.personalProfile);
-  return { ...record, turns: record.turns.map((turn: any) => {
+  const attachmentHistory = hasAttachmentHistory(record);
+  const chatExcluded = record.useModelMemory === false || Boolean(record.personalProfile) || attachmentHistory;
+  return { ...record, ...(attachmentHistory ? { attachmentHistory: true } : {}), turns: record.turns.map((turn: any) => {
     if (!turn || typeof turn !== 'object' || !('feedback' in turn)) return turn;
     const { feedback, ...rest } = turn;
     if (!feedback || !['good', 'needs-work'].includes(feedback.rating) || !Number.isFinite(feedback.at)) return rest;
-    const excluded = chatExcluded || turn.privateTurn === true;
+    const excluded = chatExcluded || turn.privateTurn === true || feedback.excludedFromTuning === true;
     return { ...rest, feedback: { rating: feedback.rating, at: feedback.at, ...(excluded ? { excludedFromTuning: true } : {}) } };
   }) };
 }
@@ -83,6 +90,8 @@ export class Project extends Actor {
       const ratings = new Map((previous.turns ?? []).filter((turn: any) => turn?.feedback).map((turn: any) => [turn.id, turn.feedback]));
       record = { ...record, turns: record.turns.map((turn: any) => ratings.has(turn?.id) ? { ...turn, feedback: ratings.get(turn.id) } : turn) };
     }
+    if (record?.kind === 'conversation' && (hasAttachmentHistory(previous) || hasAttachmentHistory(record)))
+      record = { ...record, attachmentHistory: true };
     state[key] = record;
     this.state = JSON.stringify(state);
     return this.state;
@@ -102,13 +111,16 @@ export class Project extends Actor {
       if (!turn.feedback) return 'null';
       const { feedback: _cleared, ...rest } = turn;
       task.turns[index] = rest;
-    } else if (turn.feedback?.rating === rating) {
+    } else if (turn.feedback?.rating === rating &&
+      (!hasAttachmentHistory(task) || turn.feedback.excludedFromTuning === true)) {
       return JSON.stringify(turn.feedback);
     } else {
       // Private chats and private turns never feed tuning (redesign phase 6);
       // the mark is stored with the rating so later readers need not re-derive it.
-      const excluded = task.useModelMemory === false || turn.privateTurn === true || Boolean(task.personalProfile);
-      task.turns[index] = { ...turn, feedback: { rating, at, ...(excluded ? { excludedFromTuning: true } : {}) } };
+      const excluded = task.useModelMemory === false || turn.privateTurn === true ||
+        Boolean(task.personalProfile) || hasAttachmentHistory(task);
+      const ratedAt = turn.feedback?.rating === rating ? turn.feedback.at : at;
+      task.turns[index] = { ...turn, feedback: { rating, at: ratedAt, ...(excluded ? { excludedFromTuning: true } : {}) } };
     }
     this.state = JSON.stringify(records);
     return JSON.stringify(task.turns[index].feedback ?? null);
