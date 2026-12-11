@@ -1,62 +1,366 @@
+import {failedJobRecovery,savedToolBuildJob} from './activity-state.js';
 import {restoreAccount} from './account-return.js';
 import {conversationTitle,conversationWorkspace} from './conversation.js';
-import {recentWorkView} from './recent-work.js';
-import {trendWorkspace} from './trends.js';
+import {trendWorkspace,trendResultView} from './trends.js';
+import {trendResultCard} from './result-card.js';
 import {toolBuilderView,savedToolView,savedBuildSetup} from './tools.js';
 import {toolBuildView} from './tool-build.js';
 import {accountWorkspace} from './accounts.js';
 import {modelInventoryView} from './model-inventory.js';
 import { LocalAPI, selectActivityTask, observeLocalActivity } from './api.js';
-import { element as el, chartView, number, measureColumns, tuningResultView, statisticalInsightsView } from './dashboard.js';
+import { element as el, chartView, dashboardNumber, number, measureColumns, tuningResultView, statisticalInsightsView } from './dashboard.js';
+import { chatSidebar, sidebarLayout } from './sidebar.js';
+import { macStatus } from './mac-status.js';
+import { settingsDialog, applyAppearance, readAppearance, saveAppearance } from './settings.js';
+import { modelsPage } from './models-page.js';
+import { modelPage, formatBytes } from './model-page.js';
+import { personalisationPanel, modelSuggestion, suggestionCard, personalStarters, landingBanner } from './memory.js';
+import { improvementNotice, improvementSettingsPanel } from './improvement.js';
+import { welcomePanel, shouldShowWelcome, welcomeDismissed, dismissWelcome, WELCOME_GREETING } from './welcome.js';
+import { offlineBanner, reachabilityTracker } from './states.js';
+import { dataPanel } from './data-panel.js';
 const $ = id => document.getElementById(id);
+// Non-secret: only whether this tab was paired (the token itself is never stored).
+const WAS_PAIRED='local-lab-was-paired';
+function wasPaired(){try{return globalThis.sessionStorage?.getItem(WAS_PAIRED)==='1';}catch{return false;}}
+function rememberPaired(on){try{if(on)globalThis.sessionStorage?.setItem(WAS_PAIRED,'1');else globalThis.sessionStorage?.removeItem(WAS_PAIRED);}catch{/* the explanation is optional */}}
 const api = new LocalAPI();
+applyAppearance(readAppearance());
+let latestState = null, currentView = null;
+// The sidebar owns the only chat list. Its callbacks resolve lazily because
+// the conversation workspace feeds it.
+const sidebar = chatSidebar({
+  onNewChat: () => startNewChat(),
+  onOpenChat: id => openChat(id),
+  onOpenModel: model => openModel(model),
+  onNewModel: () => { layout.closeOverlay(); startNewChat(); },
+});
+$('sidebar-slot').append(sidebar.element);
+const layout = sidebarLayout({shell:document.querySelector('.shell'), sidebar:$('sidebar'), toggle:$('sidebar-toggle'), backdrop:$('sidebar-backdrop'), content:$('main'),
+  media: typeof window.matchMedia === 'function' ? window.matchMedia('(max-width: 800px)') : null});
 let selection=null,selectionKey='';
 const preferences=()=>({priority:$('model-priority').value,allowDownload:$('allow-download').checked,...($('download-budget').value!==''?{maxDownloadGB:Number($('download-budget').value)}:{})});
 const requestKey=()=>JSON.stringify([$ ('task').value.trim(),dataset?.id,preferences()]);
 let health=null, dataset=null, currentTask=null, activeJob=null, timer=null, busy=false, pairing=false, epoch=0, taskLoad=0;
 let displayedChat = null;
+let welcomeShown = false;
 const supports = feature => health?.features?.[feature] === true;
 const hasConversations = () => ['generalConversations','emailConversations','imageConversations','tripConversations','researchConversations','salesConversations'].some(supports);
+const lifecycle = () => api.connected && supports('modelLifecycle');
+const mac = macStatus({chip:$('mac-status'), badge:$('connection-badge'), jobs:$('mac-jobs'), popover:$('mac-popover'),
+  onConnect:()=>view('connection'), onActivity:()=>{if(!holdActiveBuild())view('activity');}, onSettings:()=>openSettings('mac', $('mac-status')),
+  onOpen:()=>{ void loadModelList(); }, onReview:()=>reviewUnsaved(),
+  // A background improvement run is low priority and can always be stopped here.
+  onStop:id=>api.post('/api/jobs/'+id+'/cancel')});
+// Focus returns to the opener, or to the sidebar toggle or the page when the
+// opener now sits in the closed phone slide-over.
+const memoryPanel = personalisationPanel(api, {available: () => api.connected && !api.needsSignIn && supports('memory')});
+$('settings-memory').append(memoryPanel.element);
+// Settings › Improvement (features.modelImprovement).
+const improving = () => api.connected && !api.needsSignIn && supports('modelImprovement');
+const improvementSettings = improvementSettingsPanel(api, {available: improving});
+$('settings-improvement').append(improvementSettings.element);
+// Settings › General › Your data: routes to the existing export, delete and storage controls.
+const dataSettings = dataPanel({
+  onOpenAccount: from => openSettings('account', from),
+  onOpenMemory: from => openSettings('personalisation', from),
+  onOpenModels: () => { settings.close({returnFocus:false}); view('models'); },
+});
+$('settings-data').append(dataSettings.element);
+const settings = settingsDialog($('settings-dialog'), {onSelect: tab => { if (tab === 'account') renderAccountSettings(); if (tab === 'personalisation') void memoryPanel.load(); if (tab === 'improvement') void improvementSettings.load(); },
+  fallbackFocus: () => [$('sidebar-toggle'), $('main')]});
+const models = modelsPage({
+  api,
+  onOpenModel: model => openModel(model),
+  onNewChat: model => startNewChat(model),
+  onOpenWork: item => { void run(() => openSavedTask(item.id)); },
+  onDeleted: (result, name) => modelDeleted(result, name),
+  onChanged: () => modelsChanged(),
+  onRetryStorage: () => loadModelList(),
+});
+$('models-view').append(models.element);
+// GET /api/models: storage figures and the unsaved-models reminder. The model
+// list itself arrives with every state poll (state.models).
+let modelList = null, modelListLoad = null, modelSignature = '', modelListError = '';
+async function loadModelList() {
+  if (!lifecycle()) { modelList = null; mac.setReminder(null); return null; }
+  if (modelListLoad) return modelListLoad;
+  const generation = epoch;
+  modelListLoad = (async () => {
+    try {
+      const list = await api.get('/api/models');
+      if (generation !== epoch) return null;
+      modelList = list; modelListError = '';
+      const reminder = list.unsavedReminder;
+      mac.setReminder(reminder?.count ? { count: reminder.count, bytes: formatBytes(reminder.bytes) } : null);
+      renderModels();
+      return list;
+    } catch (error) {
+      if (generation === epoch) { modelListError = error.message; renderModels(); }
+      return null;
+    } finally { modelListLoad = null; }
+  })();
+  return modelListLoad;
+}
+function renderModels() {
+  models.update(sidebar.models(), {lifecycle: lifecycle(), storage: lifecycle() ? modelList?.storage : null,
+    storageError: lifecycle() && !modelList ? modelListError : '', loading: api.connected && !latestState,
+    canChat: !api.connected || hasConversations(), work: otherWork()});
+  markCurrent();
+}
+function reviewUnsaved() {
+  if (holdActiveBuild()) return;
+  view('models'); models.setFilter('unsaved');
+}
+async function modelsChanged() {
+  try { const state = await refreshSavedCount(); conversation.observe(state); } catch { /* the next poll catches up */ }
+  await loadModelList();
+}
+function modelDeleted(result, name) {
+  const freed = result?.freedBytes > 0 ? ' Freed ' + formatBytes(result.freedBytes) + ' on this Mac.' : ' No space was freed: what it used is shared.';
+  toast('Deleted ' + name + '.' + freed);
+  if (currentView !== 'models') view('models');
+  void modelsChanged();
+}
+// The toast is a live region, so it stays rendered: only its text and the
+// is-visible class change (a region toggled hidden is often not announced).
+const toastBox = el('div', {id:'toast', class:'toast', role:'status', 'aria-live':'polite'});
+document.body.append(toastBox);
+let toastTimer = null;
+function toast(message) {
+  toastBox.textContent = message; toastBox.classList.add('is-visible');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { toastBox.classList.remove('is-visible'); toastBox.textContent = ''; }, 8000);
+}
+const modelView = modelPage(api, {
+  onOpenChat: id => openChat(id),
+  onNewChat: model => startNewChat(model),
+  onOpenTool: model => openModel({open: model.open, chats: model.chats}, {page: false}),
+  onBack: () => view('models'),
+  onDeleted: (result, name) => modelDeleted(result, name),
+  onChanged: () => modelsChanged(),
+  memorySettings: () => supports('memory') ? latestState?.memory?.settings ?? {} : null,
+  // The newest chat holds the model's writing style: open it with its settings.
+  onWritingStyle: model => { openChat(model.chats[0].id); if (!conversation.openChatSettings()) notify('Open one of this model’s chats to change its writing style.'); },
+  improvementAvailable: () => lifecycle() && supports('modelImprovement'),
+  onImprovementChanged: () => { void refreshSavedCount(); },
+});
+$('model-view').append(modelView.element);
+let shownModelId = null;
+function showModelPage(id) {
+  if (holdActiveBuild()) return;
+  shownModelId = id;
+  view('model', {focus: false});
+  void modelView.show(id);
+}
+// "Memory updated" › View: Settings › Personalisation, focused on the item.
+async function openMemory(id) {
+  openSettings('personalisation');
+  await memoryPanel.load();
+  if (!memoryPanel.focusItem(id)) memoryPanel.heading.focus();
+}
+function openSettings(tab, from = document.activeElement) {
+  if (api.connected && api.needsSignIn) { view('account'); return; }
+  layout.closeOverlay(); mac.close();
+  settings.open(tab, {from});
+}
+// The account workspace has one home: the sign-in page when sign-in is
+// required, otherwise the Account tab of Settings.
+function renderAccountSettings() {
+  const note = $('settings-account-note');
+  const available = api.connected && health?.accounts && !api.needsSignIn;
+  note.hidden = Boolean(available);
+  note.textContent = !api.connected ? 'Connect your Mac to manage your local account.'
+    : api.needsSignIn ? 'Sign in to manage your local account.'
+    : 'This companion does not use local accounts. Chats and models are saved on this Mac.';
+  if (available && settings.current() === 'account') mountAccounts($('settings-account'));
+}
+function startNewChat(model = null) {
+  if (holdActiveBuild()) return;
+  if (!api.connected) { view('connection'); return; }
+  // Older companions without conversations run one-time tasks instead.
+  if (!hasConversations()) { newTool(); return; }
+  view('conversation'); conversation.newChat(model?.id ? {model} : undefined);
+}
+function openChat(id) {
+  if (holdActiveBuild()) return;
+  view('conversation'); conversation.selectChat(id);
+  syncImprovementNotice();
+}
+function openModel(model, {page = true} = {}) {
+  if (holdActiveBuild()) return;
+  // With model records every model has its own page.
+  const id = model.record?.id || (model.chatIds ? model.id : null);
+  if (page && lifecycle() && id) { showModelPage(id); return; }
+  if (model.open?.type === 'task') { void run(() => openSavedTask(model.open.id)); return; }
+  if (model.open?.type === 'trend') {
+    const tool = latestState?.trendTools?.find(item => item.id === model.open.id);
+    if (tool) { useTrendTool(tool); return; }
+  }
+  if (model.chats?.length) { openChat(model.chats[0].id); return; }
+  view('models');
+}
 const conversation=conversationWorkspace(api,{
   onChatSelected: id => {
     displayedChat = id; currentTask = id; taskLoad++; selectActivityTask(id);
-    if (health?.accounts?.account) void api.post('/api/accounts/last-chat', { chatId: id }).catch(error => notify(error.message, true));
+    if (id && health?.accounts?.account) void api.post('/api/accounts/last-chat', { chatId: id }).catch(error => notify(error.message, true));
   },
-  chatSetupOffer:()=>api.connected && !api.needsSignIn ? health?.chatSetup : null,
+  // While the welcome shows, it explains and offers the first download itself.
+  chatSetupOffer:()=>api.connected && !api.needsSignIn && !welcomeShown ? health?.chatSetup : null,
   personalChats:()=>Boolean(health?.accounts),
-  openCsvTrends:()=>{if(!holdActiveBuild()){trends.beginReport();view('trends');}},
   canChat:()=>supports('generalConversations'), canPlanTasks:()=>supports('taskPlanning'), canUseSalesCsv:()=>supports('salesConversations'),
   canReviewCsv:()=>supports('csvTrends'), canPlanTrip:()=>supports('tripConversations'),
   canResearch:()=>supports('researchConversations'), canFactCheck:()=>supports('chatFactChecks'), canMakeImage:()=>supports('imageConversations'),
-  canDraftEmail:()=>supports('emailConversations'), onMonthlyReport:(source,request,files)=>{
-  trends.startMonthly(source,request,files);
-  view('trends');
-}});
+  canDraftEmail:()=>supports('emailConversations'), canGiveFeedback:()=>supports('turnFeedback'),
+  onModelsChanged:()=>modelsChanged(), onOpenModel:model=>showModelPage(model.id), onHistory:history=>{sidebar.update(history);renderModels();},
+  // Files in chat: a monthly question reviews the report in a chat card; a
+  // repeatable one offers Make this a reusable model. Both return the card.
+  onMonthlyReport:(source,request,files)=>{ trends.startMonthly(source,request,files); return trends.element; },
+  onReusableModel:(source,request)=>toolCardFor(source,request),
+  canBuildTools:()=>supports('reusableTools'),
+  // A running monthly review (or one still planning) and a running tool build
+  // keep their chat card; navigating away parks the monthly one.
+  flowLocked:kind=>kind==='monthly'?trends.active():toolBuild.active&&busy,
+  onFlowShown:kind=>{if(kind==='monthly')trends.resume();},
+  // Context and memory (features.chatPins, features.memory).
+  canPin:()=>supports('chatPins'),
+  onViewMemory:id=>{ void openMemory(id); },
+  onMemoryChanged:()=>{ void memoryPanel.load(); },
+  personalStarters:()=>supports('memory')&&supports('modelLifecycle')?personalStarters(latestState):[],
+});
 $('conversation-view').append(conversation.element);
-const trends=trendWorkspace(api,{onTask:id=>{currentTask=id;selectActivityTask(id);},onSaved:refreshSavedCount});$('trends-view').append(trends.element);
-const recentWork=recentWorkView({onOpen:id=>run(()=>openSavedTask(id)),onReuse:tool=>run(()=>useTrendTool(tool))});
-conversation.content.append(recentWork.element);
+// ── First run (redesign phase 7) ─────────────────────────────────────────
+// A welcome on the new-chat landing until it is skipped or there is any chat
+// or model. The first download starts only from its Download button.
+const welcome = welcomePanel({
+  onDownload: async offer => {
+    if (!offer?.revision) throw Error('The text model is already on this Mac.');
+    await api.post('/api/chat-model/prepare', {revision: offer.revision});
+    await refreshSavedCount();
+  },
+  onStop: async job => { if (job?.id) await api.post('/api/jobs/' + encodeURIComponent(job.id) + '/cancel'); await refreshSavedCount(); },
+  onSkip: () => { dismissWelcome(); syncWelcome(); conversation.element.querySelector('[aria-label="Your question"]')?.focus(); },
+});
+function syncWelcome() {
+  const show = shouldShowWelcome({connected: api.connected && !api.needsSignIn && hasConversations(), state: latestState, dismissed: welcomeDismissed()});
+  if (show) {
+    const setupJob = (latestState?.jobs || []).filter(job => job?.kind === 'chat-setup').sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))[0] || null;
+    welcome.update({health, offer: health?.chatSetup || null, setupJob});
+  }
+  if (show === welcomeShown) return;
+  welcomeShown = show;
+  conversation.setWelcome(show ? welcome.element : null, WELCOME_GREETING);
+}
+// The chat model finished downloading: read the setup offer again once.
+let healthReload = null;
+function reloadHealthAfterSetup(state) {
+  const offer = health?.chatSetup;
+  if (!offer || healthReload || !(state?.jobs || []).some(job => job?.kind === 'chat-setup' && job.status === 'ready' && job.payload?.revision === offer.revision)) return;
+  const generation = epoch;
+  healthReload = api.get('/api/health').then(next => {
+    if (generation !== epoch || !health) return;
+    health.chatSetup = next.chatSetup ?? null; health.machine = next.machine ?? health.machine; health.runtimes = next.runtimes ?? health.runtimes;
+    conversation.refreshCapabilities(); syncWelcome();
+  }).catch(() => {}).finally(() => { healthReload = null; });
+}
+// ── Offline: the paired companion stopped answering ─────────────────────
+// A banner with the real error and Retry, the Mac chip says so, and the
+// composer keeps the draft but does not send. Polling keeps trying.
+let reachable = true;
+const polls = reachabilityTracker({ threshold: 2 });
+// The companion answered a poll with an error: say so once (the poll repeats
+// it every few seconds) and clear it when a poll succeeds.
+let pollError = '';
+function showPollError(message) {
+  const text = message ? 'Local Lab on your Mac reported an error: ' + message : '';
+  if (text === pollError) return;
+  if (!text && $('notice').textContent === pollError) hideNotice();
+  pollError = text;
+  if (text) notify(text, true);
+}
+const offline = offlineBanner({ onRetry: async () => { await api.get('/api/state'); setReachable(true); } });
+$('notice').after(offline.element);
+function setReachable(ok, error = '') {
+  if (!api.connected) ok = true;
+  if (!ok) offline.show(error);
+  mac.update({reachable: ok});
+  if (ok === reachable) return;
+  reachable = ok;
+  if (ok) offline.hide();
+  conversation.setOffline(ok ? '' : 'Your Mac isn’t responding, so this can’t be sent yet. Your message stays here.');
+}
+// The monthly CSV report engine runs inside a chat card (or a model page for
+// Run on a new file); Open full report shows the read-only report view.
+const trends=trendWorkspace(api,{card:true,renderResult:(task,{actions})=>trendResultCard(task,{actions}),onOpenReport:task=>openReport(task),
+  onTask:id=>{currentTask=id;selectActivityTask(id);},onSaved:refreshSavedCount});
+function openReport(task) {
+  if (!task?.trendResult) return;
+  reportReturn = currentView === 'model' ? 'model' : 'conversation';
+  const back = el('button', {type:'button', class:'text-button report-back', onClick:()=>view(reportReturn)}, reportReturn === 'model' ? '← Back to model' : '← Back to chat');
+  $('report-view').replaceChildren(back, trendResultView(task));
+  view('report');
+}
+let reportReturn = 'conversation';
 const toolJob=async created=>{currentTask=created.taskId;taskLoad++;selectActivityTask(currentTask);await watchJob(created.jobId,currentTask);};
-const toolBuilder=toolBuilderView(api,{getDataset:()=>dataset,getCapabilities:()=>health?.features??{},onKindChange:kind=>{document.querySelector('.file-zone').hidden=kind==='email';document.querySelector('.quick-task').hidden=kind==='email';},onJob:toolJob,onError:message=>notify(message,true),onReview:reviewed=>{$('workspace-heading').hidden=reviewed;$('setup-workbench').dataset.reviewed=String(reviewed);},onBuild:async(body,context)=>{showBuild();await toolBuild.start(body,context);}});
-$('tool-builder-slot').append(toolBuilder);
+// Make this a reusable model: the reusable tool build (review, approvals,
+// progress and Stop) in a chat card, fed by the chat's attached CSV.
+let toolDataset=null;
+const toolBuilder=toolBuilderView(api,{getDataset:()=>toolDataset,getCapabilities:()=>health?.features??{},onKindChange:kind=>{toolFileRow.hidden=kind==='email'||Boolean(toolDataset);},onJob:toolJob,onError:message=>notify(message,true),
+  onReview:reviewed=>{toolCard.dataset.reviewed=String(reviewed);},onBuild:async(body,context)=>{showBuild();await toolBuild.start(body,context);}});
 const toolBuild=toolBuildView(api,{
   onBusy:value=>{busy=value;updateConnection();},
   onCreated:created=>{currentTask=created.taskId;taskLoad++;selectActivityTask(currentTask);},
-  onOpen:async id=>{toolBuild.dispose();$('workspace-view').removeAttribute('data-building');await run(async()=>{await loadTask(id);view('workspace');$('dashboard').querySelector('input')?.focus();$('dashboard').scrollIntoView({block:'start'});});},
+  onOpen:async id=>{await run(()=>openBuiltTool(id));},
   onSaved:refreshSavedCount,
-  onEdit:()=>{hideBuild();toolBuilder.resetReview();$('setup-workbench').hidden=false;$('workspace-heading').hidden=false;},
-  onShowSaved:()=>{view('saved');void run(renderSaved);}
+  onEdit:()=>{hideBuild();toolBuilder.resetReview();toolBuilder.hidden=false;toolFileRow.hidden=Boolean(toolDataset);},
+  onShowSaved:()=>{if(!holdActiveBuild())view('models');}
 });
-$('setup-workbench').before(toolBuild.element);
-function showBuild(){
-  $('workspace-view').dataset.building='true';$('setup-workbench').hidden=true;$('workspace-heading').hidden=true;$('dashboard').hidden=true;$('job-panel').hidden=true;$('edit-setup').hidden=true;$('notice').hidden=true;
+// A sales model needs typed columns; a chat's text-only import (or a file no
+// longer at hand) asks for the CSV once more, read on this Mac.
+const toolFile=el('input',{type:'file',accept:'.csv,text/csv','aria-label':'Sales CSV for this model'});
+const toolFileStatus=el('span',{role:'status'});
+const toolFileRow=el('div',{class:'chat-tool-file',hidden:true},
+  el('label',{class:'file-choice'},'Choose the sales CSV',toolFile),toolFileStatus);
+toolFile.addEventListener('change',()=>void run(async()=>{
+  const picked=toolFile.files?.[0];if(!picked)return;
+  if(!/\.csv$/i.test(picked.name)){toolFileStatus.textContent='Choose a .csv file.';return;}
+  toolFileStatus.textContent='Reading the CSV on this Mac…';toolFile.disabled=true;
+  try{toolDataset=await api.upload(picked);toolBuilder.refreshDataset();toolFileStatus.textContent=toolDataset.name+' · ready';}
+  catch(error){toolFileStatus.textContent=error.message;}
+  finally{toolFile.disabled=false;}
+}));
+const toolCard=el('section',{class:'chat-tool-card','aria-labelledby':'tool-card-title'},
+  el('h2',{id:'tool-card-title'},'Make this a reusable model'),
+  el('p',{class:'chat-tool-note'},'Builds a model you can run on every new export. Review the setup before anything is downloaded or trained.'),
+  toolBuild.element,toolFileRow,toolBuilder);
+const typedColumns=source=>Array.isArray(source?.columns)&&!source.columns.every(column=>column.type==='VARCHAR');
+function toolCardFor(source,request){
+  if(toolBuild.active&&busy){toolBuild.focus();return null;}
+  hideBuild();toolBuilder.hidden=false;toolBuilder.resetReview();
+  toolDataset=typedColumns(source)?source:null;
+  toolFile.value='';toolFileStatus.textContent='';toolFileRow.hidden=Boolean(toolDataset)||request==='Work email replies';
+  toolBuilder.refreshDataset();toolBuilder.refreshCapabilities();toolBuilder.prefill({request});
+  return toolCard;
 }
-function hideBuild(){toolBuild.dispose();$('workspace-view').removeAttribute('data-building');}
+function showBuild(){toolBuilder.hidden=true;toolFileRow.hidden=true;hideNotice();}
+function hideBuild(){toolBuild.dispose();}
+// A finished build opens the new model's page (or the saved tool when this
+// companion has no model records).
+async function openBuiltTool(id){
+  const state=await refreshSavedCount();
+  const model=(state.models||[]).find(item=>item?.open?.id===id||item?.sources?.includes?.('task:'+id));
+  if(lifecycle()&&model?.id){hideBuild();showModelPage(model.id);return;}
+  hideBuild();
+  await loadTask(id,true);
+  $('dashboard').querySelector('input')?.focus();$('dashboard').scrollIntoView({block:'start'});
+}
 const accounts = accountWorkspace(api, {
   authenticated: async status => {
     const adoptedChat = health?.accounts && !health.accounts.hasAccounts ? displayedChat : null;
     health.accounts = status;
     document.getElementById('protect-chats')?.remove();
+    // Creating an account or signing in from Settings finishes there.
+    settings.close({returnFocus:false});
     accounts.render(status); renderCompanionCompatibility(); updateConnection();
     view(hasConversations() ? 'conversation' : 'workspace');
     try {
@@ -67,53 +371,114 @@ const accounts = accountWorkspace(api, {
   },
   signedOut: () => { disconnect(true); window.location.reload(); },
 });
-$('account-view').append(accounts.element);
-$('account-link').addEventListener('click', () => view('account'));
-const views=['workspace','saved','activity','connection','trends','conversation','account'];
-function notify(message, error=false) { $('notice').textContent=message; $('notice').className=error?'error':''; $('notice').hidden=false; }
-function view(name) {
+function mountAccounts(target) {
+  accounts.setPlacement(target === $('settings-account') ? 'settings' : 'page');
+  if (accounts.element.parentElement !== target) target.append(accounts.element);
+}
+mountAccounts($('account-view'));
+const views=['workspace','activity','connection','report','conversation','account','models','saved-work','model'];
+const pageNames={workspace:'One-time tasks',activity:'Activity',report:'Report',conversation:'Conversation',account:'Account & storage',models:'Models','saved-work':'Saved work',model:'Model'};
+// #notice is a live region: it stays rendered and is-idle hides it visually.
+function notify(message, error=false) { $('notice').textContent=message; $('notice').className=error?'error':''; }
+function hideNotice() { $('notice').textContent=''; $('notice').className='is-idle'; }
+// Retired pages: CSV trends and Create a tool start a chat with a file;
+// Tools & tasks is now Other saved work on Models.
+const retired = {trends:'file', 'csv-trends':'file', workspace:'tool', 'create-tool':'tool', saved:'models', tools:'models'};
+function redirectRetired(name) {
+  const target = retired[name];
+  if (!target) return false;
+  if (target === 'models') { view('models'); return true; }
+  if (!api.connected) { view('connection'); return true; }
+  if (!hasConversations()) { newTool(); return true; }
+  startNewChat();
+  // No user gesture here: the composer shows "Attach a file with +" instead
+  // of opening the file picker.
+  if (target === 'file') conversation.startWithFile('Ask about your file, such as “monthly totals of hours”.', {pick:false});
+  else conversation.startWithFile('Describe the report you run every time, such as “weekly sales by product”.', {pick:false});
+  return true;
+}
+function view(name, {focus = true} = {}) {
+  if (name !== 'workspace' && redirectRetired(name)) return;
+  if (name === 'saved-work' && !api.connected) name = 'connection';
   if (api.needsSignIn && name !== 'connection') name = 'account';
+  if (name === 'account') { settings.close({returnFocus:false}); mountAccounts($('account-view')); }
+  if (name === 'saved-work') models.setFilter(null);
+  models.setWorkView(name === 'saved-work' ? $('saved-work-view') : null);
+  currentView = name;
   views.forEach(v=>$(v+'-view').hidden=v!==name);
   const showingTool = name === 'workspace' && !$('dashboard').hidden && $('dashboard').querySelector('.saved-tool');
-  document.querySelectorAll('[data-view]').forEach(b=>{const active=b.dataset.view===(showingTool?'saved':name);b.classList.toggle('active',active);if(active)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');});
-  $('main').focus({preventScroll:true});
-  $('page-name').textContent=showingTool?'Saved tool':{workspace:'Create a tool',saved:'Your tools & tasks',activity:'Activity',connection:$('connection-heading').textContent,trends:'CSV trends',conversation:'Conversation',account:'Account & storage'}[name];
+  markCurrent();
+  layout.closeOverlay(); mac.close();
+  if (name === 'saved-work') {
+    const heading=$('saved-work-heading');
+    heading.scrollIntoView({block:'start'});
+    if(focus)heading.focus({preventScroll:true});
+  } else if (focus) $('main').focus({preventScroll:true});
+  $('page-name').textContent=showingTool?'Saved tool':name==='connection'?$('connection-heading').textContent:pageNames[name];
+  if (name === 'models') { models.setFilter(null); renderModels(); void loadModelList(); }
+}
+// aria-current marks the open view; the sidebar marks the open chat or model.
+function markCurrent() {
+  const showingTool = currentView === 'workspace' && !$('dashboard').hidden && $('dashboard').querySelector('.saved-tool');
+  const toolKey = showingTool && currentTask ? 'tool:' + currentTask : null;
+  const active = showingTool ? null : currentView === 'model' ? 'models' : currentView;
+  document.querySelectorAll('[data-view]').forEach(b=>{const on=b.dataset.view===active;b.classList.toggle('active',on);if(on)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');});
+  sidebar.setCurrentModel(currentView === 'model' && shownModelId ? 'model:' + shownModelId : toolKey);
 }
 function updateConnection() {
-  $('account-link').hidden = !api.connected || !health?.accounts;
-  $('account-link').textContent = health?.accounts?.account?.name || (api.needsSignIn ? 'Sign in' : 'Account & storage');
-  $('account-link').setAttribute('aria-label', 'Account and model storage');
-  $('connection-badge').textContent=api.connected?'On this Mac':'Connect your Mac';
-  $('connection-link').classList.toggle('connected',api.connected);
-  $('connection-link').setAttribute('aria-label',api.connected?'Connection settings for this Mac':'Connect your Mac');
+  const accountName = api.connected ? health?.accounts?.account?.name : null;
+  const accountLabel = accountName || (api.connected && api.needsSignIn ? 'Sign in' : 'Settings');
+  if ($('account-link').textContent !== accountLabel) $('account-link').textContent = accountLabel;
+  $('account-link').dataset.initial = accountName ? [...accountName.trim()][0]?.toLocaleUpperCase() || '' : '';
+  $('account-link').setAttribute('aria-label', accountName ? accountName + ' · Settings' : accountLabel === 'Sign in' ? 'Sign in to your local account' : 'Settings');
+  mac.update({connected:api.connected, machine:health?.machine?.chip || ''});
+  $('settings-tab-improvement').hidden = !improving();
+  $('settings-mac-connection').textContent = api.connected ? (api.sameOrigin ? 'Connected on this Mac' : 'Paired with your Mac') : 'Not connected';
+  $('settings-mac-machine').textContent = api.connected ? [health?.machine?.chip, Number.isFinite(health?.machine?.memoryGB) ? number(health.machine.memoryGB) + ' GB memory' : null].filter(Boolean).join(' · ') || 'Not reported' : 'Not connected';
+  $('settings-connect').hidden = api.connected;
+  // Readiness as the companion reports it, with its own error when not ready.
+  const runtimes = health?.runtimes || {};
+  $('settings-mac-engine').textContent = !api.connected ? 'Not connected' : runtimes.terse?.ready ? 'Ready' : runtimes.terse?.error || 'Not reported';
+  $('settings-mac-model').textContent = !api.connected ? 'Not connected' : health?.chatSetup
+    ? 'Not downloaded yet · ' + (Number.isFinite(health.chatSetup.downloadGB) ? health.chatSetup.downloadGB.toFixed(2) + ' GB, asked before downloading' : 'asked before downloading')
+    : 'Nothing to download now';
+  dataSettings.update({connected: api.connected, sameOrigin: api.sameOrigin, signedIn: Boolean(health?.accounts?.account), accounts: Boolean(health?.accounts), relayEnabled: runtimes.relay?.enabled === true});
+  $('connection-detail').classList.toggle('is-idle', !api.connected || !$('connection-detail').textContent);
+  renderAccountSettings();
   $('csv').disabled=!api.connected || busy;
   $('create-button').textContent=api.connected?(selection&&selectionKey===requestKey()?'Run task →':'Review setup →'):'Connect your Mac ↗';
   $('create-button').disabled=busy;
   $('disconnect').disabled=!api.connected;
   $('retry-connection').disabled=!api.connected;
-  const offerDownload=!api.connected && !api.sameOrigin;
+  // The pairing token is kept in memory only (never in storage), so a reload
+  // disconnects. A non-secret session flag says this tab was paired, so the
+  // connect page explains reconnecting instead of offering the download.
+  const reconnecting=!api.connected && wasPaired();
+  const offerDownload=!api.connected && !api.sameOrigin && !reconnecting;
   $('mac-download').hidden=!offerDownload;
-  $('connection-heading').textContent=offerDownload?'Get Local Lab for Mac':'Connection to your Mac';
+  $('reconnect-note').hidden=!reconnecting;
+  $('connect-local-note').hidden=api.connected || !api.sameOrigin || reconnecting;
+  $('connection-heading').textContent=reconnecting?'Reconnect to your Mac':offerDownload?'Get Local Lab for Mac':api.connected?'Connected to your Mac':'Connect to Local Lab on this Mac';
   $('pair-options').hidden=api.connected;
-  if(!api.connected)$('pair-options').open=api.sameOrigin;
+  if(!api.connected){
+    $('pair-options').open=api.sameOrigin||reconnecting;
+    if(reconnecting)$('manual-pair').open=true;
+  }
   $('connection-actions').hidden=!api.connected;
   $('pair-form').hidden=api.connected;
-  $('rail-device').hidden=!api.connected;
-  $('rail-device').textContent=health?.machine?.chip || '';
   $('readiness').hidden=true;
 }
 function renderCompanionCompatibility(){
   conversation.refreshCapabilities();
-  $('conversation-nav').hidden=!api.connected || !hasConversations();
-  $('trends-nav').hidden=!api.connected||health?.features?.csvTrends!==true;trends.setConnected(api.connected&&health?.features?.csvTrends===true);
-  const legacy=api.connected&&health?.features?.reusableTools!==true;
-  $('tool-builder-slot').hidden=legacy;toolBuilder.refreshCapabilities();
-  const quick=document.querySelector('.quick-task');if(legacy)quick.open=true;
-  $('workspace-heading').querySelector('h1').textContent=legacy?'One-time tasks':'Create a tool';
+  trends.setConnected(api.connected&&health?.features?.csvTrends===true);
+  toolBuilder.refreshCapabilities();
+  // The workspace now holds one-time tasks (companions without chats) and
+  // saved results; reusable models are made from a chat.
+  const legacy=api.connected&&!hasConversations();
+  document.querySelector('.quick-task').open=true;
   const note = $('workspace-heading').querySelector('.heading-note');
   note.hidden = !legacy; note.textContent = legacy ? 'This companion supports one-time tasks.' : '';
-  document.querySelector('.file-zone label').textContent=legacy?'Source file':'Sales CSV';
-  document.querySelector('.file-zone p').textContent=legacy?'CSV or document · On this Mac':'Local file · Used for reporting';
+  $('edit-setup').textContent = legacy || !api.connected ? '← New task' : '← New chat';
 }
 async function pair(token) {
   if(pairing)return;
@@ -125,24 +490,28 @@ async function pair(token) {
   const restored=await restoreAccount(api);
   if(restored)health.accounts={hasAccounts:true,account:restored.account};
   if(generation!==epoch)return;
+  rememberPaired(true);
   $('pair-token').value='';
   accounts.render(health.accounts);
   renderCompanionCompatibility();updateConnection(); renderRuntime();
-  $('connection-detail').textContent='Connected directly to your Mac. Your files are processed by the local companion.';
-  $('notice').hidden=true;view(hasConversations()?'conversation':'workspace');
+  $('connection-detail').textContent='Connected directly to your Mac. Your files are processed by the local companion.';$('connection-detail').classList.remove('is-idle');
+  hideNotice();
+  const deepLink=(globalThis.location?.hash||'').replace(/^#\/?/,'');
+  if(!retired[deepLink]||!redirectRetired(deepLink))view(hasConversations()?'conversation':'workspace');
   if(health.accounts?.account){const saved=await api.get('/api/accounts/last-chat');if(saved.chatId)await openSavedTask(saved.chatId);}
   } finally {pairing=false;submit.disabled=false;}
 }
 function disconnect(force = false) {
   if(force !== true && holdActiveBuild())return;
+  settings.close({returnFocus:false});
   accounts.render(null);
-  hideBuild();toolBuilder.resetReview();
+  hideBuild();toolBuilder.resetReview();toolBuilder.hidden=false;toolDataset=null;
   selection=null;selectionKey='';
   epoch++;displayedChat=null;conversation.reset();api.disconnect();clearTimeout(timer);health=null;dataset=null;currentTask=null;activeJob=null;busy=false;
-  $('csv').value='';$('pair-token').value='';$('task').value='';$('saved-count').textContent='0';
+  $('csv').value='';$('pair-token').value='';$('task').value='';
   for(const id of ['profile','runtime-panel','job-panel','dashboard']) {$(id).hidden=true;$(id).replaceChildren();}
   $('setup-workbench').hidden=false;$('workspace-heading').hidden=false;$('edit-setup').hidden=true;
-  $('saved-list').replaceChildren();$('activity-list')?.replaceChildren();renderCompanionCompatibility();updateConnection();
+  $('report-view').replaceChildren();$('activity-list')?.replaceChildren();latestState=null;modelList=null;modelSignature='';modelListError='';shownModelId=null;mac.update({connected:false,state:{}});mac.setReminder(null);renderCompanionCompatibility();updateConnection();renderModels();
   $('connection-detail').textContent='Disconnected. Token and private results cleared from this page.';
   view('connection');
   notify('Disconnected. Running local jobs continue; reconnect to inspect or cancel them.');
@@ -155,7 +524,7 @@ function renderRuntime() {
   if(!selection){panel.replaceChildren();return;}
   const rec=selection.selected;
   const installed=rec&&health?.models?.some(m=>m.id===rec.id&&m.digest?.replace(/^sha256:/,'')===rec.digest);
-  panel.replaceChildren(el('div',{class:'runtime-row'},el('h2',{},rec?.id||'No compatible model'),rec?el('button',{type:'button',class:'secondary',disabled:busy||installed||!selection.runtime.ready||!selection.approval,onClick:()=>run(install)},installed?'Ready':selection.runtime.ready?`Download · ${number(rec.downloadRequiredGB)} GB`:'Runtime setup required'):null));
+  panel.replaceChildren(el('div',{class:'runtime-row'},el('h2',{},rec?.id||'No compatible model'),rec?el('button',{type:'button',class:'secondary',disabled:busy||installed||!selection.runtime.ready||!selection.approval,onClick:()=>run(install)},installed?'Ready':selection.runtime.ready?`Download · ${number(rec.downloadRequiredGB)} GB`:'Local engine setup required'):null));
   if(rec && !installed)panel.append(el('p',{},selection.approval
     ? 'Approve up to '+selection.approval.byteLimit.toLocaleString()+' model bytes across attempts. SHA-256 '+selection.approval.digest
     : 'Update your local companion to approve this download.'));
@@ -167,7 +536,7 @@ function renderRuntime() {
 }
 async function recommend() {
   const key=requestKey(),generation=epoch;busy=true;updateConnection();notify('Checking your Mac and compatible models…');
-  try {const result=await api.post('/api/models/recommend',{request:$('task').value.trim(),...(dataset?{inputKind:dataset.kind==='document'?'document':'csv'}:{}),preferences:preferences()});if(generation!==epoch||key!==requestKey())return;selection=result;selectionKey=key;renderRuntime();$('notice').hidden=true;}
+  try {const result=await api.post('/api/models/recommend',{request:$('task').value.trim(),...(dataset?{inputKind:dataset.kind==='document'?'document':'csv'}:{}),preferences:preferences()});if(generation!==epoch||key!==requestKey())return;selection=result;selectionKey=key;renderRuntime();hideNotice();}
   finally{if(generation===epoch){busy=false;updateConnection();renderRuntime();}}
 }
 async function install() {
@@ -211,7 +580,7 @@ async function importCSV() {
   toolBuilder.refreshDataset();renderRuntime();updateConnection();
   if(file.size===0){$('csv').value='';throw new Error('The selected file is empty.');}
   const generation=epoch;busy=true;updateConnection();notify(`Importing ${file.name}…`);
-  try {if(/\.(jpe?g|png)$/i.test(file.name))throw Error('Choose a CSV or document for this task.');const result=await api.upload(file);if(generation!==epoch)return;dataset=result;toolBuilder.refreshDataset();if(dataset.kind==='document'){$('profile').hidden=false;$('profile').replaceChildren(el('h3',{},dataset.name));}else renderProfile();$('notice').hidden=true;}
+  try {if(/\.(jpe?g|png)$/i.test(file.name))throw Error('Choose a CSV or document for this task.');const result=await api.upload(file);if(generation!==epoch)return;dataset=result;toolBuilder.refreshDataset();if(dataset.kind==='document'){$('profile').hidden=false;$('profile').replaceChildren(el('h3',{},dataset.name));}else renderProfile();hideNotice();}
   finally{if(generation===epoch){busy=false;updateConnection();}}
 }
 async function createTask(event) {
@@ -267,7 +636,7 @@ async function watchJob(id,taskId=currentTask) {
             health = refreshed; renderRuntime(); updateConnection();
           }
           if(generation!==epoch)return;
-          $('notice').hidden=true;panel.hidden=true;
+          hideNotice();panel.hidden=true;
           if(job.kind==='tool-run'&&!$('workspace-view').hidden) {
             const target=$('dashboard').querySelector('.reply-result h2');
             if(target){target.setAttribute('tabindex','-1');target.focus();}
@@ -282,13 +651,28 @@ async function loadTask(id, openWorkspace=false) {
   if(holdActiveBuild())return;
   const generation=epoch, load=++taskLoad;const task=await api.get(`/api/tasks/${encodeURIComponent(id)}`);if(generation!==epoch||load!==taskLoad)return;
   if(task.kind==='conversation'){currentTask=task.id;selectActivityTask(task.id);conversation.open(task);view('conversation');return;}
-  if(task.kind==='trend'){await trends.open(task);if(generation===epoch&&load===taskLoad)view('trends');return;}
+  if(task.kind==='trend'){
+    await trends.open(task);if(generation!==epoch||load!==taskLoad)return;
+    view('conversation');conversation.showFlow({request:task.request||'',title:task.trendResult?.definition?.metricLabel||task.request||'Monthly report',
+      attachment:task.trendResult?.datasetName?{name:task.trendResult.datasetName}:null,card:trends.element,kind:'monthly'});
+    currentTask=task.id;selectActivityTask(task.id);
+    return;
+  }
+  if(task.kind==='tool'&&!task.toolResult){
+    const state=await api.get('/api/state');if(generation!==epoch||load!==taskLoad)return;
+    const job=savedToolBuildJob(task,state);
+    if(!job){notify('No saved creation job was found. Your existing tools are unchanged.',true);return;}
+    const card=toolCardFor(null,task.request||'');if(!card)return;
+    view('conversation');conversation.showFlow({request:task.request||'',title:task.request||'Reusable model',card,kind:'tool'});
+    currentTask=task.id;selectActivityTask(currentTask);
+    showBuild();const setup=savedBuildSetup(task);toolBuild.resume(job,setup.context,setup.body);
+    return;
+  }
   if(openWorkspace)view('workspace');
-  hideBuild();$('dashboard').replaceChildren();$('dashboard').hidden=true;
+  $('dashboard').replaceChildren();$('dashboard').hidden=true;
   currentTask=task.id;selectActivityTask(currentTask);
 
-  if(task.toolResult){$('dashboard').hidden=false;$('setup-workbench').hidden=true;$('workspace-heading').hidden=true;$('edit-setup').hidden=false;$('dashboard').replaceChildren(savedToolView(task.toolResult,task.toolRun,api,{onJob:toolJob,onError:message=>notify(message,true),preview:task.toolPreview,onRecreate:()=>{if(!busy){newTool();toolBuilder.chooseKind('email');}}}));return;}
-  if(task.kind==='tool'){const state=await api.get('/api/state');if(generation!==epoch||load!==taskLoad)return;const job=(state.jobs||[]).filter(j=>j.taskId===task.id&&j.kind==='tool-build').at(-1);if(job){showBuild();const setup=savedBuildSetup(task);toolBuild.resume(job,setup.context,setup.body);}else notify('No saved creation job was found. Your existing tools are unchanged.',true);return;}
+  if(task.toolResult){$('dashboard').hidden=false;$('setup-workbench').hidden=true;$('workspace-heading').hidden=true;$('edit-setup').hidden=false;$('dashboard').replaceChildren(savedToolView(task.toolResult,task.toolRun,api,{onJob:toolJob,onError:message=>notify(message,true),preview:task.toolPreview,onRecreate:()=>{if(!busy)recreateEmailTool();}}));return;}
   const storedResult = task.visionResult ?? task.pileResult ?? task.pileEstimate;
   if (storedResult) {
     const panel = $('dashboard');
@@ -299,7 +683,7 @@ async function loadTask(id, openWorkspace=false) {
   }
   if(task.textResult){renderDocument({...task,documentResult:{...task.textResult,name:'Answer',parts:[],model:task.model}});return;}
   if(task.documentResult){renderDocument(task);return;}
-  if(task.dashboard)renderDashboard(task.dashboard,'',task.fineTune,task.liveReport);else notify(task.error||`Saved task is ${task.status}.`);
+  if(task.dashboard)renderDashboard(task.dashboard,task.fineTune,task.liveReport);else notify(task.error||`Saved task is ${task.status}.`);
 }
 function renderDocument(task) {
   const panel=$('dashboard');panel.hidden=false;$('setup-workbench').hidden=true;$('workspace-heading').hidden=true;$('edit-setup').hidden=false;
@@ -312,56 +696,150 @@ function renderDocument(task) {
   form.addEventListener('submit',event=>{event.preventDefault();run(async()=>{const result=await api.post(`/api/tasks/${encodeURIComponent(task.id)}/followup`,{request:form.querySelector('input').value.trim()});currentTask=result.taskId;taskLoad++;selectActivityTask(currentTask);await watchJob(result.jobId);});});
   panel.append(form,el('details',{class:'source-note'},el('summary',{},'Source'),el('p',{},`${result.model?.id||result.model||task.model?.id} · ${result.synthesis?.status==='complete'?'Document synthesis complete':task.textResult?'Local answer':'Excerpt evidence'}${result.characters?' · '+result.characters+' characters':''}`)));
 }
-function renderDashboard(data,filterValue='',fineTune=null,liveReport=null) {
+function renderDashboard(data,fineTune=null,liveReport=null) {
   const focusResult=$('setup-workbench').contains(document.activeElement);
   $('setup-workbench').hidden=true;$('workspace-heading').hidden=true;$('edit-setup').hidden=false;
   const panel=$('dashboard');
-  panel.hidden=false;panel.replaceChildren();
   const tools=el('div',{class:'dashboard-tools'});
-  const filter=data.filters?.[0];
-  if(filter){const select=el('select',{id:'dashboard-filter','aria-label':`Filter by ${filter.column}`},el('option',{value:''},'All groups'),filter.values.map(v=>el('option',{value:v},v)));select.value=filterValue;
-    select.addEventListener('change',()=>run(async()=>{const value=select.value;const generation=epoch,load=taskLoad,id=currentTask;select.disabled=true;try {const updated=await api.post(`/api/tasks/${encodeURIComponent(id)}/dashboard`,{filter:value?{column:filter.column,value}:null});if(generation!==epoch||load!==taskLoad||id!==currentTask)return;renderDashboard(updated,value,fineTune,liveReport);}finally{if(generation===epoch&&load===taskLoad&&id===currentTask)select.disabled=false;}}));tools.append(el('label',{for:'dashboard-filter'},filter.column),select);}
-  const source=data.source||{};
-  const measure=typeof source.measure==='string'?source.measure:source.measure?`${{sum:'Sum of',mean:'Average of',count:'Count of rows',product_sum:'Sum of'}[source.measure.operation]||source.measure.operation} ${source.measure.operation==='count'?'':source.measure.column||''}${source.measure.column2?' × '+source.measure.column2:''}`:'Measure not reported';
-  const rowsUsed=source.filteredRows??source.rows;
-  panel.append(el('div',{class:'dashboard-heading'},el('div',{},el('h2',{id:'dashboard-title',tabindex:'-1'},'Understand your data'),el('p',{class:'dashboard-summary'},[measure.trim(),Number.isFinite(rowsUsed)?`${number(rowsUsed)}${Number.isFinite(source.rows)&&source.rows!==rowsUsed?' of '+number(source.rows):''} entries`:null,filterValue?`${filter.column}: ${filterValue}`:null].filter(Boolean).join(' · '))),tools));
-  if(focusResult)$('dashboard-title').focus({preventScroll:true});
-  panel.append(el('div',{class:'kpis'},(data.kpis||[]).map((k,i)=>el('div',{class:i===0?'kpi kpi--lead':'kpi'},el('small',{},k.label==='Included rows'?'Entries analyzed':k.label),el('strong',{},number(k.value))))));
-  panel.append(statisticalInsightsView(data));
-  panel.append(el('div',{class:'charts'},(data.charts||[]).map(chartView)));
-  if(fineTune)panel.append(el('details',{class:'workflow-disclosure','data-workflow':'training-results'},el('summary',{},'Reporting model · measured tuning'),tuningResultView(fineTune)));
-  panel.append(el('details',{class:'source-note'},el('summary',{},'Source and measure'),el('p',{},`${number(source.filteredRows??source.rows)} of ${number(source.rows)} rows · ${measure} · Negative values: ${source.negativePolicy||'as supplied'}. Model: ${data.model?.id||'not reported'} · Configuration: ${data.configuration||'not reported'}.`)));
+  const summary=el('p',{class:'dashboard-summary'});
+  const status=el('p',{class:'sr-only','role':'status','aria-live':'polite','aria-atomic':'true'});
+  const title=el('h2',{id:'dashboard-title',tabindex:'-1'},'Understand your data');
+  const results=el('div',{class:'dashboard-results'});
+  const heading=el('div',{class:'dashboard-heading'},el('div',{},title,summary),tools);
+  panel.hidden=false;
   const followup=el('form',{class:'followup'},el('label',{class:'sr-only',for:'followup'},'Ask a follow-up'),el('input',{id:'followup',required:true,maxlength:2000,placeholder:'What else would you like to understand?'}),el('button',{class:'primary',type:'submit',disabled:busy},'Ask'));
-  followup.addEventListener('submit',event=>{event.preventDefault();run(async()=>{const result=await api.post(`/api/tasks/${encodeURIComponent(currentTask)}/followup`,{request:$('followup').value.trim()});currentTask=result.taskId;taskLoad++;selectActivityTask(currentTask);await watchJob(result.jobId);});});panel.append(followup);
+  followup.addEventListener('submit',event=>{event.preventDefault();run(async()=>{const result=await api.post('/api/tasks/'+encodeURIComponent(currentTask)+'/followup',{request:followup.querySelector('input').value.trim()});currentTask=result.taskId;taskLoad++;selectActivityTask(currentTask);await watchJob(result.jobId);});});
+  panel.replaceChildren(heading,status,results,followup);
   if (liveReport) panel.append(el('details', {class:'source-note'},
     el('summary', {}, 'Saved reporting result'), el('pre', {}, JSON.stringify(liveReport, null, 2))));
+  const filter=data.filters?.[0];
+  let applied='', sequence=0;
+  if (filter) {
+    const select=el('select',{id:'dashboard-filter','aria-label':`Filter by ${filter.column}`},
+      el('option',{value:''},'All groups'),filter.values.map(value=>el('option',{value},value)));
+    tools.append(el('label',{for:select.id},filter.column),select);
+    select.addEventListener('change',async()=>{
+      const value=select.value, generation=epoch, load=taskLoad, id=currentTask, request=++sequence;
+      const current=()=>request===sequence && generation===epoch && load===taskLoad && id===currentTask &&
+        currentView==='workspace' && panel.contains(select);
+      try {
+        const updated=await api.post(`/api/tasks/${encodeURIComponent(id)}/dashboard`,{filter:value?{column:filter.column,value}:null});
+        if(!current())return;
+        applied=value;
+        const {lead, rowsUsed}=renderResults(updated);
+        const leadLabel=lead?.label==='Included rows'?'Entries analyzed':lead?.label;
+        status.textContent=[`Dashboard updated for ${value || 'all groups'}.`,
+          lead ? `${leadLabel}: ${dashboardNumber(lead.value)}.` : Number.isFinite(rowsUsed) ? `${number(rowsUsed)} entries.` : ''].filter(Boolean).join(' ');
+      } catch(error) {
+        if(!current())return;
+        select.value=applied;
+        notify(error.message,true);
+      }
+    });
+  }
+  renderResults(data);
+  if(focusResult)title.focus({preventScroll:true});
+  function renderResults(data) {
+    const source=data.source||{};
+    const measure=typeof source.measure==='string'?source.measure:source.measure?`${{sum:'Sum of',mean:'Average of',count:'Count of rows',product_sum:'Sum of'}[source.measure.operation]||source.measure.operation} ${source.measure.operation==='count'?'':source.measure.column||''}${source.measure.column2?' × '+source.measure.column2:''}`:'Measure not reported';
+    const rowsUsed=source.filteredRows??source.rows;
+    summary.textContent=[measure.trim(),Number.isFinite(rowsUsed)?`${number(rowsUsed)}${Number.isFinite(source.rows)&&source.rows!==rowsUsed?' of '+number(source.rows):''} entries`:null,applied?`${filter.column}: ${applied}`:null].filter(Boolean).join(' · ');
+    results.replaceChildren();
+    results.append(el('div',{class:'kpis'},(data.kpis||[]).map((k,i)=>el('div',{class:i===0?'kpi kpi--lead':'kpi'},el('small',{},k.label==='Included rows'?'Entries analyzed':k.label),el('strong',{},dashboardNumber(k.value))))));
+    results.append(statisticalInsightsView(data));
+    results.append(el('div',{class:'charts'},(data.charts||[]).map(chartView)));
+    if(fineTune)results.append(el('details',{class:'workflow-disclosure','data-workflow':'training-results'},el('summary',{},'Reporting model · measured tuning'),tuningResultView(fineTune)));
+    results.append(el('details',{class:'source-note'},el('summary',{},'Source and measure'),el('p',{},`${number(source.filteredRows??source.rows)} of ${number(source.rows)} rows · ${measure} · Negative values: ${source.negativePolicy||'as supplied'}. Model: ${data.model?.id||'not reported'} · Configuration: ${data.configuration||'not reported'}.`)));
+    return {lead:data.kpis?.[0],rowsUsed};
+  }
 }
 function updateSaved(state) {
-  $('saved-count').textContent=String((state.tasks?.length||0)+(state.trendTools?.length||0));
-  recentWork.update({...state, tasks:(state.tasks || []).filter(task=>task.kind !== 'conversation')});
+  const workChanged = !latestState || workSignature(latestState) !== workSignature(state);
+  latestState = state; if (workChanged) renderModels(); mac.update({connected:api.connected, machine:health?.machine?.chip || '', state});
+  // Sizes and the unsaved reminder come from GET /api/models; reload it when the models change.
+  const signature = Array.isArray(state.models) ? JSON.stringify(state.models.map(model => [model.id, model.status, model.chatIds?.length, model.idle])) : '';
+  if (signature !== modelSignature) { modelSignature = signature; if (signature) void loadModelList(); }
+  $('settings-mac-queue').textContent = api.connected ? (mac.summary().label || 'Nothing running') : 'Not connected';
+  syncImprovementNotice();
+  reloadHealthAfterSetup(state); syncWelcome();
 }
+// "This model improved · v3 · What changed" in the open chat of a model whose
+// newer version took over (state.models[].improvement.notice).
+let noticeKey = '';
+function syncImprovementNotice() {
+  const chatId = conversation.current();
+  const model = supports('modelImprovement') && chatId ? (latestState?.models || []).find(item => item?.chatIds?.includes(chatId) && item.improvement?.notice) : null;
+  const key = model ? model.id + ':' + model.improvement.notice.number + ':' + chatId : '';
+  if (key === noticeKey) return;
+  noticeKey = key;
+  conversation.setImprovementNotice(model ? improvementNotice(api, model, {onOpenModel: item => showModelPage(item.id), onDone: () => { void refreshSavedCount(); }}) : null);
+}
+// "You've asked for email replies 4 times. Make a model for this?" on the landing.
+const answeredSuggestions = new Set();
+function showSuggestion(state) {
+  const found = supports('memory') && supports('modelLifecycle') ? modelSuggestion(state) : null;
+  const waiting = found && !answeredSuggestions.has(found.key) ? found : null;
+  // One banner at a time: Protect your chats wins while there is no account.
+  const banner = landingBanner({ hasAccount: Boolean(health?.accounts?.hasAccounts), protect: Boolean(document.getElementById('protect-chats')), suggestion: waiting });
+  const suggestion = banner === 'suggestion' ? waiting : null;
+  const shown = conversation.banners.querySelector('.model-suggestion');
+  if (shown && shown.dataset.key === suggestion?.key) return;
+  shown?.remove();
+  const card = suggestionCard(api, suggestion, {
+    onMade: made => { answeredSuggestions.add(suggestion.key); notify(made.name + ' is now a model. It is in Models, ready for new chats.'); modelsChanged(); },
+    onDismissed: () => answeredSuggestions.add(suggestion.key)});
+  if (card) conversation.banners.append(card);
+}
+const PROTECT_DISMISSED='local-lab-protect-dismissed';
+let protectDismissedInMemory=false;
+function protectDismissed(){try{return globalThis.sessionStorage?.getItem(PROTECT_DISMISSED)==='1'||protectDismissedInMemory;}catch{return protectDismissedInMemory;}}
+function rememberProtectDismissed(){protectDismissedInMemory=true;try{globalThis.sessionStorage?.setItem(PROTECT_DISMISSED,'1');}catch{/* memory only */}}
 observeLocalActivity(event => {
   if (event.type === 'account-locked') { disconnect(true); window.location.reload(); return; }
   if (event.type === 'state') {
+    polls.succeeded(); setReachable(true); showPollError('');
     conversation.observe(event.state);updateSaved(event.state);
     const hasReply = event.state.tasks?.some(task => task.kind === 'conversation' && task.turns?.some(turn => turn.answer));
-    if(health?.accounts && !health.accounts.hasAccounts && hasReply && !document.getElementById('protect-chats')) {
-      const prompt=el('div',{id:'protect-chats'},el('p',{},'Protect your saved chats with a local account.'));
-      prompt.append(el('button',{type:'button',onClick:()=>view('account')},'Protect my chats'),el('button',{type:'button',onClick:()=>{prompt.hidden=true;}},'Later'));
-      conversation.element.append(prompt);
+    if(health?.accounts && !health.accounts.hasAccounts && hasReply && !document.getElementById('protect-chats') && !protectDismissed()) {
+      // A slim, dismissible banner on the new-chat landing (the conversation
+      // hides its banners once a chat is open). Dismissal lasts for this session.
+      const prompt=el('div',{id:'protect-chats',class:'chat-banner',role:'region','aria-label':'Protect your chats'},el('p',{},'Protect your chats with a local account.'));
+      prompt.append(el('button',{type:'button',class:'text-button',onClick:()=>openSettings('account')},'Protect my chats'),
+        el('button',{type:'button',class:'icon-button','aria-label':'Dismiss',title:'Not now',onClick:()=>{rememberProtectDismissed();prompt.remove();showSuggestion(latestState||{});conversation.element.querySelector('[aria-label="Your question"]')?.focus();}},
+          el('span',{'aria-hidden':'true'},'×')));
+      conversation.banners.append(prompt);
     }
+    showSuggestion(event.state);
   }
-  if (event.type === 'disconnected') { displayedChat = null; updateSaved({}); }
+  if (event.type === 'error') {
+    // Offline only after two polls in a row got no answer; an HTTP error from
+    // the companion is shown as an error and Send stays available.
+    const verdict = polls.failed(event);
+    if (verdict.offline) { showPollError(''); setReachable(false, event.error); }
+    else if (!event.network) { setReachable(true); showPollError(verdict.error); }
+  }
+  if (event.type === 'disconnected') { displayedChat = null; polls.succeeded(); setReachable(true); showPollError(''); updateSaved({}); }
 });
 async function refreshSavedCount(){const generation=epoch;const state=await api.get('/api/state');if(generation===epoch)updateSaved(state);return state;}
+// Run on a new file: on the model page when it is open, otherwise as a chat card.
 function useTrendTool(tool) {
   if (holdActiveBuild()) return;
   trends.openTool(tool);
-  view('trends');
+  if (currentView === 'model') { modelView.showRun(trends.element); return; }
+  view('conversation');
+  conversation.showFlow({request:'Run ' + tool.title + ' on a new file', title:tool.title, card:trends.element, kind:'monthly'});
+}
+function recreateEmailTool() {
+  if (holdActiveBuild()) return;
+  const card = toolCardFor(null, 'Work email replies');
+  if (!card) return;
+  toolBuilder.chooseKind('email');
+  view('conversation'); conversation.showFlow({request:'Make a reusable email reply model', title:'Email replies', card, kind:'tool'});
 }
 async function openSavedTask(id) {
   const generation=epoch, load=taskLoad+1;
   await loadTask(id,true);
+  markCurrent();
   if (load!==taskLoad || currentTask!==id || generation!==epoch || $('workspace-view').hidden) return;
   if (toolBuild.active) { toolBuild.focus(); return; }
   const heading=$('dashboard-title');
@@ -369,65 +847,83 @@ async function openSavedTask(id) {
   heading?.focus({preventScroll:true});
   $('dashboard').scrollIntoView({block:'start'});
 }
-async function renderSaved() {
-  const panel=$('saved-list');panel.replaceChildren(el('p',{class:'empty'},api.connected?'Loading saved tasks…':'Connect your Mac'));
-  if(!api.connected){panel.append(el('button',{class:'secondary',onClick:()=>view('connection')},'Connect'));return;}const generation=epoch, state=await refreshSavedCount();if(generation!==epoch||!api.connected)return;panel.replaceChildren();
-  const tools = el('section', {class:'saved-group'}, el('h2', {}, 'Reusable tools'));
-  const tasks = el('section', {class:'saved-group'}, el('h2', {}, 'Tasks'));
-  const activeConversations = new Map((state.jobs || [])
-    .filter(j => j.kind === 'conversation-turn' && ['queued','running'].includes(j.status))
-    .map(j => [j.taskId, j.status]));
-  function row(title, detail, action, open, icon, primary=false) {
-    return el('div', {class:'task-row'},
-      el('span', {class:'task-icon', 'data-kind':icon, 'aria-hidden':'true'}),
-      el('div', {}, el('h3', {}, title), el('p', {}, detail)),
-      el('button', {type:'button', class:primary?'primary':'secondary', onClick:()=>run(open)}, action));
-  }
-  const statusLabel = status => ({ready:'Ready',running:'Running',queued:'Waiting',failed:'Failed',cancelled:'Stopped',interrupted:'Interrupted'})[status] || status;
-  for (const tool of state.trendTools || []) {
-    const range = tool.rangeMode === 'file' ? 'Dates from each CSV' : 'Saved date range';
-    tools.append(row(tool.title, 'CSV trends · ' + range, 'Use tool', () => useTrendTool(tool), 'trend', true));
-  }
-  for (const task of state.tasks || []) {
-    const tool = task.toolResult;
-    const kind = tool ? (tool.recipeKind === 'email' ? 'Email replies' : 'Sales reporting') :
-      (task.kind === 'trend' ? 'CSV trend' : task.kind === 'conversation' ? conversationTitle(task.recipeKind) :
-        task.dashboard ? 'Dashboard' : task.documentResult ? 'Document' : task.textResult ? 'Local answer' : 'Saved task');
-    const icon = tool ? (tool.recipeKind === 'email' ? 'email' : 'tool') : task.kind === 'trend' ? 'trend' :
-      task.kind === 'conversation' ? 'chat' : task.dashboard ? 'dashboard' : 'document';
-    const group = tool ? tools : tasks;
-    group.append(row(task.request || (task.kind === 'conversation' ? 'New ' + kind.toLowerCase() : task.id), kind + ' · ' + statusLabel(activeConversations.get(task.id) || task.status),
-      tool ? 'Use tool' : 'Open', () => openSavedTask(task.id), icon, Boolean(tool)));
-  }
-  if (tools.childElementCount > 1) panel.append(tools);
-  if (tasks.childElementCount > 1) panel.append(tasks);
-  if (!panel.childElementCount) panel.append(el('p', {class:'empty'}, 'No saved tools or tasks'));
+// Other saved work on Models: one-off reports, dashboards, documents and
+// unfinished builds (what Tools & tasks used to list besides chats and models).
+const workSignature = state => JSON.stringify((state?.tasks || []).map(task => [task.id, task.status, task.kind, Boolean(task.toolResult)]));
+function otherWork() {
+  if (!api.connected) return [];
+  const statusLabel = status => ({ready:'Ready',running:'Running',queued:'Waiting',failed:'Failed',cancelled:'Stopped',interrupted:'Interrupted'})[status] || status || 'Saved';
+  return (latestState?.tasks || []).filter(task => task && task.kind !== 'conversation' && !task.toolResult).map(task => {
+    const kind = task.kind === 'trend' ? 'Monthly report' : task.kind === 'tool' ? 'Unfinished model' : task.dashboard ? 'Dashboard' :
+      task.documentResult ? 'Document' : task.textResult ? 'Local answer' : 'Saved task';
+    const icon = task.kind === 'trend' ? 'trend' : task.kind === 'tool' ? 'tool' : task.dashboard ? 'dashboard' : 'document';
+    const detail = task.status === 'ready' ? kind : kind + ' · ' + statusLabel(task.status);
+    return {id: task.id, title: task.request || task.trendResult?.definition?.metricLabel || kind, detail, kind, icon};
+  });
 }
-document.querySelectorAll('[data-view]').forEach(button=>button.addEventListener('click',()=>{if(button.dataset.view==='workspace'){newTool();return;}view(button.dataset.view);run(async()=>{if(button.dataset.view==='saved')await renderSaved();});}));
-$('connection-link').addEventListener('click',()=>view('connection'));
+$('monitor-panel').addEventListener('review-failed-job',event=>{
+  if(!api.connected || api.needsSignIn || currentView!=='activity' || holdActiveBuild())return;
+  const job=latestState?.jobs?.find(job=>job.id===event.detail);
+  const recovery=failedJobRecovery(job,latestState);
+  if(!recovery)return;
+  if(recovery.taskId)void run(()=>openSavedTask(recovery.taskId));
+  else openSettings('mac',document.activeElement);
+});
+document.querySelectorAll('[data-view]').forEach(button=>button.addEventListener('click',()=>{
+  $('more-menu').open=false;
+  // One-time task: the CSV dashboard, text and document tasks that are not chats.
+  if(button.dataset.view==='workspace'){newTool();return;}
+  if(button.dataset.view==='saved-work' && holdActiveBuild())return;
+  view(button.dataset.view);
+}));
+// While a model is being made, its chat card stays open until it finishes or stops.
 function holdActiveBuild(){
   if(!toolBuild.active||!busy)return false;
-  view('workspace');toolBuild.focus();notify('Wait for creation to finish, or choose Stop and wait for confirmation before opening another task.');return true;
+  if(currentView!=='conversation')view('conversation');
+  toolBuild.focus();notify('Wait for creation to finish, or choose Stop and wait for confirmation before opening another task.');return true;
 }
 document.querySelector('.brand').addEventListener('click',event=>{if(holdActiveBuild())event.preventDefault();});
 function newTool() {
   if(holdActiveBuild())return;
   if(busy){notify('Wait for the current task, or stop it in Activity.');return;}
-  hideBuild();toolBuilder.resetReview();taskLoad++;currentTask=null;selectActivityTask(null);
+  taskLoad++;currentTask=null;selectActivityTask(null);
   $('dashboard').replaceChildren();$('dashboard').hidden=true;$('setup-workbench').hidden=false;$('workspace-heading').hidden=false;$('edit-setup').hidden=true;
   view('workspace');
-  ($('tool-builder-slot').hidden?$('task'):$('tool-builder-slot').querySelector('input')).focus();
+  $('task').focus();
 }
-$('edit-setup').addEventListener('click',newTool);
+$('edit-setup').addEventListener('click',()=>startNewChat());
+$('account-link').addEventListener('click',()=>openSettings(api.connected && health?.accounts ? 'account' : 'general'));
+$('settings-connect').addEventListener('click',()=>{settings.close({returnFocus:false});view('connection');});
+$('settings-open-chat-settings').addEventListener('click',()=>{
+  settings.close({returnFocus:false});
+  if(!api.connected){view('connection');return;}
+  view('conversation');
+  if(!conversation.openChatSettings())notify('Open a saved chat to change its writing style and model memory.');
+});
+for(const input of document.querySelectorAll('input[name=appearance]')){
+  input.checked=input.value===readAppearance();
+  input.addEventListener('change',()=>{if(input.checked)applyAppearance(saveAppearance(input.value));});
+}
 for(const id of ['task','model-priority','allow-download','download-budget'])$(id).addEventListener('input',()=>{selection=null;selectionKey='';renderRuntime();updateConnection();});
 $('task-form').addEventListener('submit',event=>run(()=>createTask(event)));
 $('csv').addEventListener('change',()=>run(importCSV));
 $('pair-form').addEventListener('submit',event=>{event.preventDefault();run(()=>pair($('pair-token').value));});
-$('retry-connection').addEventListener('click',()=>run(async()=>{health=await api.get('/api/health');updateConnection();renderRuntime();notify('Your local companion is reachable.');}));
-$('disconnect').addEventListener('click',disconnect);
+// Inside Settings the page notice sits behind the modal: answer in This Mac.
+function connectionMessage(message, error = false) {
+  if (!settings.isOpen()) { notify(message, error); return; }
+  const detail = $('connection-detail');
+  detail.textContent = message; detail.classList.toggle('error', error); detail.classList.remove('is-idle');
+}
+$('retry-connection').addEventListener('click',async()=>{
+  try { health=await api.get('/api/health');updateConnection();renderRuntime();connectionMessage('Your local companion is reachable.'); }
+  catch(error){ connectionMessage(error.message,true); }
+});
+// Disconnect on purpose: the connect page no longer offers to reconnect. A
+// reload (pagehide) keeps the flag, so the page explains pasting the token again.
+$('disconnect').addEventListener('click',event=>{disconnect(event);if(!api.connected){rememberPaired(false);updateConnection();}});
 window.addEventListener('pagehide',()=>{trends.dispose();disconnect();});
 updateConnection();
-if(!api.sameOrigin)view('connection');
+view('connection');
 // Both hosted and same-origin pages require explicit token pairing.
 
 // Native hosts wait for this event before submitting the in-memory pairing token.

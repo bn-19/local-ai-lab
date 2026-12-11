@@ -10,31 +10,42 @@
 </head>
 <body>
 <a class="skip" href="#main">Skip to workspace</a>
-<div class="shell">
-  <aside class="rail">
-    <a class="brand" href="./" aria-label="Local Lab home"><img src="./favicon.svg" width="34" height="34" alt=""><span>Local Lab</span></a>
-    <nav aria-label="Workspace"><button class="nav" id="conversation-nav" data-view="conversation" hidden><svg class="nav-icon" viewBox="0 0 22 22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M4 3.5h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-8l-6 4v-4a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2z"/></svg> Conversation</button><button class="nav" data-view="workspace"><svg class="nav-icon" viewBox="0 0 22 22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"><rect x="3" y="3" width="6" height="6" rx="1"/><rect x="13" y="3" width="6" height="6" rx="1"/><rect x="3" y="13" width="6" height="6" rx="1"/><rect x="13" y="13" width="6" height="6" rx="1"/></svg> Create a tool</button><button class="nav" id="trends-nav" data-view="trends" hidden><svg class="nav-icon" viewBox="0 0 22 22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4v14h16M6 14l4-5 3 2 5-6"/></svg> CSV trends</button><button class="nav" data-view="saved"><svg class="nav-icon" viewBox="0 0 22 22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"><path d="M5 3h12v17l-6-4-6 4z"/></svg> Tools & tasks <span id="saved-count" class="count">0</span></button><button class="nav" data-view="activity"><svg class="nav-icon" viewBox="0 0 22 22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"><path d="M2 12h4l3-8 4 16 3-8h4"/></svg> Activity</button></nav>
-    <div class="rail-bottom">
-      <button type="button" id="account-link" class="device-link" hidden>Account &amp; storage</button>
-      <button type="button" id="connection-link" class="device-link">
-        <span class="device-text"><strong id="connection-badge">Connect your Mac</strong><small id="rail-device" hidden></small></span>
-        <span class="device-chevron" aria-hidden="true">›</span>
-      </button>
+<div class="shell" data-sidebar="open">
+  <button type="button" id="sidebar-toggle" class="sidebar-toggle" aria-controls="sidebar" aria-expanded="true" aria-label="Close sidebar"><svg viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><rect x="2.75" y="3.75" width="14.5" height="12.5" rx="2.5"/><path d="M7.75 3.75v12.5"/></svg></button>
+  <div id="sidebar-backdrop" class="sidebar-backdrop" hidden></div>
+  <aside id="sidebar" class="sidebar" aria-label="Sidebar">
+    <div class="sidebar-top"><a class="brand" href="./" aria-label="Local Lab home"><img src="./favicon.svg" width="26" height="26" alt=""><span>Local Lab</span></a></div>
+    <div id="sidebar-slot" class="sidebar-slot"></div>
+    <nav class="sidebar-more" aria-label="More">
+      <details id="more-menu"><summary class="sidebar-item"><svg class="sidebar-icon" viewBox="0 0 20 20" aria-hidden="true" fill="currentColor"><circle cx="5" cy="10" r="1.3"/><circle cx="10" cy="10" r="1.3"/><circle cx="15" cy="10" r="1.3"/></svg><span>More</span></summary>
+        <div class="sidebar-more-items">
+          <button type="button" class="sidebar-item" data-view="workspace">One-time task</button>
+          <button type="button" class="sidebar-item" data-view="activity">Activity</button>
+        </div>
+      </details>
+    </nav>
+    <div class="sidebar-footer">
+      <button type="button" id="account-link" class="sidebar-item sidebar-account" data-initial="" aria-haspopup="dialog">Settings</button>
+      <div class="mac-status-wrap">
+        <button type="button" id="mac-status" class="mac-status" aria-controls="mac-popover" aria-expanded="false">
+          <span class="status-dot" aria-hidden="true"></span>
+          <span class="mac-status-text"><strong id="connection-badge">Connect your Mac</strong><small id="mac-jobs" hidden></small></span>
+        </button>
+      </div>
     </div>
   </aside>
   <div class="body">
     <span id="page-name" class="sr-only">Connect your Mac</span>
     <main id="main" tabindex="-1">
-      <div id="notice" role="status" aria-live="polite" hidden></div>
+      <div id="notice" class="is-idle" role="status" aria-live="polite"></div>
       <section id="workspace-view" hidden>
-        <div class="page-heading" id="workspace-heading"><h1>Create a tool</h1><p class="heading-note" hidden></p><div id="readiness" hidden></div></div>
+        <div class="page-heading" id="workspace-heading"><h1>One-time tasks</h1><p class="heading-note" hidden></p><div id="readiness" hidden></div></div>
         <div class="task-activity-layout"><div class="task-content">
         <section id="runtime-panel" class="runtime-panel" hidden></section>
-        <button type="button" class="text-button" id="edit-setup" hidden>← New tool</button>
+        <button type="button" class="text-button" id="edit-setup" hidden>← New chat</button>
         <div class="workbench" id="setup-workbench">
-          <div class="file-zone"><label for="csv">Sales CSV</label><input id="csv" type="file"><p>Local file · Used for reporting</p></div>
-          <div id="tool-builder-slot"></div>
-          <details class="quick-task"><summary>One-time task</summary>
+          <div class="file-zone"><label for="csv">Source file</label><input id="csv" type="file"><p>CSV or document · On this Mac</p></div>
+          <details class="quick-task" open><summary>One-time task</summary>
           <section class="task-panel" aria-labelledby="task-heading">
             <form id="task-form">
               <div class="section-heading"><h2 id="task-heading"><label for="task">What do you need?</label></h2></div>
@@ -51,36 +62,109 @@
       </section>
       <section id="account-view" hidden></section>
       <section id="conversation-view" hidden></section>
-      <section id="trends-view" hidden></section>
-      <section id="saved-view" hidden><h1>Your tools & tasks</h1><div id="saved-list"></div></section>
+      <section id="report-view" hidden aria-label="Report"></section>
+      <section id="models-view" hidden aria-labelledby="models-heading"></section>
+      <section id="saved-work-view" hidden aria-labelledby="saved-work-heading"><h1 id="saved-work-heading" tabindex="-1">Saved work</h1></section>
+      <section id="model-view" hidden aria-labelledby="model-page-title"></section>
       <section id="activity-view" hidden><h1>Activity</h1><div id="monitor-panel"></div></section>
-      <section id="connection-view" hidden>
-        <div class="page-heading">
+      <section id="connection-view" class="connect-view" hidden>
+        <div class="connect-welcome">
+          <img class="connect-mark" src="./favicon.svg" width="44" height="44" alt="">
           <h1 id="connection-heading">Get Local Lab for Mac</h1>
-          <div id="mac-download">
-            <p>Turn a CSV into a dashboard on your Mac. Requires Apple Silicon and macOS 14 or later.</p>
+          <div id="mac-download" class="connect-download">
             <a class="button primary" href="https://github.com/bn-19/local-ai-lab/releases/download/v0.7.0.0/Local-Lab-Mac-App.zip">Download for Mac</a>
-            <p>Mac download: 0.7.0.0. This hosted workspace is newer; it does not update the Mac app. <a href="https://github.com/bn-19/local-ai-lab#try-csv-analysis-on-your-mac">First-open instructions</a></p>
+            <p class="connect-note">Apple Silicon · macOS 14 or later</p>
+            <p class="connect-note">Mac download v0.7.0.0 · The hosted workspace does not update the app. <a href="https://github.com/bn-19/local-ai-lab#try-csv-analysis-on-your-mac">First-open instructions</a></p>
           </div>
+          <p id="reconnect-note" class="connect-note" hidden>Your chats and models are still on your Mac. Reopen Local Lab to reconnect, or pair this browser below.</p>
+          <p id="connect-local-note" class="connect-note" hidden>Open Local Lab from Applications to connect automatically.</p>
         </div>
-        <details id="pair-options"><summary>Pair an existing companion</summary>
-        <div class="connection-layout">
-          <section class="boundary">
-            <form id="pair-form"><label for="pair-token">Pairing token</label><input id="pair-token" type="password" autocomplete="off" spellcheck="false" required><button class="primary" type="submit">Connect to my Mac</button></form>
-
-
-          </section>
-          <section class="instructions">
-            <details><summary>Companion setup</summary><ol><li>Project dependencies<code>npm install</code></li><li>Start the companion for the public workspace<code>LOCAL_LAB_ORIGIN=https://local-lab-ivory.vercel.app npm run dev</code><p>For a preview or another hosted workspace, replace the URL with that page’s exact origin, including any port. For the local workspace, run <code>npm run dev</code>.</p></li><li>Pairing token<code>cat .local-lab/pairing-token</code></li></ol><a class="text-button" href="http://127.0.0.1:4173/app/">Open local workspace ↗</a></details>
-            <details class="data-access"><summary>Data access</summary><dl><dt>Files, conversations and model output</dt><dd>Your Mac</dd><dt>Coordination</dt><dd>Local by default; Relay is optional</dd><dt>Pairing token</dt><dd>This tab, until disconnect</dd></dl></details>
-          </section>
-        </div>
+        <details id="pair-options" class="connect-pair"><summary>Already installed? Connect</summary>
+          <div class="connection-layout">
+            <section class="boundary" aria-labelledby="pair-steps-title">
+              <h2 id="pair-steps-title">From the Mac app</h2>
+              <ol class="connect-steps">
+                <li>Open <strong>Local Lab</strong> from Applications.</li>
+                <li>If prompted, choose <strong>Install Runtime</strong> or <strong>Start Local Lab</strong>.</li>
+                <li>Continue in the in-app workspace.</li>
+              </ol>
+              <a class="text-button" href="https://github.com/bn-19/local-ai-lab#try-csv-analysis-on-your-mac">Mac setup guide ↗</a>
+            </section>
+            <section class="instructions">
+              <details id="manual-pair"><summary>Connect this browser manually</summary>
+                <p>Use this option if you started a Local Lab companion separately. For a hosted workspace, first allow that page’s exact origin when you start the companion.</p>
+                <p>In Finder, open the folder where you started the companion. Press <kbd>Command</kbd> + <kbd>Shift</kbd> + <kbd>.</kbd> to show hidden files. Open <strong>.local-lab</strong>, then open <strong>pairing-token</strong> as text.</p>
+                <form id="pair-form"><label for="pair-token">Pairing token</label><input id="pair-token" type="password" autocomplete="off" spellcheck="false" required><button class="primary" type="submit">Connect this browser</button></form>
+                <p>Enter the token only in a Local Lab workspace you trust. It stays in this page’s memory until you disconnect, reload or close it.</p>
+                <details><summary>Companion setup from source</summary><ol><li>Install project dependencies<code>npm install</code></li><li>Allow the exact public workspace address and start the companion<code>LOCAL_LAB_ORIGIN=https://local-lab-ivory.vercel.app npm run dev</code><p>For a preview or another hosted workspace, replace the URL with that page’s exact origin, including any port. For the local workspace, run <code>npm run dev</code>.</p></li></ol><a class="text-button" href="http://127.0.0.1:4173/app/">Open local workspace ↗</a></details>
+              </details>
+              <details class="data-access"><summary>Where your data lives</summary><dl><dt>Files, chats, models and their output</dt><dd>Your Mac</dd><dt>Coordination</dt><dd>Local by default. Relay is optional and off unless you turn it on.</dd><dt>Pairing token</dt><dd>This page’s memory only, until you disconnect, reload or close it.</dd></dl></details>
+            </section>
+          </div>
         </details>
-        <div id="connection-actions" class="connection-actions" hidden><button class="secondary" id="retry-connection">Check connection</button><button class="secondary" id="disconnect">Disconnect</button></div>
-        <p id="connection-detail" role="status" hidden></p>
       </section>
     </main>
   </div>
 </div>
+<div id="mac-popover" class="mac-popover" role="dialog" aria-labelledby="mac-popover-title" hidden></div>
+<dialog id="settings-dialog" class="settings-dialog" aria-labelledby="settings-title">
+  <div class="settings-frame">
+    <header class="settings-header"><h2 id="settings-title">Settings</h2><button type="button" class="icon-button settings-close" aria-label="Close settings"><svg viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M5 5l10 10M15 5 5 15"/></svg></button></header>
+    <div class="settings-body">
+      <div class="settings-tabs" role="tablist" aria-label="Settings sections" aria-orientation="vertical">
+        <button type="button" role="tab" id="settings-tab-general" data-tab="general" aria-controls="settings-panel-general" aria-selected="true">General</button>
+        <button type="button" role="tab" id="settings-tab-personalisation" data-tab="personalisation" aria-controls="settings-panel-personalisation" aria-selected="false" tabindex="-1">Personalisation</button>
+        <button type="button" role="tab" id="settings-tab-account" data-tab="account" aria-controls="settings-panel-account" aria-selected="false" tabindex="-1">Account</button>
+        <button type="button" role="tab" id="settings-tab-improvement" data-tab="improvement" aria-controls="settings-panel-improvement" aria-selected="false" tabindex="-1" hidden>Improvement</button>
+        <button type="button" role="tab" id="settings-tab-mac" data-tab="mac" aria-controls="settings-panel-mac" aria-selected="false" tabindex="-1">This Mac</button>
+      </div>
+      <section class="settings-panel" role="tabpanel" id="settings-panel-general" aria-labelledby="settings-tab-general">
+        <h3>General</h3>
+        <fieldset class="settings-row appearance-choice"><legend>Appearance</legend>
+          <div class="segmented">
+            <label><input type="radio" name="appearance" value="system" checked><span>System</span></label>
+            <label><input type="radio" name="appearance" value="light"><span>Light</span></label>
+            <label><input type="radio" name="appearance" value="dark"><span>Dark</span></label>
+          </div>
+        </fieldset>
+        <div id="settings-data"></div>
+        <section class="settings-section" aria-labelledby="settings-about-title">
+          <h4 id="settings-about-title" class="settings-section-title">About</h4>
+          <p class="settings-note">Local Lab is free. A local account is optional.</p>
+        </section>
+      </section>
+      <section class="settings-panel" role="tabpanel" id="settings-panel-personalisation" aria-labelledby="settings-tab-personalisation" hidden>
+        <h3>Personalisation</h3>
+        <div id="settings-memory"></div>
+        <div class="settings-row"><div><strong>Writing style and model memory</strong><p class="settings-note">Each chat keeps its own writing style, saved writing guides and model memory. Turn off About you for a specific model on its model page.</p></div><button type="button" class="secondary" id="settings-open-chat-settings">Open chat settings</button></div>
+        <div class="settings-row"><div><strong>Personal profiles</strong><p class="settings-note">Choose a profile when you start a new chat. Profiles appear under Models.</p></div></div>
+      </section>
+      <section class="settings-panel" role="tabpanel" id="settings-panel-account" aria-labelledby="settings-tab-account" hidden>
+        <h3>Account</h3>
+        <p id="settings-account-note" class="settings-note">Connect your Mac to manage your local account.</p>
+        <div id="settings-account"></div>
+      </section>
+      <section class="settings-panel" role="tabpanel" id="settings-panel-improvement" aria-labelledby="settings-tab-improvement" hidden>
+        <h3>Improvement</h3>
+        <p class="settings-note">A model made from your chats can get better at what you use it for, on this Mac, in the background. It keeps a new version only when it measures better, and you can always go back on the model’s page.</p>
+        <div id="settings-improvement"></div>
+      </section>
+      <section class="settings-panel" role="tabpanel" id="settings-panel-mac" aria-labelledby="settings-tab-mac" hidden>
+        <h3>This Mac</h3>
+        <dl class="settings-facts">
+          <dt>Connection</dt><dd id="settings-mac-connection">Not connected</dd>
+          <dt>Mac</dt><dd id="settings-mac-machine">Not reported</dd>
+          <dt>Device queue</dt><dd id="settings-mac-queue">Nothing running</dd>
+          <dt>Local engine</dt><dd id="settings-mac-engine">Not connected</dd>
+          <dt>Text model</dt><dd id="settings-mac-model">Not connected</dd>
+          <dt>Where work runs</dt><dd>Files, chats and model output stay on your Mac. Relay is optional and off unless you enable it.</dd>
+        </dl>
+        <p id="connection-detail" class="settings-note is-idle" role="status"></p>
+        <div id="connection-actions" class="connection-actions" hidden><button type="button" class="secondary" id="retry-connection">Check connection</button><button type="button" class="secondary" id="disconnect">Disconnect</button></div>
+        <button type="button" class="primary" id="settings-connect" hidden>Connect your Mac</button>
+      </section>
+    </div>
+  </div>
+</dialog>
 <noscript><p>Enable JavaScript to use Local Lab.</p></noscript>
 </body></html>

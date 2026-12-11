@@ -129,8 +129,13 @@ export function trendResultView(task,{onEdit}={}){
 }
 export { recentWorkView as recentReportsView } from './recent-work.js';
 
-export function trendWorkspace(api,{onTask=()=>{},onSaved=()=>{}}={}){
- let planJobId=null, finishDraft=null, backgroundTimer=null;
+// card: the engine runs inside a chat card or a model page (redesign phase 4)
+// instead of a page of its own: headings drop a level, there is no import
+// form, and results render through renderResult (a result card) with
+// Save as a model, Download CSV and Open full report.
+export function trendWorkspace(api,{onTask=()=>{},onSaved=()=>{},card=false,renderResult=null,onOpenReport=null}={}){
+ const H=card?'h2':'h1';
+ let planJobId=null, finishDraft=null, backgroundTimer=null, resumeBackground=null;
  let dataset=null,task=null,jobId=null,timer=null,generation=0,busy=false,stopRequested=false,connected=false,creationUnknown=false,lockedFields=null,approvalPanel=null,reuseTool=null;
  const panel=el('section',{class:'trend-workspace'}),surface=el('div'),feedback=el('p',{role:'status','aria-live':'polite'}),stop=el('button',{type:'button',class:'secondary',hidden:true},'Stop');
  const file=el('input',{type:'file',accept:'.csv,text/csv','aria-label':'Trend CSV'}),question=el('textarea',{'aria-label':'Trend question',rows:2,maxlength:2000,required:true,placeholder:'Example: How many support tickets did we resolve each month?'}),start=el('button',{type:'submit',class:'primary'},'Review monthly trend'),filename=el('p',{},'Processed on this Mac · Excluded from training');
@@ -144,6 +149,7 @@ export function trendWorkspace(api,{onTask=()=>{},onSaved=()=>{}}={}){
  function restoreStatus(){panel.insertBefore(statusBar,another);}
  function initial(){
   restoreStatus();
+  if(card){surface.replaceChildren(el('p',{class:'trend-card-intro'},'Checking this Mac for the monthly report…'));return;}
   surface.replaceChildren(el('header',{class:'trend-heading'},el('h1',{},'Monthly CSV report'),
    el('p',{},'Choose a CSV with dates and values to total.')),form);
  }
@@ -159,7 +165,7 @@ export function trendWorkspace(api,{onTask=()=>{},onSaved=()=>{}}={}){
  function beginReport() {
   if (!busy && !planJobId && (surface.querySelector('.trend-result') || (reuseTool && !dataset && !task))) clearSource();
  }
- function lock(value){busy=value;if(lockedFields)lockedFields.disabled=value;another.hidden=value||Boolean(planJobId)||(!task&&!creationUnknown&&!reuseTool);file.disabled=value||!connected;question.disabled=value;start.disabled=value||!connected||!dataset||question.value.trim().length<3||creationUnknown;stop.hidden=!value&&!planJobId;stop.disabled=false;}
+ function lock(value){busy=value;if(lockedFields)lockedFields.disabled=value;another.hidden=card||value||Boolean(planJobId)||(!task&&!creationUnknown&&!reuseTool);file.disabled=value||!connected;question.disabled=value;start.disabled=value||!connected||!dataset||question.value.trim().length<3||creationUnknown;stop.hidden=!value&&!planJobId;stop.disabled=false;}
  function clearApproval(){approvalPanel?.remove();approvalPanel=null;}
  question.addEventListener('input',()=>{clearApproval();if(!busy)lock(false);});
  async function upload(picked){if(busy)return;clearApproval();dataset=null;filename.textContent='No CSV loaded.';lock(false);if(!connected)throw Error('Connect your Mac first');if(!picked||!/\.csv$/i.test(picked.name))throw Error('Choose one CSV file');lock(true);feedback.textContent='Reading your CSV on this Mac…';try{dataset=await api.upload(picked,{trend:true});if(!dataset.columns)throw Error('This flow needs a CSV');filename.textContent=`${dataset.name} · ${number(dataset.rows)} rows`;feedback.textContent='';}finally{lock(false);}}
@@ -188,7 +194,7 @@ export function trendWorkspace(api,{onTask=()=>{},onSaved=()=>{}}={}){
    await poll(++generation);
   } catch (error) {
    creationUnknown=!jobId;
-   feedback.textContent=creationUnknown?'Could not confirm creation. Check Tools & tasks before starting another request. '+error.message:error.message;
+   feedback.textContent=creationUnknown?'Could not confirm creation. Check Other saved work in Models before starting another request. '+error.message:error.message;
    lock(false);
   }
  }
@@ -231,11 +237,11 @@ export function trendWorkspace(api,{onTask=()=>{},onSaved=()=>{}}={}){
      approvalPanel = el(
        'section',
        { class: 'tool-approval' },
-       el('h2', {}, 'Local setup needed'),
+       el(card ? 'h3' : 'h2', {}, 'Local setup needed'),
        el(
          'p',
          {},
-         `${setup.modelCached ? 'Model already present.' : `Model: about ${number(setup.model.downloadGB)} GB.`} ${setup.runtimeReady ? 'Runtime already ready.' : `Runtime components: about ${Math.ceil(setup.setupDownloadBytes / 1e6)} MB.`} No training is performed.`,
+         `${setup.modelCached ? 'Model already present.' : `Model: about ${number(setup.model.downloadGB)} GB.`} ${setup.runtimeReady ? 'Local engine already ready.' : `Local engine components: about ${Math.ceil(setup.setupDownloadBytes / 1e6)} MB.`} No training is performed.`,
        ),
        el('p', {}, 'You can calculate a monthly sum from your confirmed columns while the model downloads.'),
        approve,
@@ -322,7 +328,7 @@ export function trendWorkspace(api,{onTask=()=>{},onSaved=()=>{}}={}){
   } catch (error) {
    if (g !== generation) return;
    planJobId=null; lock(false);
-   feedback.textContent = 'Connection interrupted. The task may still be running. Open it from Tools & tasks or check Activity before retrying. ' + error.message;
+   feedback.textContent = 'Connection interrupted. The task may still be running. Open it from Other saved work in Models or check Activity before retrying. ' + error.message;
   }
  }
  function review(existing=task.trendResult?.definition,draftJobId=null){
@@ -331,9 +337,10 @@ export function trendWorkspace(api,{onTask=()=>{},onSaved=()=>{}}={}){
  const from=el('input',{type:'date',required:true,'aria-label':'Start date (included)',value:d.start??r.dateHints?.start??''}),to=el('input',{type:'date',required:true,'aria-label':'End date (not included)',value:d.end??r.dateHints?.end??''}),label=el('input',{required:true,maxlength:80,'aria-label':'Measure name',value:d.metricLabel??suggestedTrendLabel(p,p.metricLabel)}),codes=el('textarea',{'aria-label':'Exclude these codes',rows:2,placeholder:'Optional: one exact value per line'},(d.excludedCodes||[]).join('\n')),refunds=optionField('Negative values',[{value:'include',label:'Include them'},{value:'exclude',label:'Leave them out'}],d.refunds??'include'),confirm=el('input',{type:'checkbox',required:true,'aria-label':'I confirm this monthly definition'}),calculate=el('button',{type:'submit',class:'primary'},'Calculate monthly totals'),error=el('p',{role:'status'});
  const hint=el('p',{class:'field-help'},r.dateHints?.note??'');
  const direct=draftJobId && r.confirmedOperation==='monthly-sum';
- const dates=el('section',{class:'review-group'},el('h2',{},'Dates'),
+ const H2=card?'h3':'h2';
+ const dates=el('section',{class:'review-group'},el(H2,{},'Dates'),
   el('div',{class:'trend-fields'},date.node,format.node,el('label',{},'Start date (included)',from),el('label',{},'End date (not included)',to)),hint);
- const measure=el('section',{class:'review-group'},el('h2',{},'Measure'),
+ const measure=el('section',{class:'review-group'},el(H2,{},'Measure'),
   el('div',{class:'trend-fields'},el('label',{},'Measure name',label),mode.node,amount.node,qty.node,price.node,refunds.node));
  const exclusions=el('details',{class:'review-exclusions'},el('summary',{},'Exclude rows by a code (optional)'),category.node,el('label',{},'Exclude these codes',codes));
  const fields=el('fieldset',{},el('div',{class:'review-groups'},dates,measure),exclusions,
@@ -341,7 +348,7 @@ export function trendWorkspace(api,{onTask=()=>{},onSaved=()=>{}}={}){
   error);
  const assistance=el('div',{class:'review-assistance'},direct?'Confirm the monthly sum below to see it now. The model reviews your original question separately.':draftJobId?'The local model will check whether your question can be answered with monthly totals.':'');
  const reviewed=el('form',{class:'trend-review'},
-  el('header',{class:'trend-heading'},el('h1',{},'Review columns'),el('p',{},task.request),el('p',{class:'review-file'},r.dataset.name)),
+  el('header',{class:'trend-heading'},el(H,{},'Review columns'),el('p',{},task.request),el('p',{class:'review-file'},r.dataset.name)),
   assistance,statusBar,fields);
  measure.append(el('p',{class:'field-help'},'Blank or unreadable values are excluded.'));
  lockedFields=fields;
@@ -422,6 +429,7 @@ export function trendWorkspace(api,{onTask=()=>{},onSaved=()=>{}}={}){
  function showResult(savedTools=[]){
   restoreStatus();
   finishDraft=lockedFields=null;
+  if(card&&renderResult)return showCard(savedTools);
   const background=task.trendResult.backgroundPlanJobId;
   const result=trendResultView(task,{onEdit:background?()=>review(task.trendResult.definition,background):task.trendReview?()=>review():undefined});
   surface.replaceChildren(result);
@@ -462,30 +470,80 @@ export function trendWorkspace(api,{onTask=()=>{},onSaved=()=>{}}={}){
   });
   header.append(actions);
  }
+ // The result as a card: Save as a model (save-tool), Download CSV and Open full report.
+ function showCard(savedTools){
+  const background=task.trendResult.backgroundPlanJobId;
+  const sourceTask=task;
+  const usedId=task.trendResult.reusedToolId || task.trendReuse?.toolId;
+  const usedTool=usedId?(savedTools.find(t=>t.id===usedId) || (reuseTool?.id===usedId ? reuseTool : null)):null;
+  const canSave=!usedId && Boolean(task.trendReview || background);
+  const matching=savedTools.filter(tool=>tool.sourceTaskId===task.id&&tool.sourceResultJobId===task.trendResult.jobId);
+  const range=optionField('Dates when you run it again',[
+    {value:'file',label:'Use the dates in the new CSV'},
+    {value:'fixed',label:'Keep this result’s date range'}
+  ],matching.length===1?matching[0].rangeMode:'file');
+  const selectedTool=()=>matching.find(tool=>tool.rangeMode===range.input.value);
+  const options=canSave?el('details',{class:'reuse-options'},el('summary',{},'Reuse settings'),range.node):null;
+  const label=()=>selectedTool()?'Saved as a model':'Save as a model';
+  const actions=[
+    ...(canSave?[{id:'save-model',label:label(),primary:true,run:async(button,view)=>{
+      if(selectedTool()){view.setStatus('Already saved. Find it in Models.');return;}
+      button.disabled=range.input.disabled=true;view.setStatus('Saving on this Mac…');
+      let tool;
+      try{tool=await api.post(`/api/trends/${sourceTask.id}/save-tool`,{resultJobId:sourceTask.trendResult.jobId,rangeMode:range.input.value});}
+      catch(error){view.setStatus(error.message);button.disabled=range.input.disabled=false;return;}
+      matching.push(tool);if(options)options.open=false;
+      button.textContent=label();range.input.disabled=false;
+      view.setStatus('Saved as a model. It is in Models, ready for the next export.');
+      try{await onSaved(tool);}catch{/* saved; the sidebar refreshes on the next poll */}
+    }}]:[]),
+    ...(usedTool?[{id:'run-again',label:'Run on a new file',primary:true,run:()=>{openTool(usedTool);focusHeading();}}]:[]),
+    {id:'download-csv',label:'Download CSV',run:(button,view)=>{view.setStatus(view.download()?'Downloaded the monthly values as CSV.':'Downloading is not available here. Open the full report to copy the table.');}},
+    ...(onOpenReport?[{id:'open-report',label:'Open full report',run:()=>onOpenReport(sourceTask)}]:[]),
+    ...(task.trendReview&&!background&&!usedId?[{id:'edit-definition',label:'Edit definition',run:()=>{review();focusHeading();}}]:background?[{id:'edit-definition',label:'Edit definition',run:()=>{review(task.trendResult.definition,background);focusHeading();}}]:[]),
+  ];
+  if(options)range.input.addEventListener('change',()=>{const save=surface.querySelector('[data-action=save-model]');if(save)save.textContent=label();});
+  const view=renderResult(task,{actions});
+  if(options)view.element.querySelector('.result-card-actions')?.after(options);
+  if(task.error)view.element.prepend(el('p',{role:'status'},'The latest attempt failed. This is the previous saved result. '+task.error));
+  surface.replaceChildren(view.element);
+  if(background)showModelStatus(view.element,background);
+ }
+ // The result card is replaced by a form: keyboard focus moves to its heading.
+ function focusHeading(){
+  const heading=surface.querySelector('.trend-heading h1, .trend-heading h2, .trend-heading h3');
+  if(!heading)return;
+  heading.setAttribute('tabindex','-1');heading.focus?.({preventScroll:false});
+ }
  function showModelStatus(result,plannerId) {
   clearTimeout(backgroundTimer);
   const version=generation;
   const message=el('span',{},'Checking background model setup…');
   const stopSetup=el('button',{type:'button',class:'text-button',hidden:true},'Stop model setup');
   const status=el('div',{class:'review-assistance'},message,stopSetup);
-  result.querySelector('.heading-note').after(status);
-  const visible=()=>version===generation && result.parentNode===surface;
+  const anchor=result.querySelector('.heading-note')||result.querySelector('.result-card-summary');
+  if(anchor)anchor.after(status);else result.append(status);
+  // Detached (the chat moved on): stop polling; resume() restarts it when
+  // the card is shown again.
+  const visible=()=>version===generation && result.parentNode===surface && panel.isConnected;
   let stoppingSetup=false;
   stopSetup.addEventListener('click',async()=>{
    stoppingSetup=true;stopSetup.disabled=true;message.textContent='Stopping background model setup…';
    try { await api.post(`/api/jobs/${plannerId}/cancel`); }
    catch { stoppingSetup=false;stopSetup.disabled=false;message.textContent='The stop request could not be confirmed. Check Activity.'; }
   });
+  const parked=()=>version===generation && result.parentNode===surface && !panel.isConnected;
   async function refresh(){
-   if(!visible())return;
+   if(!visible()){if(parked())resumeBackground=refresh;return;}
    try{
     const job=await api.get(`/api/jobs/${plannerId}`);
-    if(!visible())return;
+    if(!visible()){if(parked())resumeBackground=refresh;return;}
     const active=['queued','running'].includes(job.status);
     stopSetup.hidden=!active;
     if(active){
      if(!stoppingSetup)message.textContent='Background model setup · '+(job.stage||job.status);
      backgroundTimer=setTimeout(()=>void refresh(),1000);
+     resumeBackground=null;
     }else if(job.status==='ready'){
      message.textContent=job.result?.plan?.intent==='clarify'?'The model needs clarification about the original question. Your confirmed monthly totals are saved.':'Background model setup is complete.';
     }else{
@@ -508,7 +566,7 @@ export function trendWorkspace(api,{onTask=()=>{},onSaved=()=>{}}={}){
   const picker=el('div',{class:'trend-drop'},el('div',{},el('strong',{},'New CSV'),fileStatus),
    el('label',{class:'file-choice'},'Choose CSV',picked));
   const form=el('form',{class:'trend-reuse'},
-   el('header',{class:'trend-heading'},el('h1',{},tool.title),el('p',{},'Apply this saved calculation to another CSV on this Mac.')),
+   el('header',{class:'trend-heading'},el(H,{},card?'Run on a new file':tool.title),el('p',{},'Apply this saved calculation to another CSV on this Mac.')),
    el('div',{class:'reuse-definition'},el('p',{},'Required columns: '+tool.requiredColumns.join(', ')),
     el('p',{},tool.rangeMode==='file'?'Uses the dates in the new CSV.':'Uses the saved period · '+reportPeriod(tool.definition))),
    el('fieldset',{},picker,run));
@@ -543,7 +601,10 @@ export function trendWorkspace(api,{onTask=()=>{},onSaved=()=>{}}={}){
     }catch(error){feedback.textContent=error.message;lock(false);}
   });
  }
- return {element:panel,startMonthly,beginReport,setConnected(value){if(value===connected)return;connected=value;if(!value)clearSource();else lock(false);},openTool,async open(saved){
+ // active(): a report is running or still planning (its chat card is locked).
+ // resume(): the card is shown again; restart a poll that stopped while detached.
+ return {element:panel,startMonthly,beginReport,active:()=>busy||Boolean(planJobId),
+  resume(){const again=resumeBackground;resumeBackground=null;clearTimeout(backgroundTimer);if(again)void again();},setConnected(value){if(value===connected)return;connected=value;if(!value)clearSource();else lock(false);},openTool,async open(saved){
   if ((busy||planJobId) && saved.id!==task?.id) throw Error('Finish or stop the current trend first.');
   if (planJobId && saved.id===task?.id && finishDraft) return;
   const g=++generation; clearTimeout(timer); finishDraft=lockedFields=planJobId=null; stopRequested=false;

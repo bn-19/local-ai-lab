@@ -16,9 +16,16 @@ struct LocalWorkspaceView: NSViewRepresentable {
         configuration.userContentController.addUserScript(
             WKUserScript(source: Self.pairingScript(token: session.token), injectionTime: .atDocumentStart, forMainFrameOnly: true)
         )
+        configuration.userContentController.addUserScript(
+            WKUserScript(
+                source: DisplayPreferences.reduceTransparencyScript(NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency),
+                injectionTime: .atDocumentStart, forMainFrameOnly: true
+            )
+        )
         configuration.userContentController.addScriptMessageHandler(context.coordinator, contentWorld: .page, name: "accountCredential")
         let webView = WKWebView(frame: .zero, configuration: configuration)
         webView.navigationDelegate = context.coordinator
+        context.coordinator.observeDisplayPreferences(of: webView)
         webView.uiDelegate = context.coordinator
         webView.isInspectable = false
         webView.load(URLRequest(url: TrustedNavigation.app, cachePolicy: .reloadIgnoringLocalCacheData))
@@ -59,7 +66,37 @@ struct LocalWorkspaceView: NSViewRepresentable {
         var token: String
         private var sharingPicker: NSSharingServicePicker?
         private let archiveDownloads = WorkspaceArchiveDownload()
+        private weak var displayedWebView: WKWebView?
+        private var displayObserver: NSObjectProtocol?
         init(token: String) { self.token = token }
+
+        deinit {
+            if let displayObserver { NSWorkspace.shared.notificationCenter.removeObserver(displayObserver) }
+        }
+
+        /// Follows System Settings > Accessibility > Display > Reduce transparency
+        /// while the window is open; the page falls back to opaque surfaces.
+        @MainActor func observeDisplayPreferences(of webView: WKWebView) {
+            displayedWebView = webView
+            guard displayObserver == nil else { return }
+            displayObserver = NSWorkspace.shared.notificationCenter.addObserver(
+                forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor in self?.applyDisplayPreferences() }
+            }
+        }
+
+        @MainActor private func applyDisplayPreferences() {
+            guard let webView = displayedWebView, TrustedNavigation.allows(webView.url) else { return }
+            let reduce = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+            webView.evaluateJavaScript(DisplayPreferences.reduceTransparencyScript(reduce), completionHandler: nil)
+        }
+
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            // The document-start script holds the value from window creation; correct
+            // it after reloads in case the setting changed since.
+            applyDisplayPreferences()
+        }
 
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage, replyHandler: @escaping (Any?, String?) -> Void) {
             guard message.frameInfo.isMainFrame, TrustedNavigation.allows(message.frameInfo.request.url),

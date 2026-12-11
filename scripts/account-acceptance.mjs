@@ -198,8 +198,9 @@ async function inspectWorkspace(name, password, question, sourceRequest) {
       'source chat opens',
       () => document.querySelector('.chat-question')?.textContent === sourceRequest,
     );
+    // The account button opens Settings on the Account tab, which hosts the account workspace.
     document.getElementById('account-link').click();
-    const inventory = document.querySelector('#account-view details');
+    const inventory = document.querySelector('#settings-account details');
     inventory.open = true;
     inventory.dispatchEvent(new window.Event('toggle'));
     await waitFor('account model storage in bytes', () => inventory.textContent.includes('reclaimable now'));

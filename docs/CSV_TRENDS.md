@@ -4,7 +4,7 @@ This is a separate, versioned task flow. Existing saved tools and their calculat
 
 ## User flow
 
-Open **CSV trends**, choose one CSV and ask a monthly-total question. A pinned local base model receives the question and column metadata, not the CSV rows. It proposes a constrained column mapping and, when grounded in the question, a measure name. Otherwise the name comes from the selected column(s); an uncertain mapping is left for the person to choose. Suggested dates describe CSV coverage, not inferred dates from the question. This is inference, not weight training. Missing model/runtime downloads require explicit approval; there is no cloud inference or silent fallback.
+In a chat, attach one CSV (**+ › Attach file**, drag and drop or paste) and ask a monthly-total question; the review opens as a card in the chat. A pinned local base model receives the question and column metadata, not the CSV rows. It proposes a constrained column mapping and, when grounded in the question, a measure name. Otherwise the name comes from the selected column(s); an uncertain mapping is left for the person to choose. Suggested dates describe CSV coverage, not inferred dates from the question. This is inference, not weight training. Missing model/runtime downloads require explicit approval; there is no cloud inference or silent fallback.
 
 On a fresh install, approving the download opens column review immediately. The form suggests a field when the question names the header unambiguously. Confirm the columns, date range and row rules, then choose **Calculate monthly totals**. DuckDB calculates that specific sum immediately. You can read the report, save the rules and use them on a second CSV while the approved model download continues.
 
@@ -28,7 +28,7 @@ Native offline development mode allows loopback and blocks external connections.
 
 After a successful calculation, choose **Save as reusable tool**. The saved tool keeps the confirmed columns, date format, measure label, negative-value policy and exact exclusion rules. By default each new CSV supplies its own month range; choose **Keep this result’s date range** to reuse an exact window instead.
 
-From **Tools & tasks**, select **Use tool**, then choose a new CSV. Required headers must match exactly; additional columns and a different column order are fine. The app reports missing headers before running and does not guess a replacement. Run the saved tool to calculate a new saved result on this Mac. It does not reinterpret the question, load a model, or change earlier results. Unreadable or excluded rows follow the same saved rules. The shortcut is only the confirmed setup, not a copy of the original CSV or its totals.
+Open the saved report under **Models** and choose **Run on a new file**, then choose a new CSV. Required headers must match exactly; additional columns and a different column order are fine. The app reports missing headers before running and does not guess a replacement. Run the saved tool to calculate a new saved result on this Mac. It does not reinterpret the question, load a model, or change earlier results. Unreadable or excluded rows follow the same saved rules. The shortcut is only the confirmed setup, not a copy of the original CSV or its totals.
 
 ## Fresh Mac install and report timings
 

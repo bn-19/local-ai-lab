@@ -11,7 +11,7 @@ test('aggregate size including framing is checked before reading any attachment 
   assert.equal(opened, 0);
 });
 
-test('a model-free chat stays instant after an encrypted workspace archive round trip', () => {
+test('encrypted workspace archives preserve instant chats, attachments, and verified ordinary memory scopes', () => {
   const fixture = fileURLToPath(new URL('./fixtures/workspace-instant-restore.mjs', import.meta.url));
   const result = spawnSync(process.execPath, ['--experimental-test-module-mocks', fixture], {
     encoding:'utf8', timeout:15000,

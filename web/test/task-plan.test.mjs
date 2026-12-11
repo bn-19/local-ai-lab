@@ -24,7 +24,13 @@ test('open-ended chat reviews the actual request, invalidates consent on edits a
   assert.match(chat.element.querySelector('.chat-setup').textContent,/reviewed-model.*8 GB/);
   type(field,'Compare two rehearsal schedules.');await submit();
   assert.equal(calls.length,2);assert.equal(calls[1].path,'/api/conversations/plan');
-  await submit();const queued=calls[2];
+  const card=chat.element.querySelector('.setup-card');
+  assert.equal(card.hidden,false);assert.equal(card.dataset.state,'needs-model');
+  assert.match(card.textContent,/This chat needs a local model/);assert.match(card.textContent,/reviewed-model/);
+  assert.match(card.textContent,/2\.3 GB download · runs on this Mac/);assert.match(card.textContent,/Fits this Mac/);
+  await submit();assert.equal(calls.length,2,'sending again never approves the download');
+  [...card.querySelectorAll('button')].find(b=>b.textContent==='Download and continue').click();
+  await new Promise(r=>setImmediate(r));const queued=calls[2];
   assert.equal(queued.body.allowSetup,true);assert.equal(queued.body.planKey,plan.key);
   const record={id:queued.path.split('/')[3],kind:'conversation',recipeKind:'general',model:{id:plan.modelId,runtime:'mlx'},
     taskPlan:plan,prepared:{selected:'baseline',taskBrief:{objective:'Compare schedules',deliverable:'Comparison',constraints:[]},evidence:{checks:[],total:0}},
@@ -101,5 +107,6 @@ test('an instant plan submits from the ordinary composer without granting setup 
   chat.reset();
   await submit('Explain how a clutch works.');
   assert.equal(posts.length,3);
-  assert.match(chat.element.textContent,/Approve the download/);
+  assert.equal(chat.element.querySelector('.setup-card').hidden,false);
+  assert.match(chat.element.querySelector('.setup-card').textContent,/This chat needs a local model.*1\.0 GB download/);
 });

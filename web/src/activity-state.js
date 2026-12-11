@@ -74,6 +74,21 @@ export function activityView(state = {}, taskId = null) {
     device:`Device queue · ${activeCount} running · ${queuedCount} waiting`};
 }
 
+export function savedToolBuildJob(task, state) {
+  if (task?.kind !== 'tool' || task.toolResult) return null;
+  return list(state?.jobs).findLast(job => job.taskId === task.id && job.kind === 'tool-build') ?? null;
+}
+
+export function failedJobRecovery(job, state) {
+  if (!['failed','interrupted'].includes(job?.status)) return null;
+  const task = list(state?.tasks).find(task => task.id === job.taskId);
+  if (job.kind === 'tool-build' && savedToolBuildJob(task, state)) return { label:'Open saved build', taskId:task.id };
+  if (task?.kind === 'conversation') return { label:'Open chat', taskId:task.id };
+  if (task?.dashboard || task?.documentResult || task?.textResult || task?.trendResult || task?.toolResult)
+    return { label:'Open saved work', taskId:task.id };
+  return { label:'Review Mac settings' };
+}
+
 export function monitorView(state, now=Date.now(), rates={input:0.25,output:2}) {
   const jobs=[...(state.jobs||[])].sort((a,b)=>(b.createdAt||0)-(a.createdAt||0));
   const job=jobs.find(j=>j.status==='running')||jobs.find(j=>j.status==='queued')||jobs[0];
@@ -92,4 +107,35 @@ export function monitorView(state, now=Date.now(), rates={input:0.25,output:2}) 
   const validRates=[rates.input,rates.output].every(n=>Number.isFinite(n)&&n>=0);
   const cost=measured.length&&validRates?measured.reduce((sum,j)=>sum+(j.usage.inputTokens*rates.input+j.usage.outputTokens*rates.output)/1e6,0):null;
   return {job,steps,elapsed,eta,cost,covered:measured.length,total:relevant.length,history:jobs.slice(0,8)};
+}
+
+// The device queue as the Mac status chip shows it: actual saved jobs only.
+const JOB_LABELS = {
+  'conversation-turn':'Chat reply', 'chat-setup':'Preparing chat', 'model-check':'Model checks', 'install':'Model download',
+  'tool-build':'Creating a tool', 'tool-run':'Running a tool', 'tool-calculate':'Calculating a report', 'profile-adapt':'Tuning a personal model', 'chat-summary':'Summarising earlier parts of a chat', 'model-improve':'Improving a model in the background',
+  'trend-plan':'Reading a CSV', 'trend-calculate':'Monthly report', 'document':'Reading a document', 'text':'Local answer', 'plan':'Planning a task',
+};
+export function queueSummary(state = {}) {
+  const live = list(state?.jobs).filter(job => job && ['running','queued'].includes(job.status))
+    .sort((a,b) => (a.status === b.status ? 0 : a.status === 'running' ? -1 : 1) || (a.createdAt||0) - (b.createdAt||0));
+  const running = live.filter(job => job.status === 'running').length;
+  const queued = live.length - running;
+  const parts = [];
+  // A background improvement is named by its model ("Improving Email replies")
+  // and is low priority: never counted as your work.
+  const modelName = job => text(list(state?.models).find(model => model?.id === job.payload?.modelRecordId)?.name).slice(0, 60);
+  const improving = job => modelName(job) ? 'Improving ' + modelName(job) : 'Improving a model';
+  const background = live.filter(job => job.kind === 'model-improve');
+  if (background.length === live.length && background.length) parts.push(background.length === 1 ? improving(background[0]) : `Improving ${background.length} models`);
+  else {
+    if (running) parts.push(`${running} ${running === 1 ? 'job' : 'jobs'} running`);
+    if (queued) parts.push(`${queued} waiting`);
+  }
+  return {running, queued, label: parts.join(' · '), backgroundOnly: Boolean(background.length) && background.length === live.length,
+    jobs: live.slice(0, 6).map(job => {
+      if (job.kind !== 'model-improve') return {id: job.id, label: text(job.stage).slice(0, 120) || JOB_LABELS[job.kind] || 'Local job', status: job.status};
+      const title = improving(job), stage = text(job.stage).slice(0, 80) || (job.status === 'queued' ? 'Waiting for a free moment' : '');
+      return {id: job.id, title, stage, label: title + (stage ? ' · ' + stage : ''), status: job.status, background: true};
+    }),
+    more: Math.max(0, live.length - 6)};
 }

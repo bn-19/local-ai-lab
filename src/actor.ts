@@ -1,5 +1,54 @@
 import { Actor, Persisted } from "terse-sdk/actor";
 
+// Feedback reaches a conversation only through turnFeedback and through a
+// workspace archive restore (the person's own exported ratings, decrypted and
+// validated by lib/workspace-portability.mjs). Any other write (a first save,
+// a stale save) cannot carry it in.
+function withoutFeedback(record: any): any {
+  if (record?.kind !== 'conversation' || !Array.isArray(record.turns)) return record;
+  return { ...record, turns: record.turns.map((turn: any) => {
+    if (!turn || typeof turn !== 'object' || !('feedback' in turn)) return turn;
+    const { feedback: _dropped, ...rest } = turn;
+    return rest;
+  }) };
+}
+
+// A restored rating keeps only its rating and time; the tuning exclusion is
+// worked out again from the restored chat, never taken from the archive.
+// Malformed ratings are dropped.
+function archivedFeedback(record: any): any {
+  if (record?.kind !== 'conversation' || !Array.isArray(record.turns)) return record;
+  const chatExcluded = record.useModelMemory === false || Boolean(record.personalProfile);
+  return { ...record, turns: record.turns.map((turn: any) => {
+    if (!turn || typeof turn !== 'object' || !('feedback' in turn)) return turn;
+    const { feedback, ...rest } = turn;
+    if (!feedback || !['good', 'needs-work'].includes(feedback.rating) || !Number.isFinite(feedback.at)) return rest;
+    const excluded = chatExcluded || turn.privateTurn === true;
+    return { ...rest, feedback: { rating: feedback.rating, at: feedback.at, ...(excluded ? { excludedFromTuning: true } : {}) } };
+  }) };
+}
+
+// Pins and summaries belong to chatPins and chatSummary alone (redesign
+// phase 5), like feedback: a reply saved from an earlier read keeps the pins
+// added while it ran, and a first save cannot carry any in.
+function withChatContext(previous: any, record: any): any {
+  if (record?.kind !== 'conversation') return record;
+  const { pins: _pins, summaries: _summaries, ...rest } = record;
+  return {
+    ...rest,
+    ...(Array.isArray(previous?.pins) && previous.pins.length ? { pins: previous.pins } : {}),
+    ...(Array.isArray(previous?.summaries) && previous.summaries.length ? { summaries: previous.summaries } : {}),
+  };
+}
+const MAX_PINS = 20, PIN_CHARS = 500, PIN_TOTAL = 4000;
+const MAX_SUMMARIES = 24, SUMMARY_CHARS = 1500;
+const MAX_MEMORY = 200, MEMORY_CHARS = 300, MAX_FORGOTTEN = 20, MAX_IMPROVEMENT_ATTEMPTS = 20;
+// "Forget that I…" can be undone for a day; after that the note is gone.
+const FORGOTTEN_UNDO_MS = 24 * 60 * 60 * 1000;
+const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const BACKGROUND_KINDS = ['model-check', 'profile-adapt', 'chat-summary', 'model-improve'];
+const emptyMemory = () => ({ items: [], settings: { useAcrossModels: true, learnFromUse: true, modelsWithoutAboutYou: [], dismissedSuggestions: [] } });
+
 // Single persisted assignment makes every state transition atomic.
 export class Project extends Actor {
   @Persisted private state = "{}";
@@ -20,9 +69,47 @@ export class Project extends Actor {
     const next = JSON.parse(value);
     const taskId = key.startsWith('task:') ? key.slice(5) : key.startsWith('job:') ? next?.taskId : null;
     if (taskId && state['forgottenChat:' + taskId]) throw Error('This conversation was deleted.');
-    state[key] = next;
+    // Memory changes only through memoryChange (validated there).
+    if (key === 'memory') throw Error('Change memory through its own endpoint.');
+    // Improvement records change only through improvementChange (one update each).
+    if (key.startsWith('improvement:')) throw Error('Change improvement through its own endpoint.');
+    // Feedback belongs to turnFeedback alone. A reply saved from an earlier read
+    // keeps the ratings given while it ran instead of erasing them.
+    const previous = key.startsWith('task:') ? state[key] : null;
+    let record = key.startsWith('task:') ? withChatContext(previous, withoutFeedback(next)) : next;
+    if (previous?.kind === 'conversation' && record?.kind === 'conversation' && Array.isArray(record.turns)) {
+      const ratings = new Map((previous.turns ?? []).filter((turn: any) => turn?.feedback).map((turn: any) => [turn.id, turn.feedback]));
+      record = { ...record, turns: record.turns.map((turn: any) => ratings.has(turn?.id) ? { ...turn, feedback: ratings.get(turn.id) } : turn) };
+    }
+    state[key] = record;
     this.state = JSON.stringify(state);
     return this.state;
+  }
+  // Good / Needs work on one saved reply, in one persisted assignment. The same
+  // rating again is a no-op (it keeps its first time); null clears it.
+  async turnFeedback(id: string, turnId: string, input: string): Promise<string> {
+    const records = JSON.parse(this.state), key = 'task:' + id, task = records[key];
+    const { rating, at } = JSON.parse(input);
+    if (!['good', 'needs-work', null].includes(rating) || (rating !== null && !Number.isFinite(at)))
+      throw Error('Invalid feedback.');
+    if (records['forgottenChat:' + id] || task?.kind !== 'conversation') throw Error('Conversation not found.');
+    const index = (task.turns ?? []).findIndex((turn: any) => turn?.id === turnId);
+    if (index < 0) throw Error('Message not found.');
+    const turn = task.turns[index];
+    if (rating === null) {
+      if (!turn.feedback) return 'null';
+      const { feedback: _cleared, ...rest } = turn;
+      task.turns[index] = rest;
+    } else if (turn.feedback?.rating === rating) {
+      return JSON.stringify(turn.feedback);
+    } else {
+      // Private chats and private turns never feed tuning (redesign phase 6);
+      // the mark is stored with the rating so later readers need not re-derive it.
+      const excluded = task.useModelMemory === false || turn.privateTurn === true || Boolean(task.personalProfile);
+      task.turns[index] = { ...turn, feedback: { rating, at, ...(excluded ? { excludedFromTuning: true } : {}) } };
+    }
+    this.state = JSON.stringify(records);
+    return JSON.stringify(task.turns[index].feedback ?? null);
   }
   // A restore publishes every record and its receipt in one persisted assignment.
   // Clearing the ticket also fences a delayed commit after rollback or restart.
@@ -35,16 +122,229 @@ export class Project extends Actor {
       if (state.workspaceImportPending !== ticket) return 'aborted';
       delete state.workspaceImportPending;
     } else if (action === 'commit' && state.workspaceImportPending === ticket) {
-      for (const [name, record] of Object.entries(JSON.parse(input))) {
+      for (const [name, record] of Object.entries<any>(JSON.parse(input))) {
+        if (name === 'memory') {
+          // Restored memory joins what this account already has: settings and
+          // existing items stay first. If new notes exceed capacity, the
+          // restore must fail instead of silently dropping saved notes.
+          const current = state.memory ?? emptyMemory();
+          const texts = new Set(current.items.filter((item: any) => item.scope === 'global').map((item: any) => item.text.toLowerCase()));
+          const ids = new Set(current.items.map((item: any) => item.id));
+          const added: any[] = [];
+          for (const item of Array.isArray(record?.items) ? record.items : []) {
+            if (!item || typeof item.text !== 'string' || item.scope !== 'global' || ids.has(item.id) || texts.has(item.text.toLowerCase())) continue;
+            ids.add(item.id); texts.add(item.text.toLowerCase()); added.push(item);
+          }
+          if (current.items.length + added.length > MAX_MEMORY)
+            throw Error('This account has too many saved notes to restore all notes. Free some space and retry.');
+          state.memory = { ...current, items: [...current.items, ...added] };
+          continue;
+        }
         if (Object.hasOwn(state, name) && !/^(modelMemory:|selectedAdapter:|storageRef:|recipe$)/.test(name))
           throw Error('Workspace record already exists.');
-        state[name] = record;
+        state[name] = name.startsWith('task:') ? archivedFeedback(record) : record;
       }
       state[key] = true;
       delete state.workspaceImportPending;
     } else throw Error('Workspace restore ticket is no longer active.');
     this.state = JSON.stringify(state);
     return action === 'commit' ? 'committed' : action === 'abort' ? 'aborted' : 'pending';
+  }
+  // Pins on one chat: add (idempotent by id, and by the same text) or remove
+  // (idempotent). Input is validated again in lib/chat-pins.mjs.
+  async chatPins(id: string, input: string): Promise<string> {
+    const records = JSON.parse(this.state), key = 'task:' + id, task = records[key];
+    if (records['forgottenChat:' + id] || task?.kind !== 'conversation') throw Error('Conversation not found.');
+    const change = JSON.parse(input), pins = Array.isArray(task.pins) ? task.pins : [];
+    if (change.action === 'remove') {
+      task.pins = pins.filter((pin: any) => pin.id !== change.id);
+    } else if (change.action === 'add') {
+      const pin = change.pin;
+      if (!pin || !uuidPattern.test(pin.id) || typeof pin.text !== 'string' || !pin.text.trim() || pin.text.length > PIN_CHARS)
+        throw Error('Invalid pin.');
+      const same = pins.find((item: any) => item.id === pin.id || item.text === pin.text);
+      if (same) return JSON.stringify({ pin: same, pins });
+      if (pins.length >= MAX_PINS) throw Error('This chat has 20 pins. Remove one first.');
+      if (pins.reduce((sum: number, item: any) => sum + item.text.length, 0) + pin.text.length > PIN_TOTAL)
+        throw Error('Pins in this chat are full. Remove one first.');
+      task.pins = [...pins, pin];
+    } else throw Error('Invalid pin change.');
+    if (!task.pins.length) delete task.pins;
+    this.state = JSON.stringify(records);
+    return JSON.stringify({ pin: change.action === 'add' ? change.pin : null, pins: task.pins ?? [] });
+  }
+  // A rolling summary for one range of turns; the same range is kept once.
+  async chatSummary(id: string, input: string): Promise<string> {
+    const records = JSON.parse(this.state), key = 'task:' + id, task = records[key];
+    if (records['forgottenChat:' + id] || task?.kind !== 'conversation') throw Error('Conversation not found.');
+    const summary = JSON.parse(input);
+    if (!summary || !uuidPattern.test(summary.id) || typeof summary.text !== 'string' || !summary.text.trim() ||
+        summary.text.length > SUMMARY_CHARS || !Number.isInteger(summary.from) || !Number.isInteger(summary.to) || summary.from < 1 || summary.to < summary.from)
+      throw Error('Invalid summary.');
+    // from/to are positions in the history the reply packed; the turn ids
+    // must still be in this chat, in order.
+    const ids = (task.turns ?? []).map((turn: any) => turn.id);
+    const first = ids.indexOf(summary.fromTurnId), last = ids.indexOf(summary.toTurnId);
+    if (first < 0 || last < first) throw Error('This chat changed before the summary finished.');
+    const summaries = Array.isArray(task.summaries) ? task.summaries : [];
+    const same = summaries.find((item: any) => item.fromTurnId === summary.fromTurnId && item.toTurnId === summary.toTurnId);
+    if (same) return JSON.stringify(same);
+    task.summaries = [...summaries, summary].sort((a: any, b: any) => a.from - b.from).slice(-MAX_SUMMARIES);
+    this.state = JSON.stringify(records);
+    return JSON.stringify(summary);
+  }
+  // About you and model memory (redesign phase 5), one record, one assignment
+  // per change. Items are data the person can see, edit and delete; they are
+  // validated in lib/memory.mjs and bounded again here.
+  async memoryChange(input: string): Promise<string> {
+    const records = JSON.parse(this.state), change = JSON.parse(input);
+    const memory = records.memory ?? emptyMemory();
+    const valid = (text: any) => typeof text === 'string' && text.trim() && text.length <= MEMORY_CHARS;
+    let result: any = null;
+    if (change.action === 'add') {
+      const item = change.item;
+      if (!item || !uuidPattern.test(item.id) || !valid(item.text) || !['global', 'model'].includes(item.scope)) throw Error('Invalid memory.');
+      const same = memory.items.find((other: any) => other.id === item.id ||
+        (other.text.toLowerCase() === item.text.toLowerCase() && other.scope === item.scope && (other.modelId ?? null) === (item.modelId ?? null)));
+      if (same) return JSON.stringify({ item: same, added: false });
+      if (memory.items.length >= MAX_MEMORY) throw Error('Memory is full (200 items). Delete some first.');
+      memory.items = [...memory.items, item];
+      result = { item, added: true };
+    } else if (change.action === 'update') {
+      const index = memory.items.findIndex((item: any) => item.id === change.id);
+      if (index < 0) throw Error('Memory not found.');
+      if (!valid(change.text)) throw Error('Invalid memory.');
+      memory.items[index] = { ...memory.items[index], text: change.text, updatedAt: change.at };
+      result = { item: memory.items[index] };
+    } else if (change.action === 'delete') {
+      memory.items = memory.items.filter((item: any) => item.id !== change.id);
+      result = { deleted: true };
+    } else if (change.action === 'forget') {
+      // "Forget that I…": the items matching the phrase the person gave. They
+      // wait in a short Undo list until restored, replaced or Delete all.
+      const ids = Array.isArray(change.ids) ? change.ids : [];
+      const removed = memory.items.filter((item: any) => ids.includes(item.id));
+      memory.items = memory.items.filter((item: any) => !ids.includes(item.id));
+      const now = Number.isFinite(change.at) ? change.at : 0;
+      const trash = (Array.isArray(memory.recentlyForgotten) ? memory.recentlyForgotten : [])
+        .filter((entry: any) => Number.isFinite(entry?.at) && now - entry.at < FORGOTTEN_UNDO_MS);
+      memory.recentlyForgotten = [...trash.filter((entry: any) => !ids.includes(entry?.item?.id)),
+        ...removed.map((item: any) => ({ item, at: Number.isFinite(change.at) ? change.at : 0, ...(uuidPattern.test(String(change.turnId)) ? { turnId: change.turnId } : {}) }))].slice(-MAX_FORGOTTEN);
+      result = { removed: removed.map((item: any) => item.id) };
+    } else if (change.action === 'restore') {
+      // Undo of "Forget that I…": back with the same id, once.
+      const ids = Array.isArray(change.ids) ? change.ids : [];
+      // Only within the Undo window; older entries are gone for good.
+      const now = Number.isFinite(change.at) ? change.at : 0;
+      const trash = (Array.isArray(memory.recentlyForgotten) ? memory.recentlyForgotten : [])
+        .filter((entry: any) => Number.isFinite(entry?.at) && now - entry.at < FORGOTTEN_UNDO_MS);
+      const restored: any[] = [];
+      for (const entry of trash) {
+        const item = entry?.item;
+        if (!item || !ids.includes(item.id) || memory.items.some((other: any) => other.id === item.id)) continue;
+        if (memory.items.length >= MAX_MEMORY) throw Error('Memory is full (200 items). Delete some first.');
+        memory.items = [...memory.items, item];
+        restored.push(item);
+      }
+      memory.recentlyForgotten = trash.filter((entry: any) => !ids.includes(entry?.item?.id));
+      result = { restored };
+    } else if (change.action === 'dismiss-forgotten') {
+      // The "Forgot …" chip was dismissed: those notes can no longer be restored.
+      const ids = Array.isArray(change.ids) ? change.ids : [];
+      memory.recentlyForgotten = (Array.isArray(memory.recentlyForgotten) ? memory.recentlyForgotten : []).filter((entry: any) => !ids.includes(entry?.item?.id));
+      result = { dismissed: ids.length };
+    } else if (change.action === 'clear') {
+      memory.items = [];
+      memory.recentlyForgotten = [];
+      result = { deleted: true };
+    } else if (change.action === 'settings') {
+      memory.settings = { ...memory.settings, ...change.settings };
+      result = { settings: memory.settings };
+    } else throw Error('Invalid memory change.');
+    records.memory = memory;
+    this.state = JSON.stringify(records);
+    return JSON.stringify(result);
+  }
+  // Background improvement (redesign phase 6): every change to one model's
+  // `improvement:<id>` record is one assignment here, so a finishing run, a
+  // storage release, Go back and Pause never overwrite each other. Inputs
+  // come from lib/model-improvement.mjs and are bounded again here.
+  async improvementChange(modelId: string, input: string): Promise<string> {
+    if (!uuidPattern.test(String(modelId))) throw Error('Model not found.');
+    const records = JSON.parse(this.state), key = 'improvement:' + modelId, change = JSON.parse(input);
+    const saved = records[key] && typeof records[key] === 'object' ? records[key] : {};
+    const list = (value: any) => Array.isArray(value) ? value : [];
+    const record: any = { modelId, paused: false, current: 1, notice: null, ...saved,
+      versions: list(saved.versions), attempts: list(saved.attempts) };
+    const items = list(saved.release?.items);
+    const done = saved.release?.done && typeof saved.release.done === 'object' ? { ...saved.release.done } : {};
+    const releaseOf = (value: any) => list(value).filter((item: any) => item && typeof item.artifactId === 'string' && item.artifactId)
+      .map((item: any) => ({ artifactId: item.artifactId, reason: String(item.reason || ''), ...(item.jobId ? { jobId: String(item.jobId) } : {}),
+        ...(Number.isInteger(item.version) ? { version: item.version } : {}) }));
+    const attemptOf = (value: any) => value && typeof value === 'object' && typeof value.outcome === 'string' && Number.isFinite(value.at) ? value : null;
+    let result: any = null;
+    if (change.action === 'attempt') {
+      // A run that did not become a version: failed, stopped, kept the current
+      // one or was discarded. counted runs wait the minimum interval.
+      const attempt = attemptOf(change.attempt);
+      if (!attempt) throw Error('Invalid improvement attempt.');
+      if (record.attempts.some((item: any) => item?.jobId && item.jobId === attempt.jobId)) return JSON.stringify({ record: { ...record, release: { items, done } }, duplicate: true });
+      record.attempts = [...record.attempts, attempt].slice(-MAX_IMPROVEMENT_ATTEMPTS);
+      if (change.counted === true) record.lastCompletedAt = attempt.at;
+      record.release = { items: [...items, ...releaseOf(change.release)], done };
+    } else if (change.action === 'promote') {
+      const attempt = attemptOf(change.attempt), version = change.version;
+      if (!attempt || !version || !Number.isInteger(version.number) || version.number < 2) throw Error('Invalid improvement version.');
+      // The chats the candidate learned from: a chat deleted (or gone) since
+      // the run's last check means the candidate is never kept.
+      if (!Array.isArray(change.sourceChatIds) || !change.sourceChatIds.length || change.sourceChatIds.length > 1000) throw Error('Invalid improvement sources.');
+      if (change.sourceChatIds.some((chatId: any) => typeof chatId !== 'string' || !chatId || records['forgottenChat:' + chatId] || records['task:' + chatId]?.kind !== 'conversation'))
+        return JSON.stringify({ conflict: 'sources', record: { ...record, release: { items, done } } });
+      if (record.current !== change.startVersion) return JSON.stringify({ conflict: true, record: { ...record, release: { items, done } } });
+      if (record.versions.some((item: any) => item?.number === version.number || (item?.jobId && item.jobId === version.jobId)))
+        return JSON.stringify({ duplicate: true, record: { ...record, release: { items, done } } });
+      // Older versions beyond the person's limit (never the new current one)
+      // are retired: unusable at once, their files freed by the release journal.
+      const keep = Math.min(5, Math.max(1, Number(records.improvementSettings?.keepVersions) || 2));
+      const versions = [...record.versions, version];
+      const older = versions.filter((item: any) => item.number !== version.number && item.status === 'kept' && item.binding).sort((a: any, b: any) => b.number - a.number);
+      const retire = older.slice(keep), retired = new Set(retire.map((item: any) => item.number));
+      const artifacts = change.artifacts && typeof change.artifacts === 'object' ? change.artifacts : {};
+      const artifactOf = (item: any) => typeof artifacts[item.jobId] === 'string' && artifacts[item.jobId] ? artifacts[item.jobId] : null;
+      record.versions = versions.map((item: any) => !retired.has(item.number) ? item
+        : { ...item, status: artifactOf(item) ? 'removing' : 'removed', retiredAt: attempt.at, binding: null, artifact: artifactOf(item) });
+      record.current = version.number;
+      record.lastCompletedAt = attempt.at;
+      record.attempts = [...record.attempts, attempt].slice(-MAX_IMPROVEMENT_ATTEMPTS);
+      record.release = { items: [...items, ...retire.filter(artifactOf).map((item: any) => ({ artifactId: artifactOf(item), version: item.number, jobId: item.jobId, reason: 'older-version' }))], done };
+      record.notice = change.notice && typeof change.notice === 'object' ? change.notice : null;
+      result = { retired: [...retired] };
+    } else if (change.action === 'released') {
+      // Files a release freed: recorded once per artifact; versions retired with
+      // that artifact become removed with the bytes actually reclaimed.
+      const freed = list(change.released).filter((item: any) => item && typeof item.artifactId === 'string' && !done[item.artifactId]);
+      for (const item of freed) done[item.artifactId] = { reclaimedBytes: Number(item.reclaimedBytes) || 0, deleted: item.deleted === true, at: Number(item.at) || 0 };
+      const bytes = new Map(freed.map((item: any) => [item.artifactId, Number(item.reclaimedBytes) || 0]));
+      record.versions = record.versions.map((item: any) => item?.status === 'removing' && bytes.has(item.artifact)
+        ? { ...item, status: 'removed', removedAt: done[item.artifact].at, freedBytes: bytes.get(item.artifact) } : item);
+      record.release = { items, done };
+    } else if (change.action === 'use') {
+      const number = change.number;
+      if (!Number.isInteger(number) || number < 1) throw Error('Version not found.');
+      if (number !== 1) {
+        const version = record.versions.find((item: any) => item?.number === number);
+        if (!version || version.status !== 'kept' || !version.binding) throw Error('That version is no longer on this Mac.');
+      }
+      if (record.current !== number) { record.current = number; record.switchedAt = Number(change.at) || 0; record.notice = null; }
+      record.release = { items, done };
+    } else if (change.action === 'pause') {
+      if (typeof change.paused !== 'boolean') throw Error('Choose on or off.');
+      record.paused = change.paused;
+      record.release = { items, done };
+    } else throw Error('Invalid improvement change.');
+    records[key] = record;
+    this.state = JSON.stringify(records);
+    return JSON.stringify({ ...(result || {}), record });
   }
   async forgetConversation(id: string): Promise<string> {
     const records = JSON.parse(this.state);
@@ -138,8 +438,24 @@ export class Device extends Actor {
         (j) => j?.id === job.id,
       )
     ) {
+      // Background model improvement (redesign phase 6) is the lowest
+      // priority: any other job cancels a waiting run and asks a running one
+      // to stop at its next safe point. An interactive job also drops
+      // improvement runs still waiting in the queue.
+      // Confirmed report steps use the separate report slot and leave it alone.
+      const reportSlot = job.kind === 'trend-calculate' &&
+        ((job.payload?.fromCsv === true && job.payload.confirmedOperation === 'monthly-sum') || typeof job.payload?.reuseToolId === 'string');
+      if (job.kind !== "model-improve" && !reportSlot) {
+        if (s.active?.kind === "model-improve") s.active.cancel = true;
+        if (!BACKGROUND_KINDS.includes(job.kind)) {
+          const dropped = s.queue.filter((j: any) => j.kind === "model-improve");
+          s.queue = s.queue.filter((j: any) => j.kind !== "model-improve");
+          s.history = [...s.history, ...dropped.map((j: any) => ({ ...j, status: "cancelled", finishedAt: Date.now() }))].slice(-200);
+        }
+      }
       s.queue.push({ ...job, status: "queued" });
-      if(job.kind === "conversation-turn" && s.active?.kind === "profile-adapt")s.active.cancel=true;
+      // Interactive replies stop background learning and rolling summaries.
+      if(job.kind === "conversation-turn" && ["profile-adapt", "chat-summary"].includes(s.active?.kind))s.active.cancel=true;
       this.state = JSON.stringify(s);
       if (job.notBefore > Date.now()) await this.alarm.set(job.notBefore);
     }
@@ -155,8 +471,11 @@ export class Device extends Actor {
         ((j.payload?.fromCsv === true && j.payload.confirmedOperation === 'monthly-sum') || typeof j.payload?.reuseToolId === 'string');
       return confirmedReport === reportOnly && (!j.notBefore || j.notBefore <= Date.now());
     };
-    // A waiting conversation gets the device before an idle model check.
-    let index = s.queue.findIndex(j => !['model-check','profile-adapt'].includes(j.kind) && eligible(j));
+    // A waiting conversation gets the device before an idle model check or
+    // background work (profile learning, rolling chat summaries), and all of
+    // them before background model improvement, which is always last.
+    let index = s.queue.findIndex(j => !BACKGROUND_KINDS.includes(j.kind) && eligible(j));
+    if (index < 0) index = s.queue.findIndex(j => j.kind !== 'model-improve' && eligible(j));
     if (index < 0) index = s.queue.findIndex(eligible);
     if (index < 0) return "null";
     const [job] = s.queue.splice(index, 1);

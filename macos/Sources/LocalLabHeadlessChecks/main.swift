@@ -45,6 +45,8 @@ struct LocalLabHeadlessChecks {
         try check(!TrustedNavigation.allows(URL(string: "http://user@127.0.0.1:4173/app/")), "credential-bearing local navigation allowed")
         let shareID = "2b7126b9-caa1-4b94-8e0d-5b2531721721"
         try checkWorkspaceFile()
+        try check(DisplayPreferences.reduceTransparencyScript(true) == "document.documentElement?.toggleAttribute('data-reduce-transparency', true);", "reduce transparency script changed")
+        try check(DisplayPreferences.reduceTransparencyScript(false).hasSuffix("'data-reduce-transparency', false);"), "transparency restore script changed")
         let shareURL = URL(string: "local-lab-share://response/" + shareID)!
         try check(ResponseSharing.turnID(from: shareURL) == shareID, "selected response UUID rejected")
         let percentEncodedShareID = "%32" + String(shareID.dropFirst())

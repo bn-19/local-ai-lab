@@ -6,9 +6,9 @@ test('saved training comparison shows measured values and retains baseline witho
  const {document,window}=parseHTML('<html><body></body></html>');globalThis.document=document;globalThis.Node=window.Node;
  try {
   const panel=tuningResultView({baseline:{score:26},adapted:{score:29},total:33,selected:'adapter',elapsedSeconds:43.2,model:'local-model'});
-  assert.match(panel.textContent,/26 \/ 33/);assert.match(panel.textContent,/29 \/ 33/);assert.match(panel.textContent,/Tuned adapter selected/);assert.match(panel.textContent,/Synthetic benchmark/);assert.match(panel.textContent,/separate local planner/);assert.equal(panel.querySelectorAll('meter').length,2);
+  assert.match(panel.textContent,/26 \/ 33/);assert.match(panel.textContent,/29 \/ 33/);assert.match(panel.textContent,/Tuned version selected/);assert.match(panel.textContent,/Synthetic benchmark/);assert.match(panel.textContent,/separate local planner/);assert.equal(panel.querySelectorAll('meter').length,2);
   const retained=tuningResultView({baseline:{score:8},adapted:{score:7},total:10,selected:'baseline'});
-  assert.match(retained.textContent,/Baseline retained/);assert.doesNotMatch(retained.textContent,/Tuned adapter selected/);
+  assert.match(retained.textContent,/Baseline retained/);assert.doesNotMatch(retained.textContent,/Tuned version selected/);
   const missing=tuningResultView({selected:'baseline'});assert.equal(missing.querySelectorAll('meter').length,0);assert.match(missing.textContent,/Not measured/);
  } finally {delete globalThis.document;delete globalThis.Node;}
 });

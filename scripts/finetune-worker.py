@@ -1,5 +1,5 @@
 """Fixed local QLoRA experiment. Invoked only while holding a Device reservation."""
-import sys, json, os, pathlib, subprocess, time, hashlib, importlib.metadata, math
+import sys, json, os, pathlib, subprocess, time, hashlib, importlib.metadata, math, re, unicodedata, difflib, collections
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
@@ -16,6 +16,50 @@ def _finite_number(value, label, minimum=0):
     return value
 
 
+# Held-out free-text replies (background model improvement) are scored with a
+# tolerant, deterministic rule instead of exact equality: the texts are
+# normalised (Unicode NFKC, case-folded, punctuation and spacing collapsed) and
+# pass when their token-overlap F1 or character similarity reaches the
+# threshold. Fixed checks and every other case stay exact. This is a rough
+# measure of "close to the reply the person kept", not a judgement of quality.
+SIMILAR_THRESHOLD = 0.6
+
+
+def _normalise_text(value):
+    text = unicodedata.normalize('NFKC', str(value)).casefold()
+    text = re.sub(r'[^\w\s]', ' ', text)
+    return ' '.join(text.split())
+
+
+# Both texts are capped before comparing. SequenceMatcher is much worse than
+# quadratic on repetitive text (two 4000-character texts can take seconds),
+# so its character comparison uses only the first MATCHER_CHARS; the token
+# overlap uses up to SIMILARITY_CHARS.
+SIMILARITY_CHARS = 8000
+MATCHER_CHARS = 2000
+
+
+def text_similarity(candidate, expected):
+    a, b = _normalise_text(str(candidate)[:SIMILARITY_CHARS * 2])[:SIMILARITY_CHARS], _normalise_text(str(expected)[:SIMILARITY_CHARS * 2])[:SIMILARITY_CHARS]
+    if a == b:
+        return 1.0
+    if not a or not b:
+        return 0.0
+    ta, tb = a.split(), b.split()
+    common = sum((collections.Counter(ta) & collections.Counter(tb)).values())
+    f1 = 0.0 if not common else 2 * common / (len(ta) + len(tb))
+    return max(f1, difflib.SequenceMatcher(None, a[:MATCHER_CHARS], b[:MATCHER_CHARS], autojunk=False).ratio())
+
+
+def case_passes(case, plan):
+    expected = case.get('expected')
+    if case.get('match') == 'similar' and case.get('critical') is not True:
+        if not isinstance(plan, dict) or not isinstance(plan.get('text'), str) or not isinstance(expected, dict) or not isinstance(expected.get('text'), str):
+            return False
+        return text_similarity(plan['text'], expected['text']) >= SIMILAR_THRESHOLD
+    return plan == expected
+
+
 def _validate_evaluation(name, evidence, final_cases):
     if not isinstance(evidence, dict) or not isinstance(evidence.get('cases'), list):
         raise ValueError(f'{name} evaluation cases are required')
@@ -30,7 +74,7 @@ def _validate_evaluation(name, evidence, final_cases):
             raise ValueError(f'{name} case {index} does not have the identical final ID and expected plan')
         if not isinstance(case.get('passed'), bool):
             raise ValueError(f'{name} case {case["id"]} has invalid pass evidence')
-        if case['passed'] != (case.get('plan') == final_case.get('expected')):
+        if case['passed'] != case_passes(final_case, case.get('plan')):
             raise ValueError(f'{name} case {case["id"]} pass evidence disagrees with its plan')
         if 'elapsedSeconds' in case:
             _finite_number(case['elapsedSeconds'], f'{name} case elapsedSeconds')
@@ -44,7 +88,7 @@ def _validate_evaluation(name, evidence, final_cases):
     return cases, score
 
 
-def evaluate_promotion_gate(baseline, adapted, final_cases, require_critical_gate=False):
+def evaluate_promotion_gate(baseline, adapted, final_cases, require_critical_gate=False, model_improvement=False):
     """Validate evidence and return the one promotion decision used by the worker."""
     if not isinstance(require_critical_gate, bool):
         raise ValueError('requireCriticalGate must be a boolean')
@@ -54,7 +98,7 @@ def evaluate_promotion_gate(baseline, adapted, final_cases, require_critical_gat
     adapted_cases, adapted_score = _validate_evaluation('adapted', adapted, final_cases)
     nonzero_lora_b = _integer(adapted.get('nonzeroLoRABParameters'), 'adapted nonzeroLoRABParameters')
     critical_ids = [case['id'] for case in final_cases if case.get('critical') is True]
-    if require_critical_gate and not critical_ids:
+    if (require_critical_gate or model_improvement) and not critical_ids:
         raise ValueError('Critical final cases are required')
     baseline_by_id = {case['id']: case for case in baseline_cases}
     adapted_by_id = {case['id']: case for case in adapted_cases}
@@ -66,7 +110,16 @@ def evaluate_promotion_gate(baseline, adapted, final_cases, require_critical_gat
     no_critical_regression = not regressions
     strict_checks = weights_changed and critical_passed and no_critical_regression
     promoted = aggregate_improved and (strict_checks if require_critical_gate else True)
+    task_gain = any(case.get('critical') is False and case['id'].startswith('heldout-') and
+                    not baseline_by_id[case['id']]['passed'] and adapted_by_id[case['id']]['passed'] for case in final_cases)
+    regression = any(case['passed'] and not adapted_by_id[case['id']]['passed'] for case in baseline_cases)
+    if model_improvement:
+        promoted = promoted and strict_checks and task_gain and not regression
     reasons = []
+    if model_improvement and not task_gain:
+        reasons.append('no_heldout_task_gain')
+    if model_improvement and regression:
+        reasons.append('paired_regression')
     if not aggregate_improved:
         reasons.append('aggregate_not_strictly_better')
     if require_critical_gate and not weights_changed:
@@ -76,7 +129,7 @@ def evaluate_promotion_gate(baseline, adapted, final_cases, require_critical_gat
     if require_critical_gate and not no_critical_regression:
         reasons.append('critical_regression')
     return {
-        'policy': 'strict-critical-v1' if require_critical_gate else 'legacy-strict-score-v1',
+        'policy': 'model-improvement-heldout-v1' if model_improvement else ('strict-critical-v1' if require_critical_gate else 'legacy-strict-score-v1'),
         'selected': 'adapter' if promoted else 'baseline',
         'promoted': promoted,
         'aggregate': {
@@ -178,7 +231,7 @@ def _evaluate(mode, run, manifest, model_path, mx):
         text = generate(model, tokenizer, prompt=prompt, max_tokens=token_limit, sampler=make_sampler(temp=0), verbose=False)
         try:
             value = {'text': text.strip()} if manifest.get('profile') == 'conversation-examples' else json.loads(text.strip(), parse_constant=_reject_constant)
-            passed = value == case['expected']
+            passed = case_passes(case, value)
         except (ValueError, TypeError):
             value = None
             passed = False
@@ -195,7 +248,7 @@ def _evaluate(mode, run, manifest, model_path, mx):
 
 
 def _run(run, manifest):
-    if manifest.get('requireCriticalGate') and not manifest.get('personalProfile') and manifest.get('baselineAdapter') is not None:
+    if manifest.get('requireCriticalGate') and not (manifest.get('personalProfile') or manifest.get('modelImprovement')) and manifest.get('baselineAdapter') is not None:
         raise ValueError('Reviewed tool training baseline must be the unchanged foundation model')
     started = time.monotonic()
     phases = [
@@ -215,7 +268,7 @@ def _run(run, manifest):
     baseline = _json_load(run / 'baseline.json')
     adapted = _json_load(run / 'adapted.json')
     final_cases = _json_load(run / 'final.json')
-    gate = evaluate_promotion_gate(baseline, adapted, final_cases, bool(manifest.get('requireCriticalGate', False)))
+    gate = evaluate_promotion_gate(baseline, adapted, final_cases, bool(manifest.get('requireCriticalGate', False)), bool(manifest.get('modelImprovement', False)))
     adapter = run / 'adapter/adapters.safetensors'
     if not adapter.is_file():
         raise RuntimeError('No trained weights produced')
@@ -240,10 +293,67 @@ def _run(run, manifest):
     _announce('Training review complete; '+('candidate promoted' if gate['promoted'] else 'base model retained'))
 
 
+SCORE_INPUT_BYTES = 256 * 1024
+GATE_INPUT_BYTES = 16 * 1024 * 1024
+
+
+class InputError(ValueError):
+    pass
+
+
+def _read_json_input(limit):
+    data = sys.stdin.buffer.read(limit + 1)
+    if len(data) > limit:
+        raise InputError(f'Input is larger than {limit} bytes.')
+    try:
+        payload = json.loads(data.decode('utf-8'), parse_constant=_reject_constant)
+    except (UnicodeDecodeError, ValueError) as error:
+        raise InputError(f'Input is not valid JSON: {error}') from None
+    if not isinstance(payload, dict):
+        raise InputError('Input must be a JSON object.')
+    return payload
+
+
+def _text_of(value, label):
+    # A plan or expected answer: absent/null, or an object whose optional text is a string.
+    if value is None:
+        return ''
+    if not isinstance(value, dict):
+        raise InputError(f'{label} must be an object.')
+    text = value.get('text', '')
+    if not isinstance(text, str):
+        raise InputError(f'{label}.text must be a string.')
+    return text
+
+
+def _score(payload):
+    case = payload.get('case')
+    if not isinstance(case, dict):
+        raise InputError('case must be an object.')
+    plan = payload.get('plan')
+    plan_text = _text_of(plan, 'plan')
+    expected_text = _text_of(case.get('expected'), 'case.expected')
+    if 'match' in case and not isinstance(case['match'], str):
+        raise InputError('case.match must be a string.')
+    return {'passed': case_passes(case, plan), 'similarity': round(text_similarity(plan_text, expected_text), 4)}
+
+
 def _dispatch(argv):
+    if len(argv) >= 2 and argv[1] == 'score':
+        try:
+            print(json.dumps(_score(_read_json_input(SCORE_INPUT_BYTES))))
+        except InputError as error:
+            print(f'score: {error}', file=sys.stderr)
+            sys.exit(2)
+        return
     if len(argv) >= 2 and argv[1] == 'gate':
-        payload = json.loads(sys.stdin.read(), parse_constant=_reject_constant)
-        result = evaluate_promotion_gate(payload['baseline'], payload['adapted'], payload['final'], payload.get('requireCriticalGate', False))
+        payload = _read_json_input(GATE_INPUT_BYTES)
+        for key in ('baseline', 'adapted'):
+            if not isinstance(payload.get(key), dict):
+                raise InputError(f'{key} must be an object.')
+        if not isinstance(payload.get('final'), list):
+            raise InputError('final must be a list.')
+        result = evaluate_promotion_gate(payload['baseline'], payload['adapted'], payload['final'], payload.get('requireCriticalGate', False), payload.get('modelImprovement', False))
         print(json.dumps(result, allow_nan=False))
         return
     if len(argv) != 3:

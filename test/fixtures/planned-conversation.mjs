@@ -5,6 +5,7 @@ let cached = false, unreadableModel = false;
 const model = { id:'local-coder', digest:'fixture', runtime:'ollama', context:8192 };
 const starter={id:'starter-chat',runtime:'mlx',revision:'a'.repeat(40),context:8192};
 let selection=model;
+const usedBindings = [];
 mock.module('../../lib/actors.mjs',{namedExports:{state:async()=>store,save:async(k,v)=>{store[k]=v;},project:{finishInstantConversation:async (id,value)=>{
   const {initialTask,job,turn}=JSON.parse(value);
   const task=store['task:'+id]??initialTask;
@@ -17,8 +18,12 @@ mock.module('../../lib/actors.mjs',{namedExports:{state:async()=>store,save:asyn
 mock.module('../../lib/quarter-sales.mjs',{namedExports:{salesColumns:()=>{},salesPeriods:()=>{}}});
 mock.module('../../lib/tool-artifacts.mjs',{namedExports:{trainingModel:{repository:starter.id,revision:starter.revision}}});
 mock.module('../../lib/general-conversation.mjs',{namedExports:{
-  generalSetup: async (request,bound) => {if(unreadableModel)throw Object.assign(Error("Model-file read failed"),{code:"EIO"});assert.match(request,/Python|first hint|this CSV/);if(bound)assert.deepEqual(bound,selection);
-    return {model:selection,downloadGB:cached?0:1,modelCached:cached,runtimeReady:true};},generalTurn:async()=>{},
+  generalSetup: async (request,bound) => {if(unreadableModel)throw Object.assign(Error("Model-file read failed"),{code:"EIO"});assert.match(request,/Python|first hint|this CSV/);const exact = bound ? { ...bound, context: 8192 } : selection;
+    return {model:exact,downloadGB:cached?0:1,modelCached:cached,runtimeReady:true};},
+  generalTurn:async(_job, task) => {
+    usedBindings.push(task.prepared?.binding?.fingerprint);
+    return { prepared: task.prepared ?? { selected: 'baseline' }, action: 'respond', answer: { kind: 'text', text: 'Ready' } };
+  },
 }});
 const {conversationPlan,queueConversation}=await import('../../lib/conversations.mjs');
 const id=crypto.randomUUID(),request='Write a Python function.';
@@ -115,3 +120,91 @@ const csvJob=await queueConversation(csvId,{...instant,request:csv,turnId:crypto
 assert.equal(csvJob.transport,'local-instant');
 assert.equal(store['task:'+csvId].turns[0].answer.text,'Fir: 7\nOak: 1');
 assert.equal(count,beforeCsv);
+
+// New chat in a model: the turn carries an optional modelId, checked against
+// the account's model records; the new chat stores it.
+{
+  const modelId = crypto.randomUUID();
+  const modelKey = 'model:' + modelId;
+  store[modelKey] = { id:modelId, name:'Code drafts', kind:'chat', status:'in-use', chatIds:[], createdAt:1 };
+  const inModel = crypto.randomUUID();
+  const fresh = { ...instant, request, turnId:crypto.randomUUID(), parent:null };
+  assert.throws(() => queueConversation(inModel, { ...fresh, modelId:'../model' }, enqueue), /Invalid conversation turn/);
+  await assert.rejects(queueConversation(inModel, { ...fresh, modelId:crypto.randomUUID() }, enqueue), /Model not found/);
+  await assert.rejects(queueConversation(inModel, { ...fresh, modelId }, enqueue), /exact setup/);
+  store[modelKey].baseModel = model;
+  unreadableModel = false;
+  const namedPlan = await conversationPlan({ kind:'general', request, modelId });
+  assert.equal(namedPlan.model.digest, model.digest, 'named Ollama model stays selected while default planner selects MLX');
+  assert.notEqual(namedPlan.plan.key, (await conversationPlan({ kind:'general', request })).plan.key);
+  await assert.rejects(queueConversation(inModel, { ...fresh, modelId }, enqueue), /Approve the local download/);
+  const admitted = await queueConversation(inModel, { ...fresh, modelId, planKey:namedPlan.plan.key, allowSetup:true }, enqueue);
+  assert.equal(store['task:' + inModel].modelId, modelId, 'the chat records its model');
+  assert.equal(store['task:' + inModel].model.digest, model.digest);
+  await runConversation(admitted, new AbortController().signal, async () => {});
+  admitted.status = 'ready';
+  const next = { ...fresh, turnId:crypto.randomUUID(), parent:store['task:' + inModel].turns.at(-1).id };
+  await assert.rejects(queueConversation(inModel, { ...next, modelId:crypto.randomUUID() }, enqueue), /different model/);
+  store['model:' + modelId] = { ...store['model:' + modelId], status:'deleted' };
+  await assert.rejects(queueConversation(crypto.randomUUID(), { ...fresh, turnId:crypto.randomUUID(), modelId }, enqueue), /Model not found/);
+}
+// A named MLX model starts from the saved adapter and uses a kept version
+// on subsequent turns without rewriting the original binding.
+{
+  const modelId = crypto.randomUUID(), sourceId = crypto.randomUUID(), target = crypto.randomUUID();
+  const base = { repository: starter.id, revision: starter.revision, fingerprint: 'reviewed-base' };
+  const original = { base, adapter: { path: 'original', files: { 'adapters.safetensors': { sha256: 'a' } } }, fingerprint: 'original' };
+  const improved = { ...original, adapter: { path: 'improved' }, fingerprint: 'improved' };
+  const stored = 'model:' + modelId;
+  store[stored] = { id:modelId, name:'Model with an adapter', kind:'chat', baseModel:starter, createdFromChat:sourceId, chatIds:[sourceId] };
+  store['task:' + sourceId] = { id:sourceId, kind:'conversation', recipeKind:'general', model:starter, turns:[],
+    prepared:{ binding:original, selected:'adapter', recipeId:'saved-recipe' } };
+  cached = true;
+  const opening = await conversationPlan({ request, modelId });
+  const first = { ...instant, request, turnId:crypto.randomUUID(), modelId, planKey:opening.plan.key };
+  const admitted = await queueConversation(target, first, enqueue);
+  assert.deepEqual(store['task:' + target].prepared.binding, original);
+  await runConversation(admitted, new AbortController().signal, async () => {});
+  admitted.status = 'ready';
+  assert.equal(usedBindings.at(-1), 'original');
+  const change = 'improvement:' + modelId;
+  store[change] = { current: 2, versions: [{ number:2, status:'kept', binding:improved }] };
+  const next = { ...instant, request, turnId:crypto.randomUUID(), parent:first.turnId };
+  const reply = await queueConversation(target, next, enqueue);
+  store[change].current = 1;
+  await assert.rejects(runConversation(reply, new AbortController().signal, async () => {}), /named model changed/);
+  store[change].current = 2;
+  await runConversation(reply, new AbortController().signal, async () => {});
+  reply.status = 'ready';
+  assert.equal(usedBindings.at(-1), 'improved');
+  assert.equal(store['task:' + target].prepared.binding.fingerprint, 'original');
+  assert.equal(store['task:' + target].turns.at(-1).modelVersion, 2);
+  const active = await conversationPlan({ request, modelId });
+  assert.notEqual(active.plan.key, opening.plan.key, 'approval belongs to the selected version');
+  const unknown = { ...improved, base: { ...base, fingerprint: 'other-base' } };
+  store[change].versions[0].binding = unknown;
+  await assert.rejects(conversationPlan({ request, modelId }), /active model version cannot be verified/);
+  await assert.rejects(queueConversation(target, { ...next, turnId:crypto.randomUUID(), parent:next.turnId }, enqueue),
+    /active model version cannot be verified/);
+}
+// A model-free chat already linked by a prior build still gives hints,
+// and an eventual model-dependent turn uses ordinary review.
+{
+  const original = 'task:' + csvId, oldModel = crypto.randomUUID();
+  store['model:' + oldModel] = { id: oldModel, kind: 'chat', name: 'Old empty model', baseModel: null,
+    recipeKind: 'general', chatIds: [csvId], createdFromChat: csvId };
+  const id = crypto.randomUUID(), parent = crypto.randomUUID();
+  store['task:' + id] = { ...store[original], id, modelId: oldModel, request: local,
+    turns: [{ id: parent, request: local, answer: { kind: 'text', text: 'First hint' } }] };
+  const nextHint = 'I subtracted 3 from both sides. Give me the next hint.';
+  assert.deepEqual(await conversationPlan({ taskId: id, request: nextHint, instantReplyVersion: 1 }), { kind: 'general', instantReply: true });
+  const reply = await queueConversation(id, { ...instant, request: nextHint, parent, turnId: crypto.randomUUID() }, enqueue);
+  assert.equal(reply.transport, 'local-instant');
+  const next = { ...instant, request, parent: reply.payload.turnId, turnId: crypto.randomUUID() };
+  const ordinary = await conversationPlan({ taskId: id, request });
+  const queued = await queueConversation(id, { ...next, planKey: ordinary.plan.key }, enqueue);
+  assert.equal(queued.payload.namedBinding, undefined);
+  await runConversation(queued, new AbortController().signal, async () => {});
+  await assert.rejects(conversationPlan({ request, modelId: oldModel }), /exact setup/);
+}
+console.log('model chat admission ok');

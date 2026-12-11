@@ -2,7 +2,7 @@
 
 ## Conversational drafts
 
-In Conversation, describe the reply you want. You can paste the original message separately. The companion picks a compatible local writing model and runs four fictional checks before displaying the first draft or clarification. A saved conversation keeps its model, the original message and its revision history. You can reopen it from Tools & tasks, request a change and copy a draft. Email is never sent by Local Lab.
+In Conversation, describe the reply you want. You can paste the original message separately. The companion picks a compatible local writing model and runs four fictional checks before displaying the first draft or clarification. A saved conversation keeps its model, the original message and its revision history. You can reopen it from the sidebar, request a change and copy a draft. Email is never sent by Local Lab.
 
 Drafts use generated prose. Local editorial checks compare them with the author’s instructions, and lines marked PRIVATE, INTERNAL or CONFIDENTIAL are filtered from the conversation inputs. The author reviews the finished text. The email workflow uses existing weights. Setup may require an approved download. The saved tool described below supports the separate approved-sentence workflow.
 

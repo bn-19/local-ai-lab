@@ -44,6 +44,12 @@ export function toolBuilderView(api,{getDataset,getCapabilities=()=>({}),onKindC
   function reset(){form.hidden=false;setup.hidden=true;setup.replaceChildren();feedback.textContent='';review.disabled=false;onReview(false);refresh();}
   section.resetReview=reset;
   section.chooseKind=value=>{kind.value=value;kind.dispatchEvent(new Event('change'));};
+  // From a chat (redesign phase 4): a sales report built from the person's own request.
+  section.prefill=({request}={})=>{
+    if(kind.value!=='sales'){kind.value='sales';toneField.hidden=true;columns.hidden=false;onKindChange('sales');}
+    reset();
+    if(typeof request==='string'&&request.trim())purpose.value=request.replace(/\s+/g,' ').trim().slice(0,2000);
+  };
   form.addEventListener('submit',async event=>{event.preventDefault();refresh();review.disabled=true;feedback.textContent='Checking local setup…';
     try{
       const body=input(),key=JSON.stringify(body),dataset=getDataset(),plan=await api.post('/api/tools/recommend',body);
@@ -105,7 +111,7 @@ export function savedToolView(tool,result,api,{onJob,onError,preview=null,onRecr
     const labels={revenue:'Sales revenue',average_order_value:'Average order value',orders:'Order count',top_products:'Top products'};
     const answer=el('section',{class:'tool-answer'},el('h2',{},result.request),el('p',{class:result.clarification?'answer-clarification':'answer-value'},result.clarification||`${labels[result.plan.metric]||result.plan.metric}: ${typeof result.answer==='number'?number(result.answer):result.answer===null?'No matching data':'Product ranking below'}`));
     if(Array.isArray(result.answer))answer.append(el('ol',{},result.answer.map(row=>el('li',{},`${row.product}: ${number(row.revenue)}`))));
-    answer.append(el('p',{class:'answer-caption'},`${result.selection==='adapter'?'Your saved tuned model':'Retained base model'} · ${number(result.elapsedMs/1000)}s model runtime · ${result.clarification?'No calculation performed':'Calculated from your CSV'}`),el('details',{},el('summary',{},'Answer details'),el('pre',{},JSON.stringify(result,null,2))));panel.append(answer);
+    answer.append(el('p',{class:'answer-caption'},`${result.selection==='adapter'?'Your saved tuned model':'Retained base model'} · ${number(result.elapsedMs/1000)}s on this Mac · ${result.clarification?'No calculation performed':'Calculated from your CSV'}`),el('details',{},el('summary',{},'Answer details'),el('pre',{},JSON.stringify(result,null,2))));panel.append(answer);
   }
   panel.append(el('details',{class:'tool-setup-details'},el('summary',{},'Saved setup'),el('p',{},tool.scope),el('p',{},tool.selected==='adapter'?'Tuned weights saved for this tool.':'The base model was retained because the candidate did not pass promotion checks.'),el('p',{},`Held-out checks: unchanged model ${evaluation.baseline.score}/${evaluation.total}; candidate ${evaluation.adapted.score}/${evaluation.total}.`),el('details',{},el('summary',{},'Model, weight fingerprints and evaluation'),el('pre',{},JSON.stringify({binding:tool.binding,evaluation},null,2)))));
   return panel;
@@ -175,7 +181,8 @@ export function savedEmailToolView(tool, result, api, {onJob, onError, onRecreat
         answer.append(el('button', {type:'button', class:'secondary', onClick:()=>facts.focus()}, 'Add the missing detail'));
       }
     }
-    const staleNote = el('p', {role:'status', hidden:true}, 'Saved for previous inputs. A new draft is required to copy these changes.');
+    // Always rendered; its text appears only while the draft is stale.
+    const staleNote = el('p', {role:'status', class:'reply-stale-note'});
     answer.append(staleNote);
     let copy;
     if (result.draft) {
@@ -193,7 +200,8 @@ export function savedEmailToolView(tool, result, api, {onJob, onError, onRecreat
       const stale = !result.input || incoming.value.trim() !== (input.incoming || '').trim() ||
         facts.value.trim() !== (input.facts || '').trim() || commitments.value.trim() !== (input.commitments || '').trim();
       answer.dataset.stale = String(stale);
-      staleNote.hidden = !stale;
+      const note = stale ? 'Saved for previous inputs. A new draft is required to copy these changes.' : '';
+      if (staleNote.textContent !== note) staleNote.textContent = note;
       if (copy) { copy.disabled = stale; if (stale) copy.textContent = 'Copy draft'; }
     };
     updateDraftState();

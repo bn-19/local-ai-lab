@@ -75,4 +75,31 @@ test('companion setup opts in to the hosted origin documented in the README', as
   assert.ok(commands.includes('LOCAL_LAB_ORIGIN=' + new URL(hosted).origin + ' npm run dev'));
   assert.ok(commands.includes('npm run dev'));
   assert.equal(setup.querySelector('a').getAttribute('href'), LOOPBACK + '/app/');
+  const guided = document.querySelector('#pair-options .boundary');
+  assert.match(guided.textContent, /Continue in the in-app workspace/);
+  assert.equal(guided.querySelector('code, input'), null, 'the app path does not ask for a token or command');
+  const manual = document.querySelector('#manual-pair');
+  assert.match(manual.textContent, /Finder/);
+  assert.equal(manual.querySelector('#pair-token').getAttribute('type'), 'password');
+});
+
+test('poll errors say whether the companion answered: network failures vs HTTP errors', async t => {
+  let mode = 'http';
+  const api = new LocalAPI({ origin: LOOPBACK, fetcher: async url => {
+    if (url.endsWith('/api/health')) return response({ machine: {}, runtimes: {} });
+    if (mode === 'http') return response({ error: 'Busy' }, 500);
+    throw new TypeError('Failed to fetch');
+  } });
+  const events = [];
+  const stop = observeLocalActivity(event => { if (event.type === 'error') events.push(event); });
+  t.after(() => { stop(); api.disconnect(); });
+  await api.pair('fixture');
+  await api.refreshActivity().catch(() => {});
+  mode = 'down';
+  await api.refreshActivity().catch(() => {});
+  api.stopActivity();
+  const http = events.find(event => event.status === 500);
+  assert.equal(http.network, false); assert.equal(http.error, 'Busy');
+  const down = events.at(-1);
+  assert.equal(down.network, true); assert.match(down.error, /Cannot reach the local companion/);
 });

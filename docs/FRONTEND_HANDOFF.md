@@ -13,7 +13,7 @@
 
 ## Workspace
 
-The native app opens Conversation when the companion supports it. Create a tool, CSV trends, saved tasks and Activity share the same paired session. One-time CSV, text and document tasks are available from the workspace. The build and development server use the same public-file list in `web/scripts/assets.mjs`.
+The native app opens Conversation when the companion supports it. Files, monthly reports and reusable model builds run as cards in the chat (`web/src/result-card.js`, the trends engine in card mode and the tool builder); saved one-off work is listed on the Models page. One-time CSV, text and document tasks stay in the workspace (More › One-time task). Activity shares the same paired session. The build and development server use the same public-file list in `web/scripts/assets.mjs`.
 
 ## Backend boundary
 
