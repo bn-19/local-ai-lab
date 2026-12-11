@@ -119,7 +119,7 @@ test('a run on an Ollama chat stores version 1, learns only from shareable repli
   const status = withPreferences(improvementStatus({ records: await db.read(), model, machine: idle, now: NOW }), { records: await db.read(), model, machine: idle, now: NOW });
   assert.equal(status.supported, true, 'an Ollama model still improves');
   assert.equal(status.weightsSupported, false);
-  assert.equal(status.label, 'Learned from 3 of your replies');
+  assert.equal(status.label, 'Learned from 3 replies marked Good');
   assert.equal(status.preferences.current.text, GUIDE);
 });
 
@@ -167,6 +167,12 @@ test('versions: each run adds one, the person can go back, turn it off and on; o
   const db = await store(records);
   for (let index = 1; index <= MAX_PREFERENCE_VERSIONS + 2; index++) {
     const text = `Use short bullet lists. Keep replies under ${index * 10} words. Lead with the decision.`;
+    if (index > 1) {
+      const current = (await db.read())['task:' + main.id];
+      await db.put('task:' + main.id, { ...current, turns: [...current.turns,
+        { id: id(), request: 'Prepare recap ' + index, answer: { kind: 'text', text: 'Notes ' + index },
+          feedback: { rating: 'good', at: NOW + index } }] });
+    }
     await runLearnedPreferences(run(model), new AbortController().signal, async () => {}, deps(db, model, { text }));
   }
   let saved = (await db.read())[recordKey(model.id)].preferences;
@@ -206,7 +212,7 @@ test('scheduling: opt-in, per-model pause, thresholds, interval, idle and power'
   paused.records[recordKey(paused.model.id)] = { modelId: paused.model.id, paused: true };
   assert.equal(gate(paused).code, 'model-paused');
   const few = gate(world({ good: PREFERENCE_MIN_EXAMPLES - 1 }));
-  assert.deepEqual([few.code, few.text], ['collecting', `Learning your preferences · 2 of ${PREFERENCE_MIN_EXAMPLES} replies`]);
+  assert.deepEqual([few.code, few.text], ['collecting', `Learning your preferences · 2 of ${PREFERENCE_MIN_EXAMPLES} replies marked Good`]);
   assert.equal(gate(world({ good: PREFERENCE_MIN_EXAMPLES })).ready, true);
   // New replies are those no kept guide learned from; three are needed, and 30 minutes since the last guide.
   const learned = world({ good: 5 });
@@ -253,10 +259,35 @@ test('any Mac and runtime: an 8 GB MLX Mac and Ollama chats learn preferences wh
   assert.match(preferenceSupportFor(email.model, email.records).reason, /Email models/);
   // The brief stays small: newest examples within a byte budget, each clipped.
   const long = Array.from({ length: 60 }, (_, index) => ({ source: 'good', request: 'R'.repeat(5000), response: 'A'.repeat(5000), at: index }));
-  const brief = preferenceBrief(long, GUIDE);
+  const { brief, examples: included } = preferenceBrief(long);
   assert.ok(JSON.stringify(brief).length < 12000);
-  assert.equal(brief.previousGuide, GUIDE);
+  assert.equal(included.length, brief.examples.length);
   assert.equal(brief.examples[0].request.length, 600);
+});
+
+test('guide counts and versions include only the Good pairs actually packed in the local input', async () => {
+  const { records, model, main } = world({ good: 28 });
+  const pinned = { id: id(), request: 'An unapproved reply', answer: { kind: 'text', text: 'Pin only' } };
+  main.turns.push(pinned);
+  main.pins = [{ source: { role: 'assistant', turnId: pinned.id }, text: 'Pin only' }];
+  const db = await store(records), d = deps(db, model);
+  const result = await runLearnedPreferences(run(model), new AbortController().signal, async () => {}, d);
+  const used = d.calls[0].brief.examples;
+  assert.equal(used.length, 24);
+  assert.ok(used.every(example => example.source === 'good'));
+  assert.ok(!JSON.stringify(used).includes('Pin only'));
+  const version = (await db.read())[recordKey(model.id)].preferences.versions[0];
+  assert.equal(result.exampleCount, used.length);
+  assert.equal(version.exampleCount, used.length);
+  assert.equal(version.exampleIds.length, used.length);
+  assert.deepEqual(version.sources, { good: 24, corrected: 0, pinned: 0 });
+
+  const few = world({ good: 2 });
+  few.main.turns.push(pinned);
+  few.main.pins = main.pins;
+  const gate = preferencesGate({ records: few.records, model: few.model, machine: idle, now: NOW });
+  assert.equal(gate.ready, false);
+  assert.equal(gate.examples, 2);
 });
 
 test('the guide reaches the system instructions of both MLX and Ollama chats', () => {

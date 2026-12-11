@@ -55,7 +55,7 @@ export function improvementSection(api, { onChanged = () => {} } = {}) {
   const preferencesToggle = el('button', { type: 'button', class: 'text-button' }, 'Turn off');
   const preferencesBack = el('button', { type: 'button', class: 'text-button', hidden: true }, 'Go back');
   const preferencesTried = el('p', { class: 'muted improvement-preferences-tried', hidden: true });
-  const preferencesNote = el('p', { class: 'muted' }, 'Written on this Mac by the model, from replies you marked Good, corrected or pinned. It describes how you like replies, not facts, and is added to this model’s chats as a quoted guide. Turn it off at any time.');
+  const preferencesNote = el('p', { class: 'muted' }, 'Written on this Mac by the model, from replies you marked Good. It describes style and is used in this model’s chats when memory is enabled. Turn it off at any time.');
   const preferencesBlock = el('div', { class: 'improvement-preferences', hidden: true }, preferencesTitle, preferencesLine, guide,
     el('div', { class: 'model-page-actions' }, preferencesToggle, preferencesBack), preferencesTried, preferencesNote);
   const details = el('div', { class: 'improvement-details' }, learned, actions, preferencesBlock, versionsTitle, versions, tried, privacy);

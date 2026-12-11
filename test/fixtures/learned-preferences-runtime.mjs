@@ -100,7 +100,7 @@ assert.equal(generated.at(-1).model.id, ollama.id, 'the model’s own runtime wr
 assert.equal(generated.at(-1).brief.examples.length, 4);
 await finish(job);
 status = await runtime.modelImprovement(modelId);
-assert.equal(status.label, 'Learned from 4 of your replies');
+assert.equal(status.label, 'Learned from 4 replies marked Good');
 assert.equal(status.preferences.current.text, guide);
 
 // A reply in the model's chat gets the guide; the turn records which version.
@@ -131,7 +131,7 @@ assert.equal((await runtime.improvementJob(later, new AbortController().signal, 
 assert.equal(generated.length, 1, 'a run without current opt-in never reaches the model');
 
 // Improve now on this model, with too few new replies: it says so instead of queueing.
-await assert.rejects(runtime.improveNow(modelId, enqueue), /Up to date/);
+await assert.rejects(runtime.improveNow(modelId, enqueue), /Waiting for more replies marked Good/);
 // One new Good reply: Improve now runs the light path (the person asked), even with scheduling off.
 await actor.turnFeedback(chatId, turn.id, JSON.stringify({ rating: 'good', at: 99 }));
 answer = { text: 'Okay! Here is a guide you will love.' };
@@ -143,3 +143,10 @@ await runtime.improvementJob(manualJob, new AbortController().signal, async () =
 status = await runtime.modelImprovement(modelId);
 assert.equal(status.preferences.current.number, 1, 'a malformed guide never replaces the current one');
 assert.match(status.preferences.tried[0].reason, /chatter/);
+
+const ordinaryTask = (await read())['task:' + chatId];
+await save('task:' + chatId, { ...ordinaryTask, useModelMemory: false });
+turn = await send('Summarise a synthetic private review.');
+assert.equal(seen.at(-1).learnedPreferences, undefined);
+assert.equal(turn.preferencesVersion, undefined);
+assert.equal(turn.privateTurn, true);

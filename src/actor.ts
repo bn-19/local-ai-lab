@@ -357,6 +357,8 @@ export class Project extends Actor {
         preferences.attempts = [...preferences.attempts, attempt].slice(-MAX_IMPROVEMENT_ATTEMPTS);
         if (change.counted === true) preferences.lastCompletedAt = attempt.at;
       } else if (change.action === 'preferences-add') {
+        if (preferences.off || (change.expectedCurrent !== undefined && change.expectedCurrent !== preferences.current))
+          return JSON.stringify({ conflict: 'preferences' });
         const attempt = attemptOf(change.attempt), version = change.version;
         if (!attempt || !version || typeof version.text !== 'string' || !version.text.trim() || version.text.length > PREFERENCE_CHARS ||
             !Number.isInteger(version.exampleCount) || version.exampleCount < 1 || !Number.isFinite(version.createdAt))
