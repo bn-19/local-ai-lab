@@ -847,6 +847,9 @@ test('progress: plain text for every state, from the record and the gate', () =>
   kept.records[recordKey(kept.model.id)] = { modelId: kept.model.id, current: 3, lastCompletedAt: NOW - MIN_INTERVAL_MS - 1,
     versions: [{ number: 2, status: 'kept', exampleCount: 10 }, { number: 3, status: 'kept', exampleCount: 12 }], attempts: [promoted] };
   assert.deepEqual(progress(kept), { text: 'v3 · learned from 12 replies · Waiting for 8 more new feedback examples', lastRun: 'New version v3 kept: 7 of 9 checks right, up from 5' });
+  // A run the local judge decided says what the judge found, not overlap counts.
+  kept.records[recordKey(kept.model.id)].attempts = [{ ...promoted, method: 'judge', judge: { wins: 6, losses: 1, ties: 2, judged: 9 } }];
+  assert.equal(progress(kept).lastRun, 'New version v3 kept: a local judge preferred it on 6 of 9 held-out replies');
   kept.records[recordKey(kept.model.id)].attempts = [promoted, { at: NOW, outcome: 'kept-current', reason: 'No held-out user task improved.', exampleIds: used }];
   assert.equal(progress(kept).lastRun, 'Last try not kept. No held-out user task improved.');
   kept.records[recordKey(kept.model.id)].attempts = [promoted, { at: NOW, outcome: 'discarded', reason: 'Some chats or replies it learned from were deleted or made private while it ran, so it was not kept.' }];
