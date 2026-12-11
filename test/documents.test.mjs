@@ -4,13 +4,14 @@ import {mkdtemp,writeFile,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {execFileSync} from 'node:child_process';
-import {decodeDocument,documentChunks,extractDocument} from '../lib/documents.mjs';
+import {decodeDocument,documentChunks,documentReaders,extractDocument} from '../lib/documents.mjs';
 test('document input rejects binary, malformed UTF-8, empty and oversized text',()=>{
  for(const value of [Buffer.from([255]),Buffer.from([0]),Buffer.from('   '),Buffer.from('a'.repeat(24001))])assert.throws(()=>decodeDocument(value));
  const code='import os\nos.remove("file")';assert.equal(decodeDocument(Buffer.from(code)),code);
  const text='🦇'.repeat(3000);const chunks=documentChunks(text);assert.equal(chunks.join(''),text);assert.ok(chunks.every(c=>Buffer.byteLength(c)<=4000));
 });
 test('extract text and DOCX without executing contents, reject archive entities',async()=>{
+ assert.equal((await documentReaders()).docx,true);
  const dir=await mkdtemp(path.join(tmpdir(),'local-lab-doc-test-'));
  try {
   const text=path.join(dir,'text');await writeFile(text,'The launch date is November 12.');assert.equal(await extractDocument(text,'notes.md'),'The launch date is November 12.');
@@ -32,6 +33,7 @@ with zipfile.ZipFile(sys.argv[1],'w') as z:
 });
 test('PDF extraction reads actual text when pypdf is installed',async t=>{
  try{execFileSync('python3',['-c','import pypdf'],{stdio:'ignore'});}catch{t.skip('pypdf not installed');return;}
+ assert.equal((await documentReaders()).pdf,true);
  const dir=await mkdtemp(path.join(tmpdir(),'local-lab-pdf-test-'));const file=path.join(dir,'document');
  try {
  execFileSync('python3',['-c',`from pypdf import PdfWriter
