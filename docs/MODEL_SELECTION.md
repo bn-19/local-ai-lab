@@ -26,11 +26,22 @@ These are app resource estimates, not official minimum requirements or comparati
 
 `recommendModels` adds `fit`, `fitLabel` and `fitReason` to each candidate; a model labelled too big or unsupported is never compatible, so it is never selected. `/api/health` adds `starter` (one suggestion for first launch) and `catalogFit` (every reviewed model with its label). The welcome shows "We suggest … for this Mac" with the label, the reason and one setup button; the Models page lists the base models with their labels, and Setup details shows the label for each candidate.
 
-Memory tiers cap how large a model is suggested first: 8 GB Macs up to a 6 GB budget, 16–18 GB up to 10 GB, 24–36 GB up to 18 GB, 48 GB and larger up to 40 GB. The starter is the largest general text model within the tier cap that runs well, else the largest that will run. For other tasks the balanced and quality priorities add the memory budget of a model that runs well within its tier to its score, so bigger Macs prefer bigger reviewed models; the speed priority keeps the smaller pick.
+Memory tiers live in `lib/model-tiers.mjs`, the single source of truth for which model sizes each Mac is offered, for chat and separately for weight tuning:
+
+| Tier | Chat: largest size offered | Chat: budget suggested first | Tuning: largest base |
+| --- | --- | --- | --- |
+| 8 GB | 4B | 6 GB | none |
+| 16–18 GB | 4B | 10 GB | none |
+| 24 GB | 4B | 14 GB | 4B (reviewed MLX base; 24 GB, 8 GB available, 8 GB disk) |
+| 32–36 GB | 14B | 18 GB | 8B |
+| 48 GB | 14B | 28 GB | 14B |
+| 64 GB and larger | 32B (total, so a 30B mixture-of-experts counts as 30B) | 40 GB | 14B |
+
+Up to 24 GB these match what the app offers today. The 32 GB+ rows are planning limits for unverified candidates and are confirmed on a Mac before any candidate is promoted. A model larger than its tier offers is not compatible (reason: larger than this Mac's memory tier offers) even when its memory fit label is truthful. The starter is the largest general text model within the tier cap that runs well, else the largest that will run. For other tasks the balanced and quality priorities add the memory budget of a model that runs well within its tier to its score, so bigger Macs prefer bigger reviewed models; the speed priority keeps the smaller pick.
 
 With today's two-model catalog every Apple silicon Mac with 8 GB or more gets Qwen3 4B as its starter ("Will run, but close other apps" on 8 GB). Its first-launch setup is the reviewed MLX chat download of the same base (`starterSetup:'chat'`). A larger starter uses the approved catalog install: the welcome requests a recommendation, checks that it selected the suggested model and that the approved byte limit is no larger than the size on the button, then posts that approval to `/api/models/install`.
 
-Bigger tiers are a data-only addition: a catalog entry with its exact official manifest digest, layer sizes and license, plus the byte-identical manifest in `lib/manifests/`. Candidates not yet added because their manifests have not been verified here: `qwen3:8b` (16 GB tier), `qwen3:14b` (24–36 GB tier), `qwen2.5-coder:7b` (coding on 16 GB+). `test/model-fit.test.mjs` checks simulated 8–128 GB profiles, low free memory, low disk and non–Apple silicon machines, using clearly hypothetical entries for the larger tiers.
+Bigger models for 32 GB and larger Macs are listed as clearly marked placeholders (`placeholderCatalog` in `lib/model-catalog.mjs`: `verified:false`, `placeholder:true`, digest, sizes, budgets and license `null`): `qwen3:8b`, `qwen3:14b`, `qwen2.5-coder:7b` and `qwen3:30b-a3b`, plus MLX tuning bases `mlx-community/Qwen3-8B-4bit` and `mlx-community/Qwen3-14B-4bit` in `lib/model-tiers.mjs`. They fail closed: `catalog` holds only entries that pass `isVerifiedEntry` and whose manifest file in `lib/manifests/` hashes to the pinned digest, and `recommendModels`, `starterPick`, `catalogFit`, `catalogModel` and `reviewedManifest` each drop or refuse unverified entries again, so nothing can install, recommend, pick or download a placeholder, and the app behaves on every Mac exactly as without them. Promotion and the exact checks are in [bigger-models-verification.md](bigger-models-verification.md). `test/model-tiers.test.mjs` proves the exclusion and shows, for simulated 8–128 GB Macs, which models would be offered once each candidate is verified (fixture values, not measurements); `test/model-fit.test.mjs` covers labels, low free memory, low disk and non–Apple silicon machines.
 
 ## Selection and saved identity
 

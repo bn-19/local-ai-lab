@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Add memory tiers for chat and weight tuning up to 64 GB+ Macs, with unverified placeholder entries for bigger models (Qwen3 8B, 14B, 30B A3B; Qwen2.5 Coder 7B) that are never installed, recommended or downloaded until verified on a Mac (docs/bigger-models-verification.md).
 - Label every reviewed model as running well, close, or too big for this Mac, suggest one starter model on first launch by memory tier, and prefer larger reviewed models on Macs with more memory.
 - Keep requested names and exact sentence counts in short drafts, and run installed-model comparisons only when requested.
 - Show download approval and progress during first model setup.

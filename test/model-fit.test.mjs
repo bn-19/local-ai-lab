@@ -61,7 +61,7 @@ test('starter pick per simulated Mac uses the reviewed catalog', () => {
     assert.equal(starter.tier, memoryTier(size).id);
   }
   assert.deepEqual(SIZES.map(size => memoryTier(size).id),
-    ['8gb', '16gb', '16gb', '24-32gb', '24-32gb', '24-32gb', '48gb-plus', '48gb-plus', '48gb-plus', '48gb-plus']);
+    ['8gb', '16gb', '16gb', '24gb', '32gb', '32gb', '48gb', '64gb-plus', '64gb-plus', '64gb-plus']);
   assert.equal(starterPick(mac(32, {freeDiskGB:4}), catalog), null);
   assert.equal(starterPick(mac(64, {arch:'x64'}), catalog), null);
   assert.equal(starterPick(mac(4), catalog), null);
@@ -95,19 +95,22 @@ test('recommendModels never selects a model that is too big for the simulated Ma
 
 // Hypothetical larger entries, NOT reviewed artifacts: they show that a bigger
 // tier is a data-only catalog addition once its manifest has been verified.
+// Marked verified (as a promoted entry would be) so the tier rules apply; the
+// sizes are invented fixtures, not measurements.
 const hypothetical = [
-  {...QWEN, id:'example-general:8b', name:'Example 8B', starterSetup:undefined, digest:'0'.repeat(64), downloadGB:5.2, memoryBudgetGB:10, diskBudgetGB:10, minSystemMemoryGB:16},
-  {...QWEN, id:'example-general:14b', name:'Example 14B', starterSetup:undefined, digest:'1'.repeat(64), downloadGB:9.3, memoryBudgetGB:14, diskBudgetGB:14, minSystemMemoryGB:24},
-  {...QWEN, id:'example-general:32b', name:'Example 32B', starterSetup:undefined, digest:'2'.repeat(64), downloadGB:20, memoryBudgetGB:26, diskBudgetGB:26, minSystemMemoryGB:48},
-  {...CODER, id:'example-coder:7b', name:'Example Coder 7B', digest:'3'.repeat(64), downloadGB:4.7, memoryBudgetGB:9, diskBudgetGB:9, minSystemMemoryGB:16},
+  {...QWEN, id:'example-general:8b', name:'Example 8B', starterSetup:undefined, paramsB:8, digest:'0'.repeat(64), downloadGB:5.2, memoryBudgetGB:10, diskBudgetGB:10, minSystemMemoryGB:16},
+  {...QWEN, id:'example-general:14b', name:'Example 14B', starterSetup:undefined, paramsB:14, digest:'1'.repeat(64), downloadGB:9.3, memoryBudgetGB:14, diskBudgetGB:14, minSystemMemoryGB:24},
+  {...QWEN, id:'example-general:32b', name:'Example 32B', starterSetup:undefined, paramsB:32, digest:'2'.repeat(64), downloadGB:20, memoryBudgetGB:26, diskBudgetGB:26, minSystemMemoryGB:48},
+  {...CODER, id:'example-coder:7b', name:'Example Coder 7B', paramsB:7, digest:'3'.repeat(64), downloadGB:4.7, memoryBudgetGB:9, diskBudgetGB:9, minSystemMemoryGB:16},
 ];
 const bigger = [...catalog, ...hypothetical];
 
 test('bigger simulated Macs prefer bigger reviewed models when memory allows', () => {
-  const starters = {8:'qwen3:4b', 16:'example-general:8b', 18:'example-general:8b', 24:'example-general:14b', 32:'example-general:14b',
-    36:'example-general:14b', 48:'example-general:32b', 64:'example-general:32b', 96:'example-general:32b', 128:'example-general:32b'};
+  // Tiers (lib/model-tiers.mjs) offer 8B and 14B models from 32 GB and 32B models from 64 GB.
+  const starters = {8:'qwen3:4b', 16:'qwen3:4b', 18:'qwen3:4b', 24:'qwen3:4b', 32:'example-general:14b',
+    36:'example-general:14b', 48:'example-general:14b', 64:'example-general:32b', 96:'example-general:32b', 128:'example-general:32b'};
   const general = {...starters, 8:'qwen2.5-coder:1.5b'};
-  const code = {8:'qwen2.5-coder:1.5b', 16:'example-coder:7b'};
+  const code = {8:'qwen2.5-coder:1.5b', 16:'qwen2.5-coder:1.5b', 18:'qwen2.5-coder:1.5b', 24:'qwen2.5-coder:1.5b'};
   for (const size of SIZES) {
     const starter = starterPick(mac(size), bigger);
     assert.equal(starter.modelId, starters[size], 'starter on ' + size + ' GB');
@@ -121,9 +124,11 @@ test('bigger simulated Macs prefer bigger reviewed models when memory allows', (
   assert.equal(starterPick(mac(64, {availableMemoryGB:16}), bigger).modelId, 'example-general:14b');
   // Low disk rules out the big downloads.
   assert.equal(starterPick(mac(64, {freeDiskGB:12}), bigger).modelId, 'example-general:8b');
-  const labels = Object.fromEntries(catalogFit(mac(16), bigger).map(item => [item.id, item.fit]));
-  assert.deepEqual(labels, {'qwen3:4b':'fits', 'qwen2.5-coder:1.5b':'fits', 'example-general:8b':'fits',
+  // Labels stay truthful about memory; offered says whether this tier offers the size.
+  const fit16 = catalogFit(mac(16), bigger);
+  assert.deepEqual(Object.fromEntries(fit16.map(item => [item.id, item.fit])), {'qwen3:4b':'fits', 'qwen2.5-coder:1.5b':'fits', 'example-general:8b':'fits',
     'example-general:14b':'too-big', 'example-general:32b':'too-big', 'example-coder:7b':'fits'});
+  assert.deepEqual(fit16.filter(item => item.offered).map(item => item.id), ['qwen3:4b', 'qwen2.5-coder:1.5b']);
 });
 
 test('first-launch view makes one suggestion with one setup action', () => {
@@ -138,7 +143,7 @@ test('first-launch view makes one suggestion with one setup action', () => {
   assert.equal(starterView({starter, offer:null, chatReady:true}).action, null);
   assert.match(starterView({starter, offer:null, chatReady:false, chatSetupError:'Needs 5 GB available'}).note, /Needs 5 GB/);
   assert.equal(starterView({starter, offer, setupJob:{status:'running', stage:'Downloading', progress:{completed:1, total:4}}}).note, 'Downloading · 25%');
-  const larger = starterPick(mac(24), bigger);
+  const larger = starterPick(mac(32), bigger);
   const catalogView = starterView({starter:larger, offer});
   assert.equal(catalogView.action, 'catalog');
   assert.equal(catalogView.button, 'Set up Example 14B · 9.30 GB');
