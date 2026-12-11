@@ -17,7 +17,7 @@ import {recommendTool,createToolTask,queueToolRun,queueToolCalculation} from './
 import {requireApproval} from './lib/model-download.mjs';
 import {recommendation,checkInstall} from './lib/model-selection.mjs';
 import {hasReleasedWeights} from './lib/personal-storage.mjs';
-import {chatSetupOffer, queueChatSetup, startInstallChatSetup} from './lib/chat-setup.mjs';
+import {chatSetupOffer, chatSetupStatus, approveChatSetup, startInstallChatSetup} from './lib/chat-setup.mjs';
 import {modelInventory} from './lib/model-inventory.mjs';
 import {models as modelRecords, modelSummaries} from './lib/model-records.mjs';
 import {modelRoute, PREFLIGHT_HEADERS} from './lib/model-routes.mjs';
@@ -48,6 +48,7 @@ import {
   enqueue,
   cancelJob,
   stopWorker,
+  enqueueWelcomeInstall,
 } from "./lib/jobs.mjs";
 const port = process.env.LOCAL_LAB_DEVELOPMENT_PORT_PROFILE?runtimePorts().api:Number(process.env.PORT ?? 4173),
   localOrigin = `http://127.0.0.1:${port}`;
@@ -121,7 +122,8 @@ const server = createServer(async (req, res) => {
       if (pathname === '/api/health' && req.method === 'GET') {
         const environment = await health();
         const localGoogle = (!origin || origin === localOrigin) && (google.available || Boolean(sessionToken && google.status(sessionToken).linked));
-        return send(200, { ...environment, chatSetup:await chatSetupOffer(environment), accounts:accountStatus(sessionToken), googleSignIn:localGoogle, googleLinkAvailable:google.available });
+        const chat = await chatSetupStatus(environment);
+        return send(200, { ...environment, chatSetup:chat.offer, chatReady:chat.ready, chatReadyModel:chat.model, chatSetupError:chat.error, accounts:accountStatus(sessionToken), googleSignIn:localGoogle, googleLinkAvailable:google.available });
       }
       if (pathname.startsWith('/api/accounts/google/')) {
         if (origin && origin !== localOrigin) return send(403, { error: 'Use Google sign-in in the local workspace on this Mac.' });
@@ -215,11 +217,9 @@ const server = createServer(async (req, res) => {
         finally { await archive.close(); }
       }
       if (pathname === '/api/chat-model/prepare' && req.method === 'POST') {
-        const { revision } = await jsonBody(req);
-        const offer = await chatSetupOffer(await health());
-        if (!offer || revision !== offer.revision) throw Error('Chat model availability changed. Check the current setup.');
-        const job = await queueChatSetup(enqueue);
-        return send(202,{jobId:job.id});
+        const input = await jsonBody(req);
+        const job = await approveChatSetup(input, await chatSetupOffer(await health()), enqueue, enqueueWelcomeInstall);
+        return send(202,{jobId:job.id,status:job.status});
       }
       if (pathname === '/api/models/storage' && req.method === 'GET') {
         const { storageInventory } = await import('./lib/personal-storage.mjs');
@@ -362,6 +362,7 @@ const server = createServer(async (req, res) => {
               const {cityGuide, ...prepared} = task.prepared;
               return {...task, prepared};
             }),
+          // Keep ledger order so install attempts can be compared without relying on timestamps.
           jobs: Object.entries(s)
             .filter(([k]) => k.startsWith("job:"))
             .map(([, v]) => withLiveReply(v)),

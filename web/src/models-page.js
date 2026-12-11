@@ -2,6 +2,7 @@ import { loadingState, errorState } from './states.js';
 import { element as el } from './dashboard.js';
 import { icons } from './sidebar.js';
 import { lastUsedLabel } from './models-index.js';
+import { fitBadge } from './welcome.js';
 import { deleteConfirm, formatBytes, sizeOnMac, statusLabel, canStartChat, openLabel as recordOpenLabel } from './model-page.js';
 
 const legacyOpenLabel = model => model.kind === 'tool' ? 'Open tool' : model.kind === 'report' ? 'Run on a new file'
@@ -38,6 +39,12 @@ export function modelsPage({ api = null, onOpenModel = () => {}, onNewChat = () 
   const workEmpty = el('p', {class:'muted', hidden:true}, 'Finished dashboards, monthly reports and documents will appear here.');
   const work = el('section', {class:'other-work', hidden:true, 'aria-labelledby':'other-work-title'},
     workTitle, workEmpty, workList);
+  // Reviewed base models and how each fits this Mac (from /api/health catalogFit).
+  const fitList = el('ul', {class:'model-fit-list', role:'list'});
+  const fitIntro = [el('h2', {id:'model-fit-title'}, 'Base models for this Mac'),
+    el('p', {class:'muted'}, 'Reviewed models Local Lab can download. Labels are estimates from this Mac’s memory and disk, not speed tests.')];
+  // Empty until there is a list, so the page reads the same without one.
+  const fitSection = el('section', {class:'model-fit', hidden:true, 'aria-labelledby':'model-fit-title'});
   const status = el('p', {class:'models-status', role:'status'});
   // Waiting for the first list: card-shaped placeholders, not a spinner.
   const loading = el('div', {class:'models-loading', hidden:true}, loadingState({label:'Loading models…', lines:3, kind:'card'}));
@@ -45,7 +52,7 @@ export function modelsPage({ api = null, onOpenModel = () => {}, onNewChat = () 
   const storageError = el('div', {class:'models-storage-error', hidden:true});
   const element = el('div', {class:'models-page'},
     el('header', {class:'models-header'}, el('h1', {id:'models-heading'}, 'Models')),
-    storageBar, storageError, filterNote, status, loading, grid, empty, work);
+    storageBar, storageError, filterNote, status, loading, grid, empty, fitSection, work);
   let signature = '', latest = new Map(), shown = [], options = {}, filter = null;
   const confirming = new Map();
   let workView = false;
@@ -108,7 +115,7 @@ export function modelsPage({ api = null, onOpenModel = () => {}, onNewChat = () 
   function render(force = false) {
     const lifecycle = Boolean(options.lifecycle);
     const visible = filter === 'unsaved' ? shown.filter(model => model.record?.status === 'in-use') : shown;
-    const next = JSON.stringify([lifecycle, filter, options.storage, options.work, Boolean(options.loading), options.storageError || '', visible.map(model =>
+    const next = JSON.stringify([lifecycle, filter, options.storage, options.work, options.catalogFit, Boolean(options.loading), options.storageError || '', visible.map(model =>
       [model.key, model.name, model.kind, model.description, model.chatCount, lastUsedLabel(model.lastUsed, now()), model.record?.status, model.record?.sizeBytes, model.record?.purpose, model.record?.improvement?.progress?.text])]);
     // Polls arrive every few seconds; rebuild only when what is shown changes,
     // so a focused card button keeps focus. An open delete step is never rebuilt away.
@@ -136,12 +143,23 @@ export function modelsPage({ api = null, onOpenModel = () => {}, onNewChat = () 
     storageError.hidden = !lifecycle || !options.storageError;
     storageError.replaceChildren(...(storageError.hidden ? [] : [errorState({ title: 'Storage figures unavailable', error: options.storageError,
       onRetry: () => onRetryStorage(), headingLevel: 2 })]));
+    const fits = filter || !Array.isArray(options.catalogFit) ? [] : options.catalogFit.filter(item => item && typeof item.id === 'string');
+    fitList.replaceChildren(...fits.map(fitRow));
+    fitSection.replaceChildren(...(fits.length ? [...fitIntro, fitList] : []));
+    fitSection.hidden = !fits.length;
     const items = filter ? [] : options.work || [];
     workList.replaceChildren(...items.map(workRow));
     work.hidden = !workView && !items.length;
     workList.hidden = !items.length;
     workEmpty.hidden = Boolean(items.length);
     if (filter === 'unsaved' && !visible.length) status.textContent = 'Every model is saved.';
+  }
+  function fitRow(item) {
+    const size = Number.isFinite(item.downloadGB) ? item.downloadGB.toFixed(1) + ' GB download' : null;
+    const detail = [item.installed ? 'On this Mac' : size, typeof item.reason === 'string' ? item.reason : null].filter(Boolean).join(' · ');
+    return el('li', {class:'model-fit-row', 'data-model-id':item.id, 'data-fit':item.fit},
+      el('div', {}, el('h3', {}, String(item.name || item.id)), detail ? el('p', {class:'muted'}, detail) : null),
+      fitBadge(item));
   }
   function workRow(item) {
     return el('li', {class:'other-work-row', 'data-task-id':item.id, 'data-kind':item.kind},
@@ -152,7 +170,7 @@ export function modelsPage({ api = null, onOpenModel = () => {}, onNewChat = () 
   }
   /**
    * @param models index models (from buildModelsIndex / indexFromRecords)
-   * @param {{lifecycle?, storage?, storageError?: string, loading?: boolean, canChat?, work?: {id,title,detail,kind,icon}[]}} next
+   * @param {{lifecycle?, storage?, storageError?: string, loading?: boolean, canChat?, work?: {id,title,detail,kind,icon}[], catalogFit?: {id,name,fit,label,reason,installed,downloadGB}[]}} next
    */
   function update(models = [], next = {}) {
     options = { ...next };
