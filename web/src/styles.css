@@ -1158,7 +1158,7 @@ main:has(> #conversation-view:not([hidden])) { display: flex; flex-direction: co
 .chat-reply { display: grid; grid-template-columns: 24px minmax(0, 1fr); column-gap: 14px; min-width: 0; }
 .chat-reply-body { min-width: 0; font-size: 16px; line-height: 1.65; }
 .chat-reply-body > :first-child { margin-top: 0; }
-.chat-answer { margin: 0; white-space: pre-line; overflow-wrap: anywhere; }
+.chat-answer, .chat-answer-preview { margin: 0; white-space: pre-line; overflow-wrap: anywhere; }
 .chat-answer-label { display: block; margin-bottom: 8px; color: var(--muted); font-size: 12px; font-weight: 600; }
 .chat-turn[data-answer=draft] .chat-answer { padding: 20px 24px; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); font-size: 15px; }
 .chat-reply-body details { margin-top: 10px; color: var(--muted); font-size: 13px; }

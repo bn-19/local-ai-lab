@@ -668,7 +668,7 @@ export function conversationWorkspace(
   // A plain-text reply grows here while the local model writes it. It is a
   // preview from the running job (model text, shown as text only); the saved
   // reply replaces it. The status row announces progress, not each word.
-  const liveText = el('p', { class: 'chat-answer' });
+  const liveText = el('p', { class: 'chat-answer-preview' });
   const liveReply = el('div', { class: 'chat-reply chat-reply-live', hidden: true, 'aria-busy': 'true' },
     el('span', { class: 'chat-mark', 'aria-hidden': 'true' }), el('div', { class: 'chat-reply-body' }, liveText));
   // Inline setup card: needs a model → downloading → ready (one line).
