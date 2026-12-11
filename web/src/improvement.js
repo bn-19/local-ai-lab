@@ -19,10 +19,44 @@ const scoreText = (score, previous) => {
     ? `${score.right} of ${score.total} checks right` + (Number.isFinite(score.previousRight) && previous ? ` (v${previous} had ${score.previousRight})` : '') : '';
 };
 
-/** One line for a model card or the top of a model page. */
+/** One line for a model card or the top of a model page: plain progress when the companion sends it. */
 export function improvementLine(status) {
+  if (typeof status?.progress?.text === 'string' && status.progress.text) return status.progress.text;
   if (!status || typeof status.label !== 'string') return '';
   return status.label;
+}
+
+// A model can suggest the account setting. Reviewing it changes no settings.
+function offerCard({ onReviewSettings, onNotNow }) {
+  const review = el('button', { type: 'button', class: 'primary', onClick: event => onReviewSettings(event.currentTarget) }, 'Review account settings');
+  const notNow = el('button', { type: 'button', class: 'text-button' }, 'Not now');
+  const status = el('p', { class: 'improvement-offer-status', role: 'status' });
+  const element = el('div', { class: 'improvement-offer', role: 'region', 'aria-label': 'Background improvement' },
+    el('p', { class: 'improvement-offer-title' }, el('strong', {}, 'Review background improvement?')),
+    el('p', { class: 'improvement-offer-text' }, 'This setting applies to eligible models in your account on this Mac. Review what they can learn from and when they run before turning it on.'),
+    el('div', { class: 'improvement-offer-actions' }, review, notNow), status);
+  notNow.addEventListener('click', async () => {
+    review.disabled = notNow.disabled = true;
+    status.textContent = 'Saving…';
+    try { await onNotNow(); }
+    catch (error) { status.textContent = error.message; review.disabled = notNow.disabled = false; notNow.focus(); }
+  });
+  return element;
+}
+
+const offerDismissed = 'You can review background improvement in Settings.';
+
+export function improvementOfferCard(api, model, { onAnswered = () => {}, onReviewSettings = () => {} } = {}) {
+  if (model?.improvement?.offer !== 'ask') return null;
+  const element = offerCard({ onReviewSettings, onNotNow: async () => {
+    const status = await api.post('/api/models/' + model.id + '/improvement/offer', { answer: 'not-now' });
+    element.replaceChildren(el('p', { class: 'improvement-offer-status', role: 'status' }, offerDismissed));
+    element.dataset.answered = 'not-now';
+    onAnswered(status);
+  } });
+  element.classList.add('chat-improvement-offer');
+  element.dataset.modelId = model.id;
+  return element;
 }
 
 /** What the person taught it, counted. */
@@ -38,15 +72,20 @@ export function examplesText(status) {
  * version), runs that were not kept and why, Pause/Resume and Improve now.
  * show(model) loads GET /api/models/:id/improvement.
  */
-export function improvementSection(api, { onChanged = () => {} } = {}) {
+export function improvementSection(api, { onChanged = () => {}, onReviewSettings = () => {} } = {}) {
   const heading = el('h2', { id: 'model-page-improvement-title' }, 'Improvement');
   const line = el('p', { class: 'improvement-line' });
   const reason = el('p', { class: 'improvement-reason muted', hidden: true });
+  const lastRun = el('p', { class: 'improvement-last-run muted', hidden: true });
+  const offerSlot = el('div', { class: 'improvement-offer-slot', hidden: true });
   const learned = el('p', { class: 'improvement-examples muted' });
+  const weightProgress = el('p', { class: 'improvement-weight-progress muted', hidden: true });
   const improveNow = el('button', { type: 'button', class: 'secondary' }, 'Improve now');
   const pause = el('button', { type: 'button', class: 'text-button' }, 'Pause');
+  const reviewSettings = el('button', { type: 'button', class: 'text-button', hidden: true,
+    onClick: event => onReviewSettings(event.currentTarget) }, 'Review account settings');
   const stop = el('button', { type: 'button', class: 'text-button', hidden: true }, 'Stop');
-  const actions = el('div', { class: 'model-page-actions improvement-actions' }, improveNow, pause, stop);
+  const actions = el('div', { class: 'model-page-actions improvement-actions' }, reviewSettings, improveNow, pause, stop);
   const versionsTitle = el('h3', {}, 'Versions');
   const versions = el('ul', { class: 'improvement-versions', role: 'list' });
   const triedList = el('ul', { class: 'improvement-tried', role: 'list' });
@@ -64,10 +103,10 @@ export function improvementSection(api, { onChanged = () => {} } = {}) {
   const preferencesNote = el('p', { class: 'muted' }, 'Written on this Mac by the model, from replies you marked Good. It describes style and is used in this model’s chats when memory is enabled. Turn it off at any time.');
   const preferencesBlock = el('div', { class: 'improvement-preferences', hidden: true }, preferencesTitle, preferencesLine, guide,
     el('div', { class: 'model-page-actions' }, preferencesToggle, preferencesBack), preferencesTried, preferencesNote);
-  const details = el('div', { class: 'improvement-details' }, learned, actions, preferencesBlock, versionsTitle, versions, tried, privacy);
+  const details = el('div', { class: 'improvement-details' }, learned, actions, preferencesBlock, weightProgress, versionsTitle, versions, tried, privacy);
   const element = el('section', { class: 'model-page-section model-page-improvement', 'aria-labelledby': heading.id, hidden: true },
-    heading, line, reason, details, status);
-  let modelId = null, current = null, busy = false, stamp = 0;
+    heading, line, reason, lastRun, offerSlot, details, status);
+  let modelId = null, current = null, busy = false, stamp = 0, offerShown = null;
   function render() {
     if (!current) return;
     line.textContent = improvementLine(current);
@@ -75,8 +114,22 @@ export function improvementSection(api, { onChanged = () => {} } = {}) {
     details.hidden = !supported;
     reason.hidden = !supported || !current.reason || current.reason === current.label || current.state === 'up-to-date';
     reason.textContent = current.reason || '';
+    // The plain progress line already says why it waits.
+    if (current.progress?.text) reason.hidden = true;
+    lastRun.textContent = current.weightProgress?.lastRun ? 'Weight tuning · ' + current.weightProgress.lastRun : current.progress?.lastRun || '';
+    lastRun.hidden = !supported || !lastRun.textContent;
+    const asking = supported && current.offer === 'ask';
+    if (asking && offerShown !== modelId) {
+      offerShown = modelId;
+      offerSlot.replaceChildren(offerCard({ onReviewSettings, onNotNow: dismissOffer }));
+    }
+    if (!asking) { offerShown = null; offerSlot.replaceChildren(); }
+    offerSlot.hidden = !asking;
+    reviewSettings.hidden = !supported || asking || current.offer === undefined || current.settings?.scheduleEnabled !== false;
     const dualPath = current.weightsSupported && current.preferences?.supported;
     learned.textContent = (dualPath ? 'Weight tuning · ' : '') + examplesText(current);
+    weightProgress.textContent = current.weightProgress?.text ? 'Weight tuning · ' + current.weightProgress.text : '';
+    weightProgress.hidden = !weightProgress.textContent;
     const running = Boolean(current.job);
     improveNow.hidden = running;
     improveNow.disabled = busy;
@@ -137,6 +190,19 @@ export function improvementSection(api, { onChanged = () => {} } = {}) {
     } catch (error) { status.textContent = error.message; }
     finally { busy = false; render(); }
   }
+  // Errors reach the offer card (it shows them and lets the person try again).
+  async function dismissOffer() {
+    if (busy || !modelId) return;
+    const id = modelId, mine = stamp;
+    busy = true; render();
+    try {
+      const next = await api.post('/api/models/' + id + '/improvement/offer', { answer: 'not-now' });
+      if (mine !== stamp) return;
+      current = next;
+      status.textContent = offerDismissed;
+      onChanged(current);
+    } finally { busy = false; render(); }
+  }
   function useVersion(number) {
     return act(() => api.post('/api/models/' + modelId + '/versions/' + number + '/use'), next => 'Now using ' + next.current?.label + '.');
   }
@@ -153,10 +219,10 @@ export function improvementSection(api, { onChanged = () => {} } = {}) {
     'Stopped. The current version is unchanged.'));
   async function show(model) {
     const mine = ++stamp;
-    modelId = model?.id || null; current = null; status.textContent = '';
+    modelId = model?.id || null; current = null; status.textContent = ''; offerShown = null;
     element.hidden = !modelId || model.kind !== 'chat';
     if (element.hidden) return null;
-    line.textContent = 'Checking…'; details.hidden = true; reason.hidden = true;
+    line.textContent = 'Checking…'; details.hidden = true; reason.hidden = true; lastRun.hidden = true; offerSlot.hidden = true;
     try {
       const loaded = await api.get('/api/models/' + modelId + '/improvement');
       if (mine !== stamp) return null;
