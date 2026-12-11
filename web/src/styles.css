@@ -1474,6 +1474,9 @@ form[data-offline=true] textarea { opacity: .7; }
 /* Settings sections (About, Your data). */
 .settings-section { margin-top: 20px; }
 .settings-section-title { margin: 0 0 4px; font-size: 13px; font-weight: 600; }
+/* Cloud price comparison (web/src/usage-panel.js). */
+.usage-headline { margin: 4px 0 0; font-weight: 600; }
+.usage-panel .settings-row select { max-width: 100%; }
 .settings-row-text { flex: 1 1 260px; min-width: 0; }
 .settings-row-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 /* Each action names its destination. Keep requirements and scope beside it. */

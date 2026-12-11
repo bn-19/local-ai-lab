@@ -19,6 +19,7 @@ import { improvementNotice, improvementSettingsPanel } from './improvement.js';
 import { welcomePanel, shouldShowWelcome, welcomeDismissed, dismissWelcome, WELCOME_GREETING } from './welcome.js';
 import { offlineBanner, reachabilityTracker } from './states.js';
 import { dataPanel } from './data-panel.js';
+import { usagePanel } from './usage-panel.js';
 const $ = id => document.getElementById(id);
 // Non-secret: only whether this tab was paired (the token itself is never stored).
 const WAS_PAIRED='local-lab-was-paired';
@@ -67,7 +68,10 @@ const dataSettings = dataPanel({
   onOpenModels: () => { settings.close({returnFocus:false}); view('models'); },
 });
 $('settings-data').append(dataSettings.element);
-const settings = settingsDialog($('settings-dialog'), {onSelect: tab => { if (tab === 'account') renderAccountSettings(); if (tab === 'personalisation') void memoryPanel.load(); if (tab === 'improvement') void improvementSettings.load(); },
+// Settings › General › Cloud price comparison (features.cloudCostMeter). Local totals only.
+const usageSettings = usagePanel(api, {available: () => api.connected && !api.needsSignIn && supports('cloudCostMeter')});
+$('settings-usage').append(usageSettings.element);
+const settings = settingsDialog($('settings-dialog'), {onSelect: tab => { if (tab === 'general') void usageSettings.load(); if (tab === 'account') renderAccountSettings(); if (tab === 'personalisation') void memoryPanel.load(); if (tab === 'improvement') void improvementSettings.load(); },
   fallbackFocus: () => [$('sidebar-toggle'), $('main')]});
 const models = modelsPage({
   api,
