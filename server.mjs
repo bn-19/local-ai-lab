@@ -121,7 +121,7 @@ const server = createServer(async (req, res) => {
         const environment = await health();
         const localGoogle = (!origin || origin === localOrigin) && (google.available || Boolean(sessionToken && google.status(sessionToken).linked));
         const chat = await chatSetupStatus(environment);
-        return send(200, { ...environment, chatSetup:chat.offer, chatReady:chat.ready, chatSetupError:chat.error, accounts:accountStatus(sessionToken), googleSignIn:localGoogle, googleLinkAvailable:google.available });
+        return send(200, { ...environment, chatSetup:chat.offer, chatReady:chat.ready, chatReadyModel:chat.model, chatSetupError:chat.error, accounts:accountStatus(sessionToken), googleSignIn:localGoogle, googleLinkAvailable:google.available });
       }
       if (pathname.startsWith('/api/accounts/google/')) {
         if (origin && origin !== localOrigin) return send(403, { error: 'Use Google sign-in in the local workspace on this Mac.' });

@@ -134,7 +134,7 @@ test('first-launch view makes one suggestion with one setup action', () => {
   assert.match(view.why, /runs well/);
   assert.equal(view.action, 'chat');
   assert.equal(view.button, 'Download · 2.30 GB');
-  assert.equal(starterView({starter, offer:null, chatReady:true}).text, 'Qwen3 4B is ready on this Mac.');
+  assert.equal(starterView({starter, offer:null, chatReady:true}).text, 'The text model is ready on this Mac.');
   assert.equal(starterView({starter, offer:null, chatReady:true}).action, null);
   assert.match(starterView({starter, offer:null, chatReady:false, chatSetupError:'Needs 5 GB available'}).note, /Needs 5 GB/);
   assert.equal(starterView({starter, offer, setupJob:{status:'running', stage:'Downloading', progress:{completed:1, total:4}}}).note, 'Downloading · 25%');
@@ -147,4 +147,22 @@ test('first-launch view makes one suggestion with one setup action', () => {
   assert.equal(none.text, 'No reviewed model runs on this Mac yet.');
   assert.match(none.note, /Apple silicon/);
   assert.equal(none.action, null);
+});
+
+test('welcome uses verified chat readiness even if the separate catalog install cannot fit', () => {
+  const machine = mac(8, { freeDiskGB: 1, availableMemoryGB: 5.5 });
+  const starter = starterPick(machine, catalog);
+  const fit = catalogFit(machine, catalog);
+  assert.equal(starter, null);
+  assert.equal(fit[0].fit, 'too-big');
+  const chatReadyModel = { id: 'mlx-community/Qwen3-4B-4bit', runtime: 'mlx' };
+  const ready = starterView({ starter, catalogFit: fit, chatReady: true, chatReadyModel });
+  assert.match(ready.text, /^Qwen3-4B-4bit is ready/);
+  assert.equal(ready.action, null);
+  assert.equal(ready.showStarter, false);
+  // A cached, usable model also avoids a second optional catalog download.
+  const suggestion = starterPick(mac(32), bigger);
+  assert.equal(suggestion.setup, 'catalog');
+  assert.equal(starterView({ starter: suggestion, chatReady: true, chatReadyModel }).action, null);
+  assert.match(starterView({ starter, catalogFit: fit, chatReady: false }).text, /No reviewed model runs/);
 });

@@ -67,10 +67,17 @@ export function fitBadge(item, { className = 'fit-badge' } = {}) {
  * action: 'chat' (reviewed MLX chat download), 'catalog' (approved catalog
  * install), or null when there is nothing to download.
  */
-export function starterView({ starter = null, offer = null, setupJob = null, catalogFit = [], chatReady, chatSetupError = null } = {}) {
+export function starterView({ starter = null, offer = null, setupJob = null, catalogFit = [], chatReady, chatReadyModel = null, chatSetupError = null } = {}) {
   const running = active(setupJob);
   const failed = ['failed', 'interrupted'].includes(setupJob?.status);
   const cancelled = setupJob?.status === 'cancelled';
+  // Chat setup checked the actual selected runtime and pinned artifact. The
+  // catalog's Ollama display entry can have a different disk or memory budget.
+  if (chatReady === true && !offer && !running) {
+    const readyName = typeof chatReadyModel?.id === 'string' ? chatReadyModel.id.split('/').pop() : null;
+    return { headline: '', why: '', text: (readyName || 'The text model') + ' is ready on this Mac.',
+      note: '', action: null, button: '', running: false, showStarter: false };
+  }
   const chat = !starter || starter.setup === 'chat';
   const sizeGB = chat ? offer?.downloadGB : starter.downloadGB;
   const size = Number.isFinite(sizeGB) && sizeGB > 0 ? sizeGB.toFixed(2) + ' GB' : null;
@@ -99,7 +106,7 @@ export function starterView({ starter = null, offer = null, setupJob = null, cat
   }
   return { headline, why, text, note, action: running || !needed ? null : chat ? 'chat' : 'catalog',
     button: failed || cancelled ? 'Try download again' + (size ? ' · ' + size : '') : (chat ? 'Download' : 'Set up ' + name) + (size ? ' · ' + size : ''),
-    running };
+    running, showStarter: Boolean(starter) };
 }
 
 /**
@@ -134,10 +141,10 @@ export function welcomePanel({ onDownload = async () => {}, onSetupStarter = asy
     checks.replaceChildren(...macChecks(health).map(item => el('li', { 'data-check': item.key, 'data-ok': String(item.ok) },
       el('span', { class: 'welcome-check-label' }, item.label), el('span', { class: 'welcome-check-value' }, item.value))));
     const starter = health?.starter || null;
-    const view = starterView({ starter, offer, setupJob, catalogFit: health?.catalogFit, chatReady: health?.chatReady, chatSetupError: health?.chatSetupError });
+    const view = starterView({ starter, offer, setupJob, catalogFit: health?.catalogFit, chatReady: health?.chatReady, chatReadyModel: health?.chatReadyModel, chatSetupError: health?.chatSetupError });
     starterHeadline.textContent = view.headline;
     starterHeadline.hidden = !view.headline;
-    const badge = fitBadge(starter);
+    const badge = view.showStarter ? fitBadge(starter) : null;
     starterFit.replaceChildren(...(badge ? [badge] : []));
     starterFit.hidden = !badge;
     starterWhy.textContent = view.why;
