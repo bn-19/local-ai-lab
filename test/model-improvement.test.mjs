@@ -22,6 +22,7 @@ import { memoryKey } from '../lib/chat-settings.mjs';
 import { modelIdsForChat, improvementLock } from '../lib/improvement-runtime.mjs';
 import { reportSlotJob } from '../lib/jobs.mjs';
 import { learnedFromText } from '../web/src/improvement.js';
+import { editHint } from '../web/src/conversation.js';
 
 async function actors() {
   const source = await readFile(new URL('../src/actor.ts', import.meta.url), 'utf8');
@@ -136,6 +137,31 @@ test('examples: an edited reply teaches the rewrite, takes precedence for its tu
   const before = new Set(examples.map(example => example.id));
   edited.turns[0].feedback.edited = { text: 'My agenda, revised', at: 70 };
   assert.equal(collectExamples(records, model.chatIds).filter(example => !before.has(example.id)).length, 1);
+});
+
+test('the edit box promises learning only where an edit can become an example', () => {
+  const edit = { edited: { text: 'Mine', at: 50 } };
+  const turnOf = (extra = {}) => ({ id: id(), at: 1, request: 'Draft it', answer: { kind: 'text', text: 'Model text' }, feedback: edit, ...extra });
+  const cases = [
+    ['ordinary', chat(0), {}, true],
+    ['private chat', chat(0, { useModelMemory: false }), {}, false],
+    ['private message', chat(0), { privateTurn: true }, false],
+    ['personal profile', chat(0, { personalProfile: { id: 'p' } }), {}, false],
+    ['attachment history', chat(0, { attachmentHistory: true }), {}, false],
+    ['excluded rating', chat(0), { feedback: { ...edit, excludedFromTuning: true } }, false],
+  ];
+  for (const [name, record, extra, usable] of cases) {
+    const turn = turnOf(extra);
+    record.turns = [turn];
+    const { records, model } = world({ good: 0, extraChats: [record] });
+    assert.equal(collectExamples(records, model.chatIds).some(example => example.response === 'Mine'), usable, name + ': examples');
+    assert.equal(/can learn from your version/.test(editHint(record, turn)), usable, name + ': hint');
+    if (!usable) assert.match(editHint(record, turn), /never used to improve a model/, name);
+  }
+  // A chat with an attached file on any turn is excluded chat-wide.
+  const withFile = chat(0), plain = turnOf();
+  withFile.turns = [{ ...turnOf(), attachment: { name: 'notes.txt' } }, plain];
+  assert.match(editHint(withFile, plain), /never used/);
 });
 
 test('split keeps held-out examples apart from training and always adds the fixed checks', () => {

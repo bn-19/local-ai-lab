@@ -291,6 +291,17 @@ export const REPEATABLE_REPORT = new RegExp([
 ].join('|'), 'i');
 // The companion's CSV upload limit (server.mjs: 500 MB).
 export const CSV_LIMIT_BYTES = 500 * 1024 * 1024;
+// The line under the edit box. It promises learning only where the
+// companion can use the edit: private chats and messages, personal-profile
+// chats and chats that ever had an attached file are never used, and the
+// chat's memory and the account's background improvement must both be on.
+export function editHint(record, turn) {
+  const never = record?.useModelMemory === false || Boolean(record?.personalProfile) || record?.attachmentHistory === true ||
+    (Array.isArray(record?.turns) && record.turns.some(item => Boolean(item?.attachment))) ||
+    turn?.privateTurn === true || turn?.feedback?.excludedFromTuning === true;
+  return never ? 'Saved on this Mac. This reply is never used to improve a model.'
+    : 'Saved on this Mac. When background improvement and this chat’s memory are on, a model made from this chat can learn from your version.';
+}
 const ATTACH_NOTE = 'Processed on this Mac · Excluded from training';
 // The file a message was sent with, on that message. Text only (safe rendering).
 function attachmentChip(item) {
@@ -1189,7 +1200,7 @@ export function conversationWorkspace(
       const saveButton = el('button', { type: 'submit' }, 'Save');
       const cancel = el('button', { type: 'button', class: 'secondary' }, 'Cancel');
       form = el('form', { class: 'chat-edit-form', 'aria-label': 'Edit reply' }, field,
-        el('small', { class: 'muted chat-edit-hint' }, 'Saved on this Mac. When background improvement is on, a model made from this chat learns from your version. Private chats and messages are never used.'),
+        el('small', { class: 'muted chat-edit-hint' }, editHint(record, turn)),
         el('div', { class: 'chat-edit-buttons' }, saveButton, cancel));
       form.addEventListener('submit', async event => {
         event.preventDefault();
