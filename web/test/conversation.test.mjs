@@ -75,7 +75,15 @@ test('the first answer waits for checks, retry keeps the question and follow-up 
   assert.equal(send.disabled, true);
   assert.equal(prompt.readOnly, true, 'keep keyboard focus while the local model is working');
   assert.equal(chat.element.querySelector('.chat-answer'), null);
+  const preview = chat.element.querySelector('.chat-reply-live');
+  assert.equal(preview.hidden, true);
+  update({ ...current, status: 'running', stage: 'Responding on this Mac', live: { text: 'Draft words' } });
+  assert.equal(preview.hidden, false);
+  assert.equal(preview.textContent, 'Draft words');
+  assert.equal(chat.element.querySelector('.chat-answer'), null);
   update({ ...current, status: 'failed', error: 'Model checks did not pass' });
+  assert.equal(preview.hidden, true);
+  assert.equal(preview.textContent, '');
   assert.equal(prompt.value, posts[0].request);
   assert.match(status.textContent, /checks did not pass/);
   assert.equal(chat.element.querySelector('.chat-answer'), null);
@@ -100,6 +108,9 @@ test('the first answer waits for checks, retry keeps the question and follow-up 
       },
     ],
   };
+  update({ id: 'job-2', createdAt: 2, status: 'running', stage: 'Responding on this Mac',
+    payload: { turnId: posts[1].turnId }, live: { text: 'Stale draft' } });
+  assert.equal(preview.hidden, true, 'a saved turn displaces even a stale active preview');
   update({ id: 'job-2', createdAt: 2, status: 'ready' });
   assert.match(chat.element.querySelector('.chat-answer').textContent, /28 net units/);
   assert.deepEqual(selectedChats, [task.id]);
