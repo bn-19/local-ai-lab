@@ -25,7 +25,7 @@ export function personalisationPanel(api, { available = () => true, onChanged = 
   const switches = el('div', { class: 'memory-switches' },
     el('label', { class: 'memory-switch', for: across.id }, across, el('span', {}, el('strong', {}, 'Use memory across models'), el('small', {}, 'About you is used by every model. Off: each model keeps only its own notes.'))),
     el('label', { class: 'memory-switch', for: learn.id }, learn, el('span', {}, el('strong', {}, 'Learn from how I use Local Lab'), el('small', {}, 'Lets the chat’s model suggest notes, and suggests models for tasks you repeat.'))),
-    el('label', { class: 'memory-switch', for: chats.id }, chats, el('span', {}, el('strong', {}, 'Every model learns from all my chats'), el('small', {}, 'When you switch models, the new one recalls your earlier chats and learns from the replies you rated, edited or pinned. Off: each model uses only its own chats.'))));
+    el('label', { class: 'memory-switch', for: chats.id }, chats, el('span', {}, el('strong', {}, 'Share eligible chats across models'), el('small', {}, 'Allow recall and learning from eligible chats of the same kind on this Mac. Turning this off stops using guides and weight versions made with shared examples.'))));
   const field = el('input', { type: 'text', id: uid + '-add', maxlength: MEMORY_CHARS, autocomplete: 'off', placeholder: 'Something Local Lab should remember about you' });
   const add = el('button', { type: 'submit', class: 'secondary' }, 'Add');
   const form = el('form', { class: 'memory-add' }, el('label', { for: field.id, class: 'sr-only' }, 'Add to About you'), field, add);
@@ -90,7 +90,7 @@ export function personalisationPanel(api, { available = () => true, onChanged = 
     stateSlot.hidden = !on || loaded === 'ready' || loaded === 'idle';
     across.checked = memory.settings?.useAcrossModels !== false;
     learn.checked = memory.settings?.learnFromUse !== false;
-    chats.checked = memory.settings?.learnAcrossModels !== false;
+    chats.checked = memory.settings?.learnAcrossModels === true;
     for (const node of [across, learn, chats, field, add, clear, confirmYes]) node.disabled = busy || !on;
     items.replaceChildren(...list(memory.items).slice().reverse().map(row));
     empty.hidden = memory.items.length > 0;
@@ -293,7 +293,7 @@ let olderSeq = 0;
 export function olderChatsPanel(api, { available = () => true, onChanged = () => {} } = {}) {
   const uid = 'older-' + (++olderSeq);
   const heading = el('h4', { id: uid + '-title', tabindex: '-1' }, 'Older chats');
-  const intro = el('p', { class: 'settings-note' }, 'Recent chats stay word for word. With compacting on, a chat you have not used for a while is replaced by a short summary and the replies you rated Good, edited or pinned, which every model keeps learning from. The rest of that chat is deleted from this Mac. Private chats and chats with memory off are never compacted.');
+  const intro = el('p', { class: 'settings-note' }, 'Recent chats stay word for word. With compacting on, a chat you have not used for a while is replaced by a short summary and the replies you rated Good, edited or pinned, which that chat’s model keeps learning from (and other models too, if you share chats across models). The rest of that chat is deleted from this Mac. Private chats and chats with memory off are never compacted.');
   const toggle = el('input', { type: 'checkbox', role: 'switch', id: uid + '-on' });
   const days = el('input', { type: 'number', id: uid + '-days', min: 7, max: 365, step: 1, inputmode: 'numeric' });
   const saveDays = el('button', { type: 'button', class: 'secondary' }, 'Save');

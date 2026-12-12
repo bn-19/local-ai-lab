@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import ts from 'typescript';
 import { compactionPlan, compactChats, chatSignature, chatDigest, compactionSettings, DAY_MS } from '../lib/memory-archive.mjs';
-import { collectExamples, learningChatIds, sourceChatIdsOf, ARCHIVE_SOURCE } from '../lib/model-improvement.mjs';
+import { collectExamples, learningChatIds, sourceChatIdsOf, fromOtherModel, ARCHIVE_SOURCE } from '../lib/model-improvement.mjs';
 import { defaultSettings } from '../lib/memory.mjs';
 import { workspaceRecords } from '../lib/workspace-records.mjs';
 
@@ -78,22 +78,31 @@ test('a pass keeps first and deletes after; a chat that changed or was not kept 
   assert.deepEqual(calls, [], 'nothing changes when it does not run');
 });
 
-test('every model keeps learning from what was kept, until it is deleted or memory is off', () => {
+test('a model keeps learning from its own compacted chats; another model only with consent and only scoped replies', () => {
+  const smallModel = { id: id(), kind: 'chat', recipeKind: 'general', chatIds: [], chats: [] };
   const live = chat({ daysAgo: 1, turns: [good('Plan my week', 'Monday: …', NOW)] });
-  const goneId = id();
+  smallModel.chatIds = [live.id]; smallModel.chats = [{ id: live.id, recipeKind: 'general' }];
+  const mineId = id(), otherId = id();
+  const kept = (chatId, letter, request, extra = {}) => ({ id: letter.repeat(32), request, response: 'Done.', source: 'good', chatId, turnId: id(), at: 5, ...extra });
   const records = {
-    ...asRecords(live), ['forgottenChat:' + goneId]: true,
-    memoryArchive: { chats: [{ chatId: goneId, recipeKind: 'general', modelId: null, lastAt: 5 }],
-      examples: [{ id: 'a'.repeat(32), request: 'Draft a note to Sam', response: 'Hi Sam, Friday works.', source: 'good', chatId: goneId, turnId: id(), at: 5 }] },
+    ...asRecords(live), ['forgottenChat:' + mineId]: true, ['forgottenChat:' + otherId]: true,
+    memoryArchive: { chats: [{ chatId: mineId, recipeKind: 'general', modelId: smallModel.id, lastAt: 6 }, { chatId: otherId, recipeKind: 'general', modelId: id(), lastAt: 5 }],
+      examples: [kept(mineId, 'a', 'Draft a note to Sam'), kept(otherId, 'b', 'Scoped reply', { scoped: true }), kept(otherId, 'c', 'Older unscoped reply')] },
   };
-  const smallModel = { id: id(), kind: 'chat', chatIds: [live.id], chats: [{ id: live.id, recipeKind: 'general' }] };
-  assert.deepEqual(learningChatIds(records, smallModel), [live.id, goneId]);
-  const examples = collectExamples(records, learningChatIds(records, smallModel));
-  assert.deepEqual(examples.map(example => [example.request, example.archived === true]), [['Plan my week', false], ['Draft a note to Sam', true]]);
+  const requests = recs => collectExamples(recs, learningChatIds(recs, smallModel), undefined, { model: smallModel }).map(example => example.request);
+  assert.deepEqual(learningChatIds(records, smallModel), [live.id, mineId], 'without consent: own live and own compacted chats');
+  assert.deepEqual(requests(records), ['Plan my week', 'Draft a note to Sam']);
+
+  const shared = { ...records, memory: { items: [], settings: { learnAcrossModels: true, learnAcrossModelsConsent: id() } } };
+  assert.deepEqual(learningChatIds(shared, smallModel), [live.id, mineId, otherId]);
+  assert.deepEqual(requests(shared), ['Plan my week', 'Draft a note to Sam', 'Scoped reply'], 'another model’s unscoped reply never teaches');
+
+  const examples = collectExamples(shared, learningChatIds(shared, smallModel), undefined, { model: smallModel });
   assert.deepEqual(sourceChatIdsOf(examples), [live.id, ARCHIVE_SOURCE]);
-  assert.equal(collectExamples(records, [goneId], { personal: true, allowed: false }).length, 0, 'account memory off: kept exchanges are not used');
+  assert.deepEqual(examples.map(example => fromOtherModel(example, smallModel)), [false, false, true]);
+  assert.equal(collectExamples(records, [mineId], { personal: true, allowed: false }).length, 0, 'account memory off: kept exchanges are not used');
   const edited = { ...records, memoryArchive: { ...records.memoryArchive, examples: [{ ...records.memoryArchive.examples[0], source: 'edited', consent: 'old' }] } };
-  assert.equal(collectExamples(edited, [goneId]).length, 0, 'a kept edit counts only while its permission stands');
+  assert.equal(collectExamples(edited, [mineId]).length, 0, 'a kept edit counts only while its permission stands');
 });
 
 test('the store keeps a chat only if it is unchanged, never a private one, and deletes on request', async () => {
@@ -142,4 +151,5 @@ test('older chats travel with a workspace archive, with new ids and without this
   assert.equal(records.memoryArchive.examples[0].chatId, mapped.get(chatId));
   assert.equal(records.memoryArchive.examples[0].turnId, mapped.get(turnId));
   assert.equal('consent' in records.memoryArchive.examples[0], false);
+  assert.equal(records.memoryArchive.examples[0].scoped, false, 'other models need new consent on this Mac');
 });
