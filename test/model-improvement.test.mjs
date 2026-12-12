@@ -430,7 +430,7 @@ test('a version made with the lighter recipe says so', async () => {
   const compact = async (job, signal, progress, { data }) => ({ run: job.id, adapterBytes: 10, tuning: { tier: 'compact', label: 'Lighter recipe for 16 GB Macs', mlxMemoryLimitGB: 6 },
     baseline: cases(data.final, data.final.map(item => item.critical)), adapted: { ...cases(data.final, data.final.map(() => true)), nonzeroLoRABParameters: 4 } });
   const result = await runModelImprovement({ id: 'compact-run', payload: { modelRecordId: model.id } }, new AbortController().signal, async () => {}, {
-    read: db.read, change: db.change, model: () => model, train: compact, now: () => NOW,
+    read: db.read, change: db.change, model: () => model, train: withReplies(compact), judge: prefersCandidate, now: () => NOW,
     bind: async result => ({ base, adapter: { path: '/x/.local-lab/finetune/' + result.run + '/adapter' } }), runArtifact: async jobId => 'adapter:' + jobId });
   assert.equal(result.promoted, true);
   const sixteen = ALL_PROFILES.find(profile => profile.machine.memoryGB === 16 && profile.ready).machine;
