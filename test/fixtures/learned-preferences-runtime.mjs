@@ -18,7 +18,11 @@ const primary = actor;
 let account = 'analytics', memoryAllowed = true;
 let memoryGB = 8;
 const read = async () => JSON.parse(await actor.read());
-const save = (key, value) => actor.put(key, JSON.stringify(value));
+let beforeReplySave = null, duringVerify = null;
+const save = async (key, value, guard) => {
+  if (key.startsWith('task:') && value.turns?.at(-1)?.answer && beforeReplySave) await beforeReplySave();
+  return actor.put(key, JSON.stringify(value), guard ? JSON.stringify(guard) : undefined);
+};
 mock.module('../../lib/actors.mjs', { namedExports: {
   state: read, save,
   device: { read: async () => JSON.stringify({ queue: [], history: [] }) },
@@ -193,7 +197,7 @@ const base = { base: { fingerprint: 'fixture-base', path: '/synthetic/base' } };
 const toolArtifacts = await import('../../lib/tool-artifacts.mjs');
 mock.module('../../lib/tool-artifacts.mjs', { namedExports: {
   ...toolArtifacts,
-  verifyToolArtifacts: async binding => assert.deepEqual(binding, base),
+  verifyToolArtifacts: async binding => { assert.deepEqual(binding, base); await duringVerify?.(); },
 } });
 const weightedId = crypto.randomUUID(), fileOnlyModelId = crypto.randomUUID();
 const textId = crypto.randomUUID(), fileId = crypto.randomUUID(), fileOnlyId = crypto.randomUUID();
@@ -398,4 +402,74 @@ console.log('Combined consent, guide, weight eligibility and attachment controls
   assert.equal(generated.length, before);
   assert.equal((await runtime.modelImprovement(modelId)).preferences.current, null);
   await finish(job);
+}
+
+
+// Revoke in the asynchronous MLX verification window, after packing four
+// shared replies and before handing their text to any generator.
+{
+  actor = new Project();
+  memoryGB = 8;
+  const { memorySettings } = await import('../../lib/memory.mjs');
+  const { memoryKey } = await import('../../lib/chat-memory-scope.mjs');
+  const id = crypto.randomUUID(), own = crypto.randomUUID(), external = crypto.randomUUID();
+  await save('task:' + own, { id: own, kind: 'conversation', recipeKind: 'general', model: mlx, modelId: id, personalChat: true,
+    prepared: { binding: base }, taskPlan: { key: 'verification' }, turns: [] });
+  const other = { id: external, kind: 'conversation', recipeKind: 'general', model: { ...mlx, id: 'fixture/external-mlx' }, personalChat: true,
+    turns: turns.map(turn => ({ ...turn, id: crypto.randomUUID() })) };
+  for (const turn of other.turns) turn.memoryScope = memoryKey(other);
+  await save('task:' + external, other);
+  for (const turn of other.turns) await actor.turnFeedback(external, turn.id, JSON.stringify({ rating: 'good', at: turn.at }));
+  await save('model:' + id, modelRecord(id, own, [own]));
+  await memorySettings({ learnAcrossModels: true });
+  assert.equal((await runtime.modelImprovement(id)).preferences.examples, 4);
+  const receipt = await requestImprove(id);
+  assert.equal(receipt.status, 202);
+  const pending = (await read())['job:' + receipt.body.jobId];
+  let verified = false;
+  duringVerify = async () => { verified = true; await memorySettings({ learnAcrossModels: false }); };
+  const before = generated.length;
+  await assert.rejects(runtime.improvementJob(pending, new AbortController().signal, async () => {}), /replies for this guide changed/);
+  duringVerify = null;
+  assert.equal(verified, true);
+  assert.equal(generated.length, before, 'revoked examples never reach generation');
+}
+
+// Change Project state after the worker's final read, within the call that
+// hands the reply to the real actor. Successful shared replies and their
+// dependent follow-ups are excluded even if the person subsequently clicks Good.
+{
+  actor = new Project();
+  const { memorySettings } = await import('../../lib/memory.mjs');
+  const { memoryKey } = await import('../../lib/chat-memory-scope.mjs');
+  const target = { id: crypto.randomUUID(), kind: 'conversation', recipeKind: 'general', model: ollama, personalChat: true,
+    prepared: { binding: { id: ollama.id } }, turns: [] };
+  const source = { ...target, id: crypto.randomUUID(), model: { ...ollama, id: 'fixture/earlier-source' },
+    turns: [{ id: crypto.randomUUID(), at: 10, request: 'Redwood turnout figures use kilograms.', answer: { kind: 'text', text: 'Noted.' } }] };
+  source.turns[0].memoryScope = memoryKey(source);
+  await save('task:' + source.id, source);
+  await save('task:' + target.id, target);
+  await memorySettings({ learnAcrossModels: true });
+  const request = 'Remind me of the Redwood turnout figures.';
+  const jobFor = (parent = null, body = request) => ({ id: crypto.randomUUID(), taskId: target.id, kind: 'conversation-turn',
+    payload: { request: body, parent, turnId: crypto.randomUUID(), mode: 'respond' } });
+  const run = job => runConversation(job, new AbortController().signal, async () => {});
+  beforeReplySave = async () => {
+    beforeReplySave = null;
+    await memorySettings({ learnAcrossModels: false });
+  };
+  await assert.rejects(run(jobFor()), /Chat memory changed during this reply/);
+  assert.ok(seen.at(-1).earlierMessages.some(item => item.chatId === source.id), 'the reply was prepared with shared recall');
+  assert.deepEqual((await read())['task:' + target.id].turns, []);
+  await memorySettings({ learnAcrossModels: true });
+  const approved = jobFor();
+  await run(approved);
+  await memorySettings({ learnAcrossModels: false });
+  const follow = jobFor(approved.payload.turnId, 'Rewrite that reply.');
+  await run(follow);
+  for (const item of [approved, follow])
+    await actor.turnFeedback(target.id, item.payload.turnId, JSON.stringify({ rating: 'good', at: Date.now() }));
+  const state = await read();
+  assert.ok(state['task:' + target.id].turns.every(turn => turn.sharedMemory === true));
+  assert.deepEqual(collectExamples(state, [target.id]), []);
 }
