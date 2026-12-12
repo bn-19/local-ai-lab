@@ -221,6 +221,12 @@ const server = createServer(async (req, res) => {
         const job = await approveChatSetup(input, await chatSetupOffer(await health()), enqueue, enqueueWelcomeInstall);
         return send(202,{jobId:job.id,status:job.status});
       }
+      // Rough cloud API price of the tokens processed on this Mac (lib/usage-meter.mjs). Local data only.
+      if (pathname === '/api/usage/cloud-cost') {
+        const { usageRoute } = await import('./lib/usage-meter.mjs');
+        const handled = await usageRoute({ method: req.method, pathname, searchParams: url.searchParams, read: state });
+        return send(handled.status, handled.body);
+      }
       if (pathname === '/api/models/storage' && req.method === 'GET') {
         const { storageInventory } = await import('./lib/personal-storage.mjs');
         return send(200, await storageInventory(await storageContext()));

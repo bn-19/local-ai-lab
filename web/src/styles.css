@@ -1519,6 +1519,18 @@ form[data-offline=true] textarea { opacity: .7; }
 /* Settings sections (About, Your data). */
 .settings-section { margin-top: 20px; }
 .settings-section-title { margin: 0 0 4px; font-size: 13px; font-weight: 600; }
+/* Settings › Cloud API cost (web/src/usage-panel.js). */
+.savings-size .segmented { margin-top: 6px; }
+.savings-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; margin-top: 12px; }
+.savings-card { padding: 14px; border: 1px solid var(--line); border-radius: 12px; }
+.savings-product { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 13px; font-weight: 600; }
+.savings-label { padding: 1px 8px; border-radius: 999px; background: var(--item-fill); color: var(--muted); font-size: 11px; font-weight: 500; }
+.savings-headline { margin: 8px 0 0; font-size: 20px; font-weight: 600; }
+.savings-total { margin: 2px 0 0; }
+.savings-unverified { font-weight: 600; }
+.savings-empty { margin: 12px 0 0; }
+.savings-prices { margin: 0; padding-left: 18px; }
+.savings-prices li + li { margin-top: 6px; }
 .settings-row-text { flex: 1 1 260px; min-width: 0; }
 .settings-row-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 /* Each action names its destination. Keep requirements and scope beside it. */

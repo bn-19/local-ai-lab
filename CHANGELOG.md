@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Edit a chat reply to rewrite it: the chat shows your version (marked "Edited by you", with the original a click away and Restore original), uses it as history, and background improvement, when you turn it on, learns from it as an "edited" example that takes precedence over a Good rating for the same reply. If you turned background improvement on before this change, Settings asks once before your edits count; until you say yes, runs use only Good replies, approved corrections and pins.
+- Add Settings › Cloud API cost. See what the tokens recorded in this workspace could cost at standard text API list rates for selected Claude and OpenAI models, with sources, check dates and rate assumptions. The estimate is calculated locally and excludes Mac and electricity costs.
 - Stream plain-text chat replies from the MLX model too, so words appear while it writes; the worker that produces the reply is unchanged, so tuned chat adapters need no retest, and structured steps still arrive whole.
 - Draft tuning examples from a chat's task description with its local model. Drafts can be edited, approved or removed, and only approved examples are used to tune.
 - Offer a one-time shortcut to Settings › Improvement when a model is made from a chat. Scheduled improvement is off by default and can only be enabled in account Settings. Dismissing the suggestion applies only to that model. Show improvement progress on model cards and pages.
