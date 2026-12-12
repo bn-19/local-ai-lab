@@ -41,7 +41,7 @@ $('sidebar-slot').append(sidebar.element);
 const layout = sidebarLayout({shell:document.querySelector('.shell'), sidebar:$('sidebar'), toggle:$('sidebar-toggle'), backdrop:$('sidebar-backdrop'), content:$('main'),
   media: typeof window.matchMedia === 'function' ? window.matchMedia('(max-width: 800px)') : null});
 let selection=null,selectionKey='',reviewVersion=0;
-let setupRead=0,selectedAt=0,pendingHealth=0,setupHealth=null,selectedInstalled;
+let setupRead=0,selectedAt=0,pendingHealth=0,setupHealth=null,selectedInstalled,setupWork=null;
 const preferences=()=>({priority:$('model-priority').value,allowDownload:$('allow-download').checked,...($('download-budget').value!==''?{maxDownloadGB:Number($('download-budget').value)}:{})});
 const requestKey=()=>JSON.stringify([$ ('task').value.trim(),dataset?.id,preferences()]);
 let health=null, dataset=null, currentTask=null, activeJob=null, timer=null, busy=false, pairing=false, epoch=0, taskLoad=0;
@@ -299,13 +299,15 @@ function reloadHealthAfterSetup(state) {
     : job.kind === 'chat-setup' && job.payload?.revision === offer.revision));
   const starterDone = starter?.setup === 'catalog' && !starter.installed && (state?.jobs || []).some(job => starterJob(job) && job.status === 'ready');
   if (healthReload || !(chatDone || starterDone)) return;
-  healthReload = refreshHealth(next => {
+  const reload = refreshHealth(next => {
     if (!health) return;
     health.chatSetup = next.chatSetup ?? null; health.machine = next.machine ?? health.machine; health.runtimes = next.runtimes ?? health.runtimes;
     health.chatReady = next.chatReady; health.chatReadyModel = next.chatReadyModel; health.chatSetupError = next.chatSetupError; health.starter = next.starter ?? null;
     health.catalogFit = next.catalogFit ?? health.catalogFit; health.models = next.models ?? health.models;
     conversation.refreshCapabilities(); syncWelcome();
-  }).catch(() => {}).finally(() => { healthReload = null; });
+  });
+  healthReload = reload;
+  void reload.catch(() => {}).finally(() => { if (healthReload === reload) healthReload = null; });
 }
 // ── Offline: the paired companion stopped answering ─────────────────────
 // A banner with the real error and Retry, the Mac chip says so, and the
@@ -586,13 +588,17 @@ function approvalFor(review) {
   return approval?.model === model.id && Boolean(model.digest) && approval.digest === model.digest
     && Number.isSafeInteger(approval.byteLimit) && approval.byteLimit > 0 ? approval : null;
 }
+function workspaceScope() {
+  const pairing = epoch, workspace = api.workspaceGeneration;
+  return () => pairing === epoch && workspace === api.workspaceGeneration;
+}
 async function refreshHealth(apply = next => { health = next; }) {
-  const generation = epoch, read = ++setupRead;
+  const current = workspaceScope(), read = ++setupRead;
   pendingHealth = read;
   renderRuntime();
   try {
     const next = await api.get('/api/health');
-    if (generation !== epoch || read !== pendingHealth) return false;
+    if (!current() || read !== pendingHealth) return false;
     if (selection && read > selectedAt) {
       if (contradictsReview(selection, next, selectedInstalled)) {
         selection = null;
@@ -606,10 +612,10 @@ async function refreshHealth(apply = next => { health = next; }) {
     apply(next);
     return true;
   } catch (error) {
-    if (generation !== epoch || read !== pendingHealth) return false;
+    if (!current() || read !== pendingHealth) return false;
     throw error;
   } finally {
-    if (generation === epoch && read === pendingHealth) {
+    if (current() && read === pendingHealth) {
       pendingHealth = 0;
       updateConnection();
       renderRuntime();
@@ -647,18 +653,22 @@ function renderRuntime() {
   panel.append(setupDetails(review, { open, selectedInstalled:installed }), modelInventoryView(api));
 }
 async function recommend() {
-  const key=requestKey(),generation=epoch,version=reviewVersion,read=++setupRead;busy=true;updateConnection();notify('Checking your Mac and compatible models…');
+  if (busy) throw new Error('Wait for the current local job to finish.');
+  const key=requestKey(),current=workspaceScope(),version=reviewVersion,read=++setupRead;
+  setupWork=current;busy=true;updateConnection();notify('Checking your Mac and compatible models…');
   try {
     const result=await api.post('/api/models/recommend',{request:$('task').value.trim(),...(dataset?{inputKind:dataset.kind==='document'?'document':'csv'}:{}),preferences:preferences()});
-    if(generation!==epoch || version!==reviewVersion || key!==requestKey())return;
+    if(!current() || version!==reviewVersion || key!==requestKey())return;
     if (setupHealth?.read > read && contradictsReview(result, setupHealth.report, result.selected?.installed)) {
       selection=null;selectionKey='';
       notify('Mac setup changed during review. Review setup again.');
       return;
     }
     selection=result;selectionKey=key;selectedAt=read;selectedInstalled=reviewedInstallation(result, read);hideNotice();
+  } catch(error) {
+    if(current() && version===reviewVersion && key===requestKey())throw error;
   } finally {
-    if(generation===epoch){busy=false;updateConnection();renderRuntime();}
+    if(current() && setupWork===current){setupWork=null;busy=false;updateConnection();renderRuntime();}
   }
 }
 async function install(review) {
@@ -666,12 +676,12 @@ async function install(review) {
   if(selection!==review || selectionKey!==requestKey() || pendingHealth>selectedAt)throw new Error('Review setup for this task first.');
   const approval=approvalFor(review);
   if(!approval)throw new Error('Review setup for this task first.');
-  const generation=epoch;
-  busy=true;renderRuntime();
+  const current=workspaceScope();
+  setupWork=current;busy=true;renderRuntime();
   try {
     const result=await api.post('/api/models/install',approval);
-    if(generation===epoch)await watchJob(result.jobId,null);
-  } catch(error){if(generation===epoch){busy=false;renderRuntime();throw error;}}
+    if(current())await watchJob(result.jobId,null,{ review, approval, current });
+  } catch(error){if(current()){setupWork=null;busy=false;renderRuntime();throw error;}}
 }
 function selectField(id,label,options,placeholder) {
   const select=el('select',{id,required:!placeholder},placeholder?el('option',{value:''},placeholder):el('option',{value:''},'Choose a column'),options.map(o=>el('option',{value:o.value??o},o.label??o)));
@@ -722,28 +732,30 @@ async function createTask(event) {
   const result=await api.post('/api/tasks',{request:$('task').value.trim(),datasetId:dataset.id,modelId,preferences:preferences(),measure:{operation,column:$('measure-column').value||undefined,column2:operation==='product_sum'?$('measure-column2').value:undefined},dateColumn:$('date-column').value||null,groupColumn:$('group-column').value,filterColumn:$('filter-column').value||null,negativePolicy:$('negative-policy').value,reuseRecipe:false});
   currentTask=result.taskId;taskLoad++;selectActivityTask(currentTask);await watchJob(result.jobId);
 }
-async function watchJob(id,taskId=currentTask) {
+async function watchJob(id,taskId=currentTask,installAttempt=null) {
   clearTimeout(timer);activeJob=id;busy=true;updateConnection();renderRuntime();
-  const generation=epoch;const panel=$('job-panel');panel.hidden=false;
+  const generation=epoch;
+  const current=installAttempt?.current ?? (()=>generation===epoch);
+  const panel=$('job-panel');panel.hidden=false;
   const title = el('h2',{},'Local job');
   const status = el('p',{});
   const progress = el('progress',{hidden:true,'aria-label':'Job progress'});
   let stopping = false;
   const cancel = el('button',{type:'button',class:'secondary',onClick:()=>run(async()=>{
-    if (stopping) return;
+    if (!current() || stopping) return;
     stopping=true; cancel.disabled=true;
     try {
       await api.post(`/api/jobs/${encodeURIComponent(id)}/cancel`);
-      if (generation === epoch) notify('Cancellation requested.');
+      if (current()) notify('Cancellation requested.');
     } catch (error) {
-      stopping=false; cancel.disabled=false; throw error;
+      if (current()) { stopping=false; cancel.disabled=false; throw error; }
     }
   })},'Stop');
   panel.replaceChildren(el('div',{class:'runtime-row'},el('div',{},title,status),cancel),progress);
   const poll=async()=>{
-    if(generation!==epoch)return;
+    if(!current())return;
     try {
-      const job=await api.get(`/api/jobs/${encodeURIComponent(id)}`);if(generation!==epoch)return;
+      const job=await api.get(`/api/jobs/${encodeURIComponent(id)}`);if(!current())return;
       const stage = job.stage || 'Local job';
       if (title.textContent !== stage) title.textContent = stage;
       if (status.textContent !== job.status) status.textContent = job.status;
@@ -751,12 +763,29 @@ async function watchJob(id,taskId=currentTask) {
       progress.hidden=!(job.progress?.total>0);
       if (!progress.hidden) {progress.max=job.progress.total;progress.value=job.progress.completed;}
       if(['ready','failed','cancelled','interrupted'].includes(job.status)){
+        if(installAttempt && setupWork===current)setupWork=null;
         busy=false;activeJob=null;updateConnection();
         if(job.error)panel.append(el('p',{},job.error));
         if(job.status==='ready') {
+          if (job.kind === 'install') {
+            const receipt = job.payload?.approval;
+            const expected = installAttempt?.approval;
+            if (job.id === id && expected && selection === installAttempt.review &&
+                ['recommendationId','model','digest','byteLimit'].every(key => receipt?.[key] === expected[key])) {
+              // The worker has verified this artifact. Retire this exact
+              // approval before a separate health request can fail.
+              selectedInstalled = true;
+            }
+            panel.hidden = true;
+            try {
+              if (await refreshHealth() && current()) hideNotice();
+            } catch {
+              if (current()) notify('Download finished. The latest Mac readings could not be refreshed.');
+            }
+            return;
+          }
           if(job.taskId || taskId)await loadTask(job.taskId||taskId);
-          if (job.kind === 'install') await refreshHealth();
-          if(generation!==epoch)return;
+          if(!current())return;
           hideNotice();panel.hidden=true;
           if(job.kind==='tool-run'&&!$('workspace-view').hidden) {
             const target=$('dashboard').querySelector('.reply-result h2');
@@ -764,7 +793,7 @@ async function watchJob(id,taskId=currentTask) {
           }
         }else if(job.kind==='install'){renderRuntime();panel.append(el('button',{type:'button',class:'secondary',onClick:()=>run(recommend)},'Review setup again'));notify(job.error || 'Download stopped. Retry with the same approval, or review setup again for a new allowance.',job.status!=='cancelled');}else {if(job.kind==='tool-run')$('dashboard').querySelector('.saved-tool')?.recoverRun?.();notify(job.error || `Job ${job.status}. You can retry from your saved task.`,job.status!=='cancelled');}
       }else timer=setTimeout(poll,1000);
-    }catch(error){if(generation!==epoch)return;busy=false;updateConnection();panel.append(el('p',{},'Connection interrupted. The local job may still be running. Reconnect and check Activity before starting another.'));notify(error.message,true);}
+    }catch(error){if(!current())return;if(installAttempt && setupWork===current)setupWork=null;busy=false;updateConnection();panel.append(el('p',{},'Connection interrupted. The local job may still be running. Reconnect and check Activity before starting another.'));notify(error.message,true);}
   };
   await poll();
 }
@@ -1043,8 +1072,22 @@ function connectionMessage(message, error = false) {
   detail.textContent = message; detail.classList.toggle('error', error); detail.classList.remove('is-idle');
 }
 $('retry-connection').addEventListener('click',async()=>{
-  try { if(await refreshHealth())connectionMessage('Your local companion is reachable.'); }
-  catch(error){ connectionMessage(error.message,true); }
+  const current = workspaceScope();
+  try { if(await refreshHealth() && current())connectionMessage('Your local companion is reachable.'); }
+  catch(error){ if(current())connectionMessage(error.message,true); }
+});
+api.onWorkspaceChange(()=>{
+  if (setupWork) {
+    setupWork = null;
+    busy = false;
+    if (activeJob) {
+      clearTimeout(timer);
+      activeJob = null;
+      $('job-panel').hidden = true;
+    }
+  }
+  selection=null;selectionKey='';setupHealth=null;pendingHealth=0;selectedInstalled=undefined;healthReload=null;
+  renderRuntime();
 });
 // Disconnect on purpose: the connect page no longer offers to reconnect. A
 // reload (pagehide) keeps the flag, so the page explains pasting the token again.

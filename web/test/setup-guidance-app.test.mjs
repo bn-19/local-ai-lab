@@ -6,7 +6,7 @@ import { catalogModel, recommendModels } from '../../lib/model-catalog.mjs';
 import { modelBytes, requireApproval, reviewedManifest } from '../../lib/model-download.mjs';
 
 const flush = async () => { for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve)); };
-const response = value => new Response(JSON.stringify(value), { headers: { 'Content-Type': 'application/json' } });
+const response = (value, status = 200) => new Response(JSON.stringify(value), { status, headers: { 'Content-Type': 'application/json' } });
 const apple = { platform:'darwin', arch:'arm64', memoryGB:24, availableMemoryGB:12, freeDiskGB:9 };
 const coder = catalogModel('qwen2.5-coder:1.5b');
 const cached = [{ id:coder.id, digest:'sha256:' + coder.digest }];
@@ -21,8 +21,8 @@ test('One-time task setup reports current compatibility, cache, and engine with 
   });
   const originalFetch = globalThis.fetch;
   let environment = { machine:apple, runtimes:{ ollama:{ ready:false } }, models:cached };
-  let delay, delayHealth, saved, checked = 0;
-  const installs = [];
+  let delay, delayHealth, saved, checked = 0, installStatus = 'ready', healthError = false;
+  const installs = [], jobs = new Map();
   const input = document.getElementById('task');
   const panel = document.getElementById('runtime-panel');
   const submit = () => document.getElementById('task-form').dispatchEvent(new window.Event('submit', { cancelable:true }));
@@ -36,6 +36,10 @@ test('One-time task setup reports current compatibility, cache, and engine with 
     if (url.endsWith('/api/health')) {
       const snapshot = environment;
       if (delayHealth) await delayHealth.promise;
+      if (healthError) {
+        healthError = false;
+        return response({ error:'Synthetic health outage' }, 503);
+      }
       return response(snapshot);
     }
     if (url.endsWith('/api/state')) return response({ jobs:[], tasks:[], models:[] });
@@ -54,10 +58,12 @@ test('One-time task setup reports current compatibility, cache, and engine with 
       const approval = requireApproval(JSON.parse(options.body), saved);
       assert.ok(approval.byteLimit > 0);
       installs.push(approval);
-      environment = { ...environment, models:cached };
-      return response({ jobId:'synthetic-install' });
+      const id = 'synthetic-install-' + installs.length;
+      jobs.set(id, { id, kind:'install', status:installStatus, payload:{ approval } });
+      if (installStatus === 'ready') environment = { ...environment, models:cached };
+      return response({ jobId:id });
     }
-    if (url.endsWith('/api/jobs/synthetic-install')) return response({ kind:'install', status:'ready' });
+    if (url.includes('/api/jobs/synthetic-install-')) return response(jobs.get(url.split('/').at(-1)));
     throw Error('Unexpected route ' + url);
   };
 
@@ -206,6 +212,29 @@ test('One-time task setup reports current compatibility, cache, and engine with 
       delay.resolve(); delay = null; await flush();
       assert.ok(!action(), 'an in-flight old recommendation cannot revive an offer after a newer contradiction');
       assert.deepEqual(installs.length, 2);
+    });
+
+    await t.test('a completed exact install stays retired when the health refresh fails', async () => {
+      environment = offerEnvironment;
+      await refresh();
+      await editReview(request);
+      const receipt = saved;
+      for (const status of ['failed', 'cancelled']) {
+        installStatus = status;
+        assert.ok(action(), status + ' can retry the current reviewed approval');
+        click(action()); await flush();
+        assert.deepEqual(installs.at(-1), receipt);
+      }
+      installStatus = 'ready'; healthError = true;
+      const complete = action();
+      assert.ok(complete);
+      click(complete); await flush();
+      assert.match(document.getElementById('notice').textContent, /Synthetic health outage|Download finished/);
+      const replay = action();
+      if (replay) { click(replay); await flush(); }
+      click(complete); await flush();
+      assert.equal(installs.filter(approval => approval.recommendationId === receipt.recommendationId).length, 3);
+      assert.ok(!action(), 'a verified success retires this receipt before waiting for health');
     });
 
   } finally {
