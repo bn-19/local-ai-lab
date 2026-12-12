@@ -10,6 +10,7 @@
   "scripts": {
     "dev": "node scripts/runtime.mjs server",
     "check": "node scripts/check.mjs",
+    "simulate:macs": "node scripts/simulate-macs.mjs",
     "runtime:actors": "node scripts/runtime.mjs actors",
     "runtime:ollama": "node scripts/runtime.mjs ollama",
     "setup:relay": "node scripts/setup-relay.mjs",
