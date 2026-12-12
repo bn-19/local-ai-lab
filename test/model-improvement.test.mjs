@@ -20,7 +20,9 @@ import { powerSource, reclaimableMemoryBytes } from '../lib/health.mjs';
 import { deriveModels } from '../lib/model-records.mjs';
 import { recordArtifacts, releaseStorage, storageReferenceUpdates } from '../lib/personal-storage.mjs';
 import { memoryKey } from '../lib/chat-settings.mjs';
-import { modelIdsForChat, improvementLock } from '../lib/improvement-runtime.mjs';
+import { modelIdsForChat, improvementLock, runLocalJudge } from '../lib/improvement-runtime.mjs';
+import { withDeviceProcesses } from '../lib/device-processes.mjs';
+import { workspaceChange, workspaceJobChange } from '../lib/account-workspace.mjs';
 import { reportSlotJob } from '../lib/jobs.mjs';
 import { tuningTier } from '../lib/tuning-tiers.mjs';
 import { ALL_PROFILES, macFacts } from './fixtures/mac-profiles.mjs';
@@ -71,6 +73,15 @@ function world({ good = 12, extraChats = [], settings = {}, improvement = null }
 const idleMachine = { power: { source: 'ac' }, ...macFacts(32, 16, 100) };
 const emptyDevice = { queue: [], active: null, history: [] };
 const cases = (final, passed) => ({ score: passed.filter(Boolean).length, cases: final.map((item, index) => ({ id: item.id, passed: Boolean(passed[index]) })) });
+// Only a local judge's verdict can keep a candidate. A stand-in judge that
+// prefers the candidate in both orders, and a trainer wrapper that gives the
+// two versions different reply text so there is something to judge.
+const prefersCandidate = async prompts => prompts.map(prompt => ({ id: prompt.id, raw: prompt.id.endsWith('#current-first') ? '{"verdict":"B"}' : '{"verdict":"A"}' }));
+const withReplies = train => async (...args) => {
+  const result = await train(...args);
+  const texts = (evidence, label) => ({ ...evidence, cases: evidence.cases.map(item => ({ ...item, plan: { text: label + ' ' + item.id } })) });
+  return { ...result, baseline: texts(result.baseline, 'old'), ...(result.adapted ? { adapted: texts(result.adapted, 'new') } : {}) };
+};
 
 test('examples: Good replies, corrections and pins; never private chats, private turns, excluded ratings or forgotten chats', () => {
   const corrected = chat(0);
@@ -245,23 +256,28 @@ test('split keeps held-out examples apart from training and always adds the fixe
   assert.deepEqual(splitExamples(examples).final.map(item => item.id), split.final.map(item => item.id), 'stable across runs');
 });
 
-test('evaluation gate: promote only when strictly better with every fixed check and nothing lost', () => {
+test('evaluation gate: changed weights and every fixed check first; word overlap alone never promotes', () => {
   const final = [{ id: 'heldout-1', critical: false }, { id: 'heldout-2', critical: false },
     { id: 'heldout-3', critical: false }, { id: 'fixed-isolation', critical: true }];
-  const run = (before, after, weights = 10) => promotionDecision({ baseline: cases(final, before), adapted: { ...cases(final, after), nonzeroLoRABParameters: weights } }, final);
-  assert.equal(run([1, 0, 0, 1], [1, 1, 0, 1]).promoted, true);
-  const equal = run([1, 0, 0, 1], [1, 0, 0, 1]);
-  assert.equal(equal.promoted, false); assert.match(equal.reason, /No held-out user task/);
-  const regression = run([1, 0, 0, 1], [0, 1, 1, 1]);
-  assert.equal(regression.promoted, false, 'better overall but lost a case the current version passed');
-  assert.match(regression.reason, /wrong that the current version got right/);
+  const run = (before, after, weights = 10) => {
+    const original = cases(final, before), changed = cases(final, after);
+    changed.cases.forEach(item => { item.raw = 'A synthetic candidate reply'; });
+    return promotionDecision({ baseline: original, adapted: { ...changed, nonzeroLoRABParameters: weights } }, final);
+  };
+  // An overlap gain with nothing lost used to promote: without a judge verdict it is inconclusive.
+  const gain = run([1, 0, 0, 1], [1, 1, 0, 1]);
+  assert.equal(gain.promoted, false); assert.equal(gain.inconclusive, true);
+  assert.equal(gain.reason, 'The local judge couldn’t decide which replies were better, so the current version was kept.');
+  assert.deepEqual(gain.overlap, { candidate: 3, current: 2, total: 4, gain: true, lost: 0 }, 'overlap is still recorded');
+  for (const [before, after] of [[[1, 0, 0, 1], [1, 0, 0, 1]], [[1, 0, 0, 1], [0, 1, 1, 1]]])
+    assert.equal(run(before, after).promoted, false);
   const fixed = run([0, 0, 0, 0], [1, 1, 1, 0]);
   assert.equal(fixed.promoted, false); assert.match(fixed.reason, /fixed check/);
   assert.equal(run([0, 0, 0, 1], [1, 1, 1, 1], 0).promoted, false, 'unchanged weights are never promoted');
   assert.throws(() => promotionDecision({ baseline: { score: 1, cases: [] } }, final), /incomplete/);
 });
 
-test('worker and server require a paired held-out user-task gain and keep both fixed checks', () => {
+test('the worker’s overlap gate is recorded with both fixed checks; the server never promotes on it', () => {
   const final = [
     { id: 'heldout-1', critical: false, expected: { text: 'Sent on Monday' } },
     { id: 'heldout-2', critical: false, expected: { text: 'Order by date' } },
@@ -277,7 +293,9 @@ test('worker and server require a paired held-out user-task gain and keep both f
     [[0, 0, 1, 1], [1, 0, 1, 0], false],
   ]) {
     const baseline = evidence(before), adapted = { ...evidence(after), nonzeroLoRABParameters: 2 };
-    assert.equal(promotionDecision({ baseline, adapted }, final).promoted, expected);
+    const decision = promotionDecision({ baseline, adapted }, final);
+    assert.equal(decision.promoted, false, 'word overlap never keeps a candidate');
+    if (decision.stage === 'heldout') assert.equal(decision.overlap.gain && !decision.overlap.lost, expected, 'the server records the same overlap result');
     const worker = spawnSync('python3', ['-I', 'scripts/finetune-worker.py', 'gate'], { encoding: 'utf8',
       input: JSON.stringify({ baseline, adapted, final, requireCriticalGate: true, modelImprovement: true }) });
     assert.equal(worker.status, 0, worker.stderr);
@@ -427,8 +445,8 @@ test('a run with a stubbed trainer: promotion, notice, retention journal, then a
   const db = await store(records);
   let clock = NOW;
   const written = [];
-  const deps = (train) => ({
-    read: db.read, change: db.change, model: () => model, train, now: () => clock,
+  const deps = (train, judge = prefersCandidate) => ({
+    read: db.read, change: db.change, model: () => model, train: withReplies(train), now: () => clock, judge,
     bind: async result => ({ base, adapter: { path: '/x/.local-lab/finetune/' + result.run + '/adapter' } }),
     runArtifact: async jobId => 'adapter:' + jobId, writeExamples: async (jobId, examples) => { written.push(examples.length); },
   });
@@ -468,12 +486,13 @@ test('a run with a stubbed trainer: promotion, notice, retention journal, then a
   // A worse candidate is discarded with its reason; the current version stays.
   const worse = async (job, signal, progress, { data }) => ({ run: job.id, baseline: cases(data.final, data.final.map(() => true)),
     adapted: { ...cases(data.final, data.final.map((item, index) => index !== 0)), nonzeroLoRABParameters: 4 } });
-  const discarded = await runModelImprovement({ id: 'run4', payload: { modelRecordId: model.id } }, signal, progress, deps(worse));
+  const prefersCurrent = async prompts => (await prefersCandidate(prompts)).map(item => ({ ...item, raw: item.raw.includes('"B"') ? '{"verdict":"A"}' : '{"verdict":"B"}' }));
+  const discarded = await runModelImprovement({ id: 'run4', payload: { modelRecordId: model.id } }, signal, progress, deps(worse, prefersCurrent));
   assert.equal(discarded.promoted, false);
   saved = await db.read(); record = saved[recordKey(model.id)];
   assert.equal(record.current, 4);
   assert.equal(record.attempts.at(-1).outcome, 'kept-current');
-  assert.match(record.attempts.at(-1).reason, /wrong that the current version got right/);
+  assert.match(record.attempts.at(-1).reason, /clearly preferred the current version/);
   assert.ok(record.release.items.some(item => item.artifactId === 'adapter:run4' && item.reason === 'discarded'));
   const status = improvementStatus({ records: saved, model, machine: idleMachine, now: clock });
   assert.equal(status.versions[0].label, 'v4'); assert.equal(status.versions[0].status, 'current');
@@ -498,12 +517,12 @@ test('keeping one version frees the older versions’ files on disk through the 
     // The job record is the run's storage reference, as the Device queue keeps it.
     await db.put('job:' + jobId, { id: jobId, accountId: ownerId, kind: 'model-improve', status: 'running', taskId: null, payload: { modelRecordId: model.id } });
     const answer = await runModelImprovement({ id: jobId, payload: { modelRecordId: model.id } }, signal, progress, {
-      read: db.read, change: db.change, model: () => model, now: () => clock, runArtifact,
-      train: async (job, abort, report, { data }) => {
+      read: db.read, change: db.change, model: () => model, now: () => clock, runArtifact, judge: prefersCandidate,
+      train: withReplies(async (job, abort, report, { data }) => {
         await mkdir(path.dirname(adapterFile(job.id)), { recursive: true });
         await writeFile(adapterFile(job.id), 'weights-' + job.id);
         return { adapterBytes: 44, baseline: cases(data.final, data.final.map(item => item.critical)), adapted: { ...cases(data.final, data.final.map(() => true)), nonzeroLoRABParameters: 4 } };
-      },
+      }),
       bind: async () => ({ base, adapter: { path: path.dirname(adapterFile(jobId)) } }),
     });
     assert.equal(answer.promoted, true);
@@ -524,6 +543,80 @@ test('keeping one version frees the older versions’ files on disk through the 
   record = (await db.read())[recordKey(model.id)];
   const old = record.versions.find(item => item.number === 2);
   assert.equal(old.status, 'removed'); assert.equal(old.freedBytes, result.freedBytes);
+});
+
+test('a run with a local judge: verdicts decide held-out replies, are kept in the version history, and a failed judge keeps the current version', async () => {
+  const { records, model } = world({ good: 12 });
+  const db = await store(records);
+  let clock = NOW;
+  // Replies with text, so the judge has something to compare. Overlap says
+  // the candidate passes every check; the judge may disagree.
+  const trained = async (job, signal, progress, { data }) => ({
+    baseline: { ...cases(data.final, data.final.map(item => item.critical)), cases: data.final.map(item => ({ id: item.id, passed: Boolean(item.critical), plan: { text: 'old ' + item.id } })) },
+    adapted: { ...cases(data.final, data.final.map(() => true)), cases: data.final.map(item => ({ id: item.id, passed: true, plan: { text: 'new ' + item.id } })), nonzeroLoRABParameters: 4 },
+  });
+  const answer = side => prompts => prompts.map(prompt => ({ id: prompt.id,
+    raw: (prompt.id.endsWith('#current-first') === (side === 'candidate')) ? '{"verdict":"B"}' : '{"verdict":"A"}' }));
+  const calls = [];
+  const deps = judge => ({ read: db.read, change: db.change, model: () => model, train: trained, now: () => clock,
+    bind: async () => ({ base, adapter: { path: '/x/judged/' + clock } }), runArtifact: async jobId => 'adapter:' + jobId,
+    judge: async (prompts, options) => { calls.push({ prompts, base: options.base, signal: options.signal }); return judge(prompts); } });
+  const signal = new AbortController().signal, progress = async () => {};
+  // The judge prefers the current version in both orders: not kept, although overlap improved.
+  const lost = await runModelImprovement({ id: 'judged-lost', payload: { modelRecordId: model.id } }, signal, progress, deps(answer('current')));
+  assert.equal(lost.promoted, false);
+  assert.match(lost.reason, /clearly preferred the current version/);
+  assert.deepEqual(calls[0].base, base, 'the judge is given the original base weights');
+  assert.equal(calls[0].signal, signal, 'the judge runs under the job’s own stop signal');
+  assert.ok(calls[0].prompts.length >= 4 && calls[0].prompts.every(prompt => /^heldout-.+#(current|candidate)-first$/.test(prompt.id)), 'held-out cases only, both orders');
+  let record = (await db.read())[recordKey(model.id)];
+  assert.equal(record.attempts.at(-1).method, 'judge');
+  assert.equal(record.attempts.at(-1).judge.losses, calls[0].prompts.length / 2);
+  const tried = improvementStatus({ records: await db.read(), model, machine: idleMachine, now: clock }).tried[0];
+  assert.equal(tried.method, 'judge'); assert.equal(tried.judge.wins, 0);
+  // The judge prefers the candidate: promoted, verdicts recorded with the version and notice.
+  clock += MIN_INTERVAL_MS;
+  const won = await runModelImprovement({ id: 'judged-won', payload: { modelRecordId: model.id } }, signal, progress, deps(answer('candidate')));
+  assert.equal(won.promoted, true);
+  const saved = await db.read();
+  record = saved[recordKey(model.id)];
+  const version = record.versions.find(item => item.number === 2);
+  const held = calls[1].prompts.length / 2;
+  assert.equal(version.score.method, 'judge');
+  assert.deepEqual([version.score.judge.wins, version.score.judge.judged, version.score.judge.losses], [held, held, 0]);
+  assert.deepEqual(version.score.fixed, { passed: 2, total: 2 });
+  assert.equal(version.judge.cases.length, held);
+  assert.ok(version.judge.cases.every(item => item.outcome === 'candidate' && item.clear && !('text' in item)));
+  assert.deepEqual(record.notice.judge, { wins: held, losses: 0, ties: 0, judged: held });
+  const status = improvementStatus({ records: saved, model, machine: idleMachine, now: clock });
+  assert.equal(status.label, `Up to date · v2 (judged better than v1 on ${held} of ${held} held-out replies)`);
+  // A process failure or any unreadable verdict keeps v2, although word
+  // overlap improved. The run
+  // folder is released like any other run that was not kept.
+  const inconclusive = 'The local judge couldn’t decide which replies were better, so the current version was kept.';
+  for (const [name, judge] of [
+    ['judge-failed', () => { throw Error('Local process exceeded time limit'); }],
+    ['judge-unreadable', prompts => prompts.map(prompt => ({ id: prompt.id, raw: 'Reply B is better.' }))],
+    ['judge-incomplete', async prompts => (await prefersCandidate(prompts)).slice(0, -1)],
+  ]) {
+    clock += MIN_INTERVAL_MS;
+    const kept = await runModelImprovement({ id: name, payload: { modelRecordId: model.id } }, signal, progress, deps(judge));
+    assert.equal(kept.promoted, false, name);
+    assert.equal(kept.reason, inconclusive, name);
+    const latest = await db.read();
+    record = latest[recordKey(model.id)];
+    const attempt = record.attempts.at(-1);
+    assert.equal(record.current, 2, name + ': the current version stays');
+    assert.equal(record.versions.length, 1, name + ': no new version');
+    assert.equal(attempt.outcome, 'kept-current', name);
+    assert.equal(attempt.inconclusive, true, name);
+    assert.equal(attempt.judge.available, false, name);
+    assert.doesNotMatch(attempt.reason, /overlap/, name);
+    assert.ok(record.release.items.some(item => item.artifactId === 'adapter:' + name && item.reason === 'discarded'), name + ': its adapter is released');
+    const shown = improvementStatus({ records: latest, model, machine: idleMachine, now: clock });
+    assert.equal(shown.progress.lastRun, 'Last try not kept: the check was inconclusive. ' + inconclusive, name);
+    assert.equal(shown.label.includes(`judged better than v1 on ${held} of ${held}`), true, name + ': v2’s own measured line is unchanged');
+  }
 });
 
 test('a chat deleted while a run trains: the candidate is discarded and its examples are not marked used', async () => {
@@ -597,7 +690,7 @@ test('a chat deleted after the last check but before promote: the actor refuses 
     return db.change(modelId, value);
   };
   const answer = await runModelImprovement({ id: 'late-delete', payload: { modelRecordId: model.id } }, new AbortController().signal, async () => {}, {
-    read, change, model: () => model, now: () => NOW, runArtifact: async jobId => 'adapter:' + jobId, train: better,
+    read, change, model: () => model, now: () => NOW, runArtifact: async jobId => 'adapter:' + jobId, train: withReplies(better), judge: prefersCandidate,
     bind: async () => ({ base, adapter: { path: '/x/late' } }) });
   assert.ok(reads >= 3, 'sources are read again right before promote');
   assert.equal(answer.promoted, false);
@@ -614,7 +707,7 @@ test('a chat deleted after the last check but before promote: the actor refuses 
   await assert.rejects(db.change(model.id, { action: 'promote', startVersion: 1, version: { number: 2, jobId: 'y' }, attempt: { at: NOW, jobId: 'y', outcome: 'promoted' } }), /Invalid improvement sources/);
 });
 
-test('account memory turned off while a run trains: the policy is read again and the run is discarded', async () => {
+test('account memory turned off while a run trains: neither the judge nor binding run, and the attempt is discarded', async () => {
   const personal = chat(12, { personalChat: true });
   const { records, model } = world({ good: 0, extraChats: [personal] });
   const db = await store(records);
@@ -623,10 +716,11 @@ test('account memory turned off while a run trains: the policy is read again and
     read: db.read, change: db.change, model: () => model, now: () => NOW, runArtifact: async jobId => 'adapter:' + jobId,
     policy, currentPolicy: async () => policy,
     bind: async () => { throw Error('never bound'); },
-    train: async (job, signal, progress, { data }) => {
+    judge: () => assert.fail('the judge must not receive revoked source text'),
+    train: withReplies(async (job, signal, progress, { data }) => {
       policy = { personal: true, allowed: false };
       return { baseline: cases(data.final, data.final.map(item => item.critical)), adapted: { ...cases(data.final, data.final.map(() => true)), nonzeroLoRABParameters: 4 } };
-    } });
+    }) });
   assert.equal(answer.promoted, false);
   const record = (await db.read())[recordKey(model.id)];
   assert.equal(record.current, 1);
@@ -634,6 +728,136 @@ test('account memory turned off while a run trains: the policy is read again and
   // The companion wires the live account policy into each run.
   const runtime = await readFile(new URL('../lib/improvement-runtime.mjs', import.meta.url), 'utf8');
   assert.match(runtime, /currentPolicy: memoryPolicy/);
+});
+
+test('scheduled consent or a source changing at the judge boundaries discards the attempt', async () => {
+  for (const cause of ['scheduled opt-out', 'source feedback removed', 'policy revoked after the judge']) {
+    const { records, model, main } = world({ good: 12 });
+    const db = await store(records);
+    let policy = { personal: true, allowed: true, revision: 1 }, judged = false;
+    const job = { id: 'guarded', payload: { modelRecordId: model.id, trigger: 'scheduled', scheduleConsent: records.improvementSettings.scheduleConsent } };
+    const answer = await runModelImprovement(job, new AbortController().signal, async () => {}, {
+      read: db.read, change: db.change, model: () => model, currentPolicy: async () => policy, policy,
+      train: withReplies(async (_job, _signal, _progress, { data }) => {
+        if (cause === 'scheduled opt-out') await db.put('improvementSettings', { paused: true });
+        return { baseline: cases(data.final, data.final.map(item => item.critical)), adapted: { ...cases(data.final, data.final.map(() => true)), nonzeroLoRABParameters: 4 } };
+      }),
+      judge: async (prompts, { checkSources }) => {
+        judged = true;
+        if (cause === 'source feedback removed')
+          await db.put('task:' + main.id, { ...main, turns: main.turns.map(turn => ({ ...turn, feedback: undefined })) });
+        await checkSources();
+        if (cause === 'policy revoked after the judge') policy = { ...policy, allowed: false, revision: 2 };
+        return prefersCandidate(prompts);
+      },
+      bind: () => assert.fail(cause + ': should never bind'),
+    });
+    assert.equal(judged, cause !== 'scheduled opt-out', cause);
+    assert.equal(answer.promoted, false, cause);
+    assert.equal((await db.read())[recordKey(model.id)].attempts.at(-1).outcome, 'discarded', cause);
+  }
+});
+
+test('mixed edit and Good feedback through a reserved judge launch', async t => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'mixed-improvement-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const { Device } = await actors();
+  for (const outcome of ['complete', 'partial', 'invalid', 'edits withdrawn', 'edits renewed']) {
+    await t.test(outcome, async () => {
+      const correction = chat(2), repeat = chat(1), privateChat = chat(1, { useModelMemory: false }), restored = chat(1);
+      correction.turns[0].request = 'Write the agenda';
+      correction.turns[0].feedback.rating = 'needs-work';
+      correction.turns[1].request = 'Keep it short';
+      correction.turns[1].feedback.edited = { text: 'Agenda: dates and owners.', at: 2005, consent: EDIT_CONSENT };
+      repeat.turns[0].request = ' KEEP it ＳＨＯＲＴ ';
+      privateChat.turns[0].feedback.edited = { text: 'Private rewrite', at: 2005, consent: EDIT_CONSENT };
+      restored.turns[0].feedback.edited = { text: 'Restored rewrite without consent', at: 2005 };
+      const { records, model } = world({ good: 9, extraChats: [correction, repeat, privateChat, restored] });
+      enableEdits(records);
+      const db = await store(records);
+      const device = new Device();
+      device.alarm = { set: async () => {} };
+      const job = { id: id(), accountId: 'fixture', taskId: null, kind: 'model-improve', status: 'queued', createdAt: 1, notBefore: 0,
+        payload: { modelRecordId: model.id, trigger: 'scheduled', scheduleConsent: records.improvementSettings.scheduleConsent } };
+      await device.enqueue(JSON.stringify(job));
+      const attempt = id();
+      assert.equal(JSON.parse(await device.reserve('executor', attempt)).id, job.id);
+      const inputPath = path.join(root, job.id, 'judge', 'input.json');
+      const revoke = outcome.startsWith('edits ');
+      const actions = [];
+      const update = device.updateProcess.bind(device);
+      device.updateProcess = async (owner, change) => {
+        const { action } = JSON.parse(change);
+        const saved = await update(owner, change);
+        actions.push(action);
+        if (action === 'begin' && revoke) {
+          await workspaceChange(async () => {
+            await assert.rejects(readFile(inputPath), { code: 'ENOENT' });
+            const disabled = checkedSettings({ includeEdits: false }, settingsOf(await db.read()));
+            await db.put('improvementSettings', outcome === 'edits renewed' ? checkedSettings({ includeEdits: true }, disabled) : disabled);
+          });
+        }
+        return saved;
+      };
+      const worker = `
+const { readFileSync, writeFileSync } = require('node:fs');
+const path = require('node:path');
+const [run, outcome] = process.argv.slice(1);
+const input = JSON.parse(readFileSync(path.join(run, 'input.json'), 'utf8'));
+const outputs = input.prompts.map(({ id }) => ({ id, raw: JSON.stringify({ verdict: id.endsWith('#current-first') ? 'B' : 'A' }) }));
+if (outcome === 'partial') outputs.pop();
+if (outcome === 'invalid') outputs.at(-1).raw = 'No verdict';
+writeFileSync(path.join(run, 'output.json'), JSON.stringify({ loadedModelPath: input.model, adapter: null, outputs }));
+`;
+      const signal = new AbortController().signal;
+      let heldIds;
+      const answer = await withDeviceProcesses(device, attempt, () => runModelImprovement(job, signal, async () => {}, {
+        read: db.read, change: db.change, model: () => model, now: () => NOW,
+        train: withReplies(async (_job, _signal, _progress, { data }) => {
+          const linked = collectExamples(records, model.chatIds)
+            .filter(item => [correction.id, repeat.id].includes(item.chatId));
+          assert.deepEqual(linked.map(item => item.source).sort(), ['corrected', 'edited', 'good']);
+          const splits = [data.train, data.valid, data.final];
+          assert.deepEqual(splits.map(items => items.filter(item => linked.some(example => item.id.endsWith(example.id))).length)
+            .filter(Boolean), [3], 'edit, correction and repeated Good request are in one partition');
+          const corpus = splits.flat().map(item => item.expected.text);
+          assert.equal(corpus.filter(text => text === 'Agenda: dates and owners.').length, 2, 'edit replaces the model text and supplies the correction');
+          assert.equal(corpus.some(text => /Private rewrite|Restored rewrite/.test(text)), false);
+          heldIds = data.final.filter(item => !item.critical).map(item => item.id);
+          return { baseline: cases(data.final, data.final.map(item => item.critical)),
+            adapted: { ...cases(data.final, data.final.map(() => true)), nonzeroLoRABParameters: 4 } };
+        }),
+        judge: (prompts, { base, signal, progress, checkSources }) => {
+          assert.deepEqual(prompts.map(item => item.id), heldIds.flatMap(id => [id + '#current-first', id + '#candidate-first']));
+          return runLocalJudge(job, base, prompts, { signal, progress, checkSources, guardLaunch: work => workspaceJobChange(work, signal) }, {
+            root, verifyBase: async () => {},
+            command: async run => ({ command: process.execPath, args: ['-e', worker, run, outcome] }),
+          });
+        },
+        bind: async () => {
+          assert.equal(outcome, 'complete', 'only complete evidence may bind weights');
+          return { base, adapter: { path: '/x/judged/mixed' } };
+        },
+      }));
+      const record = (await db.read())[recordKey(model.id)];
+      assert.equal(answer.promoted, outcome === 'complete');
+      assert.equal(record.current, outcome === 'complete' ? 2 : 1);
+      assert.deepEqual(JSON.parse(await device.read()).active.processes, {});
+      if (outcome === 'complete') {
+        assert.equal(record.notice.method, 'judge');
+        assert.equal(record.notice.judge.wins, heldIds.length);
+        assert.deepEqual(record.notice.sources, { edited: 1, good: 11, corrected: 1, pinned: 0 });
+        assert.deepEqual(record.versions[0].sources, record.notice.sources);
+      } else if (revoke) {
+        assert.equal(record.attempts.at(-1).outcome, 'discarded');
+        assert.deepEqual(actions, ['begin', 'finished']);
+        await assert.rejects(readFile(inputPath), { code: 'ENOENT' });
+      } else {
+        assert.equal(record.attempts.at(-1).inconclusive, true);
+        assert.equal(record.attempts.at(-1).outcome, 'kept-current');
+      }
+    });
+  }
 });
 
 test('a stop that lands after bind, right before promote, keeps the current version', async () => {
@@ -644,7 +868,7 @@ test('a stop that lands after bind, right before promote, keeps the current vers
   const promotes = [];
   let bound = false;
   await assert.rejects(runModelImprovement({ id: 'late-stop', payload: { modelRecordId: model.id } }, controller.signal, async () => {}, {
-    model: () => model, now: () => NOW, train: better, runArtifact: async jobId => 'adapter:' + jobId,
+    model: () => model, now: () => NOW, train: withReplies(better), judge: prefersCandidate, runArtifact: async jobId => 'adapter:' + jobId,
     bind: async () => { bound = true; return { base, adapter: { path: '/x/s' } }; },
     // A forget, rating change or memory-off stop arriving during the last read.
     read: async () => { const all = await db.read(); if (bound) controller.abort(); return all; },
@@ -667,7 +891,7 @@ test('failures back off: a failing bind, a bad result or a failed pre-check wait
   const signal = new AbortController().signal;
   const better = async (job, abort, progress, { data }) => ({ baseline: cases(data.final, data.final.map(item => item.critical)), adapted: { ...cases(data.final, data.final.map(() => true)), nonzeroLoRABParameters: 4 } });
   for (const [name, overrides] of [
-    ['bind', { bind: async () => { throw Error('Could not bind the adapter'); }, train: better }],
+    ['bind', { bind: async () => { throw Error('Could not bind the adapter'); }, train: withReplies(better), judge: prefersCandidate }],
     ['result', { bind: async () => ({}), train: async () => ({ baseline: { score: 1, cases: [] } }) }],
     ['precheck', { precheck: async () => { throw Error('The local MLX model and runtime must already be installed.'); }, train: async () => { throw Error('never trained'); } }],
   ]) {
@@ -706,7 +930,8 @@ test('a stop during or after training leaves the current version and queues the 
   assert.equal(after.lastCompletedAt, undefined, 'a stopped run does not count against the interval');
   // A stop right after binding: nothing is kept, the bound folder is released.
   const late = new AbortController();
-  deps.train = async (job, signal, progress, { data }) => ({ baseline: cases(data.final, data.final.map(item => item.critical)), adapted: { ...cases(data.final, data.final.map(() => true)), nonzeroLoRABParameters: 4 } });
+  deps.train = withReplies(async (job, signal, progress, { data }) => ({ baseline: cases(data.final, data.final.map(item => item.critical)), adapted: { ...cases(data.final, data.final.map(() => true)), nonzeroLoRABParameters: 4 } }));
+  deps.judge = prefersCandidate;
   deps.bind = async () => { late.abort(Error('Stopped for your work')); return { base, adapter: { path: '/late' } }; };
   await assert.rejects(runModelImprovement({ id: 'late', payload: { modelRecordId: model.id } }, late.signal, async () => {}, deps));
   const last = (await db.read())[recordKey(model.id)];
@@ -802,6 +1027,23 @@ test('held-out examples are split by source turn, and use a tolerant match; fixe
     assert.equal(item.match, 'similar');
   }
   for (const check of split.final.filter(item => item.critical)) assert.equal(check.match, undefined);
+});
+
+test('request and correction groups are disjoint across train, validation and two independent holdouts', () => {
+  const data = Array.from({ length: 12 }, (_, index) => ({ id: 'x' + index, chatId: 'chat' + index, turnId: 'turn' + index,
+    request: index < 3 ? ['Ａsk again', 'ask  again ', 'Ask again'][index] : 'Request ' + index, response: 'Answer ' + index, source: 'good' }));
+  data.push({ ...data[3], id: 'linked', request: data[0].request, source: 'corrected' });
+  const split = splitExamples(data);
+  assert.ok(split.heldOutGroups >= 2);
+  const byId = new Map([...split.train, ...split.valid, ...split.final].filter(item => !item.critical)
+    .map(item => item.id.split('-').reverse()));
+  assert.equal(new Set(['x0', 'x1', 'x2', 'x3', 'linked'].map(id => byId.get(id))).size, 1, 'same prompt and correction-linked source stay together');
+  assert.ok(split.train.length && split.valid.length);
+  assert.ok(split.final.filter(case_ => !case_.critical).length >= 2);
+  const { records, model, main } = world({ good: 12 });
+  records['task:' + main.id] = { ...main, turns: main.turns.map(turn => ({ ...turn, request: 'Same request' })) };
+  assert.equal(improvementGate({ records, model, device: emptyDevice, machine: idleMachine, now: NOW }).code, 'distinct-examples');
+  assert.equal(splitExamples(collectExamples(records, model.chatIds)).heldOutGroups, 0);
 });
 
 test('the tolerant scorer: normalised text and token overlap pass, an unrelated reply and a near-miss fixed check fail', () => {
@@ -994,6 +1236,13 @@ test('progress: plain text for every state, from the record and the gate', () =>
   kept.records[recordKey(kept.model.id)] = { modelId: kept.model.id, current: 3, lastCompletedAt: NOW - MIN_INTERVAL_MS - 1,
     versions: [{ number: 2, status: 'kept', exampleCount: 10 }, { number: 3, status: 'kept', exampleCount: 12 }], attempts: [promoted] };
   assert.deepEqual(progress(kept), { text: 'v3 · learned from 12 replies · Waiting for 8 more new feedback examples', lastRun: 'New version v3 kept: 7 of 9 checks right, up from 5' });
+  // A run the local judge decided says what the judge found, not overlap counts.
+  kept.records[recordKey(kept.model.id)].attempts = [{ ...promoted, method: 'judge', judge: { wins: 6, losses: 1, ties: 2, judged: 9 } }];
+  assert.equal(progress(kept).lastRun, 'New version v3 kept: a local judge preferred it on 6 of 9 held-out replies');
+  // The judge could not decide: the line says the check was inconclusive, not that overlap kept anything.
+  kept.records[recordKey(kept.model.id)].attempts = [promoted, { at: NOW, outcome: 'kept-current', method: 'judge', inconclusive: true,
+    reason: 'The local judge couldn’t decide which replies were better, so the current version was kept.', exampleIds: used }];
+  assert.equal(progress(kept).lastRun, 'Last try not kept: the check was inconclusive. The local judge couldn’t decide which replies were better, so the current version was kept.');
   kept.records[recordKey(kept.model.id)].attempts = [promoted, { at: NOW, outcome: 'kept-current', reason: 'No held-out user task improved.', exampleIds: used }];
   assert.equal(progress(kept).lastRun, 'Last try not kept. No held-out user task improved.');
   kept.records[recordKey(kept.model.id)].attempts = [promoted, { at: NOW, outcome: 'discarded', reason: 'Some chats or replies it learned from were deleted or made private while it ran, so it was not kept.' }];
