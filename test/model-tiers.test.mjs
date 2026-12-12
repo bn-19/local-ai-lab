@@ -13,7 +13,7 @@ import {tuningTier, tuningBudget, minimumMemoryGB, minimumRequirements, MINIMUM_
 import {starterPick, catalogFit} from '../lib/model-fit.mjs';
 import {reviewedManifest} from '../lib/model-download.mjs';
 import {selectTextSetup} from '../lib/conversation-model.mjs';
-import {trainingModel} from '../lib/tool-artifacts.mjs';
+import {trainingModel, smallTrainingModel} from '../lib/tool-artifacts.mjs';
 
 // Declared, simulated Apple silicon profiles (not measurements of these Macs).
 const PROFILES = [8, 16, 24, 32, 48, 64, 128];
@@ -54,7 +54,9 @@ test('one rule from each Mac\'s specs: no fixed memory tiers', () => {
     // A peak is allowed exactly when the Mac has at least its derived memory need.
     for (const p of [peak, 6, 8, 20]) assert.equal(canTune(p, facts), size >= tuningNeeds(p).memoryGB, size + ' GB, ' + p);
   }
-  assert.equal(canTune(peak, macFacts(8, 4, 100)), false);
+  // The smallest reviewed base (Qwen3 1.7B) fits an 8 GB Mac's idle budget; a 6 GB machine has no room.
+  assert.equal(canTune(peak, macFacts(8, 4, 100)), true);
+  assert.equal(canTune(peak, macFacts(6, 3, 100)), false);
   assert.equal(canTune(peak, macFacts(16, 8, 100)), true);
   assert.equal(canTune(peak, macFacts(64, 32, 100, {platform:'darwin', arch:'x64'})), false);
   // Every model's offer moves with memory alone: more memory never takes a model away.
@@ -195,19 +197,20 @@ test('simulated Macs: which models each would be offered once every candidate is
     assert.ok(recommendModels(REQUESTS[0], env(mac(size), {catalog:catalogEntries})).candidates.every(c => catalog.some(m => m.id === c.id)));
 });
 
-test('tuning bases: only the reviewed 4B base is offered, wherever its estimated peak fits, until a bigger base is verified', () => {
+test('tuning bases: the reviewed 4B and 1.7B bases are offered wherever their estimated peaks fit, until a bigger base is verified', () => {
   // The separate sales recipe keeps its own gate.
   assert.deepEqual(WEIGHT_TUNING_HARDWARE, {memoryGB:24, availableGB:8, diskGB:8});
-  assert.deepEqual(tuningBases.filter(isVerifiedTuningBase).map(base => [base.id, base.revision]), [[trainingModel.repository, trainingModel.revision]]);
+  assert.deepEqual(tuningBases.filter(isVerifiedTuningBase).map(base => [base.id, base.revision]), [[trainingModel.repository, trainingModel.revision], [smallTrainingModel.repository, smallTrainingModel.revision]]);
   for (const base of tuningBases.filter(base => base.placeholder)) {
     assert.equal(base.verified, false);
     assert.equal(base.revision, null);
     assert.equal(isVerifiedTuningBase(base), false);
   }
-  // The 4B base's peak is its smallest settings', so it is offered wherever tuning can run at all.
+  // Each base's peak is its smallest settings'. The 1.7B fits the 8 GB profile; the 4B starts at 16 GB.
   const sim = size => macFacts(size, size / 2, 100);
   const ids = size => tuningBasesFor(sim(size)).map(base => base.id);
-  assert.deepEqual(PROFILES.map(size => ids(size).length), [0, 1, 1, 1, 1, 1, 1]);
+  assert.deepEqual(PROFILES.map(size => ids(size)), PROFILES.map(size => size === 8
+    ? [smallTrainingModel.repository] : [trainingModel.repository, smallTrainingModel.repository]));
   assert.deepEqual(PROFILES.map(size => ids(size).length > 0), PROFILES.map(size => tuningTier(sim(size)).tier !== 'none'));
   assert.deepEqual(tuningBasesFor(macFacts(128, 64, 100, {platform:'darwin', arch:'x64'})), []);
   // A verified 8B base with a fixture peak of 12 GB (not measured) would be offered where the idle budget holds 12 GB.
@@ -228,9 +231,15 @@ test('weight tuning in conversation setup follows the Mac\'s specs', () => {
     const tier = tuningTier(machine), req = tier.requirements ?? minimumRequirements();
     return {memoryGB:req.memoryGB, availableGB:req.availableMemoryGB, diskGB:req.freeDiskGB};
   };
+  // An 8 GB Mac now gets the smaller reviewed base, sized to its readings.
   const small = run(macFacts(8, 5, 100));
-  assert.match(small.error, /about 9 GB in all \(an estimate\)\. This Mac has 8 GB\. You can still chat/);
+  assert.equal(small.error, null);
+  assert.equal(small.model.id, smallTrainingModel.repository);
+  assert.equal(small.tuning.tier, 'fitted');
+  assert.match(small.tuning.summary, /^Tuning Qwen3 1\.7B on this 8 GB Mac/);
   assert.deepEqual(small.hardware, needs(macFacts(8, 5, 100)));
+  // Below that, no reviewed base fits, and chat still works.
+  assert.match(run(macFacts(6, 3, 100)).error, /about 8 GB in all \(an estimate\)\. This Mac has 6 GB\. You can still chat/);
   for (const [size, free] of [[16, 8], [32, 16], [128, 64]]) {
     const result = run(macFacts(size, free, 100));
     assert.equal(result.error, null, size + ' GB');
@@ -248,10 +257,12 @@ test('real Mac configurations, MacBook Neo to Mac Studio: what each is offered t
     const starter = starterPick(machine, catalog);
     assert.equal(starter.modelId, 'qwen3:4b', name);
     if (memoryGB <= 8) {
-      // An 8 GB Mac (MacBook Neo, base Airs): chat with the small models; the 4B is suggested but tight; no tuning.
+      // An 8 GB Mac (MacBook Neo, base Airs): chat with the small models; the 4B is suggested but tight.
+      // Tuning uses the smaller reviewed base (Qwen3 1.7B), and waits for about 4.2 GB free (an estimate).
       assert.equal(starter.fit, 'tight', name);
       assert.deepEqual(runsNow(machine), ['qwen2.5-coder:1.5b'], name);
-      assert.equal(tier, 'none', name);
+      assert.equal(tier, 'fitted', name);
+      assert.equal(tuningTier(machine).base.name, 'Qwen3 1.7B', name);
     } else {
       assert.equal(starter.fit, 'fits', name);
       assert.deepEqual(runsNow(machine), ['qwen2.5-coder:1.5b', 'qwen3:4b'], name);

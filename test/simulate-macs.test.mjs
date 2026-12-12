@@ -54,13 +54,32 @@ test('simulator outputs current setup and tuning decisions for declared inputs',
   }
   // Settings come from each Mac's own budget, not a size bracket. Every
   // settings estimate fits that Mac's budget, from 16 GB to the 512 GB Studio.
+  // The least memory to tune is derived per base model, so it is the same
+  // number on every Mac that tunes the same model.
   const minimum = byName['16 GB, half available'].weightTuning.requirements.memoryGB;
+  const smallMinimum = byName['8 GB M1, 5 GB free, small model cached'].weightTuning.requirements.memoryGB;
+  assert.ok(smallMinimum < minimum, 'the smaller base needs less memory');
   for (const row of rows.filter(row => row.weightTuning.action === 'review-examples')) {
-    const { settings, requirements } = row.weightTuning;
+    const { settings, requirements, model } = row.weightTuning;
     assert.ok(settings.estimatedPeakGB <= settings.budgetGB, row.name + ' fits its budget');
-    assert.equal(requirements.memoryGB, minimum, row.name + ' the least memory to tune is the same derived number');
+    assert.equal(requirements.memoryGB, model === 'Qwen/Qwen3-1.7B-MLX-4bit' ? smallMinimum : minimum,
+      row.name + ' the least memory to tune is the same derived number for its model');
     assert.equal(requirements.diskGB, 8);
   }
+  // An 8 GB M1: the same budget picks the smaller reviewed base (Qwen3 1.7B).
+  // With about half its memory free it waits; with 5 GB free it gets settings.
+  // Every figure here is an estimate until a trial run measures it on a Mac.
+  const halfFree = byName['8 GB M1, half free'].weightTuning;
+  assert.equal(halfFree.action, 'unavailable');
+  assert.equal(halfFree.model, 'Qwen/Qwen3-1.7B-MLX-4bit');
+  assert.match(halfFree.reason, /about 4\.2 GB of free memory; about 4 GB is free now/);
+  assert.equal(halfFree.settings, null);
+  assert.equal(byName['8 GB M1, 5 GB free'].weightTuning.action, 'review-download', 'the small model is downloaded after review');
+  const m1 = byName['8 GB M1, 5 GB free, small model cached'].weightTuning;
+  assert.equal(m1.action, 'review-examples');
+  assert.equal(m1.model, 'Qwen/Qwen3-1.7B-MLX-4bit');
+  assert.deepEqual(m1.settings, { label: '16 of 28 layers, rank 16, up to 768 tokens', estimatedPeakGB: 3.3, budgetGB: 3.5 });
+  assert.equal(byName['16 GB, half available'].weightTuning.model, 'mlx-community/Qwen3-4B-4bit', '16 GB keeps the 4B');
   // One base model is verified for tuning, so Macs with room to spare all get
   // its strongest settings; a busier Mac gets smaller ones.
   const roomy = [16, 18, 24, 32, 36, 48, 64, 96, 128, 192, 256, 512].map(size => byName[size + ' GB, half available'].weightTuning.settings.label);
@@ -73,7 +92,7 @@ test('simulator outputs current setup and tuning decisions for declared inputs',
   assert.equal(byName['24 GB, little memory free'].weightTuning.action, 'unavailable');
   assert.match(byName['24 GB, little memory free'].weightTuning.reason, /about 6\.6 GB of free memory; about 6 GB is free now/);
   assert.equal(byName['24 GB, little memory free'].weightTuning.settings, null, 'no settings until memory frees up');
-  assert.equal(byName['8 GB, fresh setup'].weightTuning.settings, null, 'an 8 GB Mac gets no settings');
+  assert.equal(byName['8 GB, fresh setup'].weightTuning.settings, null, 'an 8 GB Mac with about 4 GB free gets no settings yet');
   assert.equal(byName['24 GB, disk below minimum'].weightTuning.action, 'unavailable');
   assert.match(byName['24 GB, disk below minimum'].weightTuning.reason, /8 GB of free disk/);
   // Real configurations, from the MacBook Neo to a 512 GB Mac Studio: the

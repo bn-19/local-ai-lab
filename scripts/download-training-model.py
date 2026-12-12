@@ -25,12 +25,18 @@ class TransferProgress(tqdm):
         return result
 
 
-repo='mlx-community/Qwen3-4B-4bit'
-revision='4dcb3d101c2a062e5c1d4bb173588c54ea6c4d25'
-dest=root/'.local-lab/models/qwen3-4b-mlx'
+# The reviewed bases (lib/tool-artifacts.mjs), each pinned to one revision.
+# The 1.7B is the smaller tuning base for Macs whose memory can't fit the 4B.
+MODELS = {
+    'qwen3-4b': ('mlx-community/Qwen3-4B-4bit', '4dcb3d101c2a062e5c1d4bb173588c54ea6c4d25', 'qwen3-4b-mlx'),
+    'qwen3-1.7b': ('Qwen/Qwen3-1.7B-MLX-4bit', '21457c6f51ed54a7c16e988c0844db973815c137', 'qwen3-1.7b-mlx'),
+}
 parser = argparse.ArgumentParser()
 parser.add_argument('--metadata-only', action='store_true')
+parser.add_argument('--model', choices=sorted(MODELS), default='qwen3-4b')
 args = parser.parse_args()
+repo, revision, folder = MODELS[args.model]
+dest=root/'.local-lab/models'/folder
 patterns = ['*.json', '*.jinja', '*.txt', '*.model', 'README.md']
 if not args.metadata_only:
     patterns.append('*.safetensors')

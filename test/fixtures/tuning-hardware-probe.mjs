@@ -4,7 +4,7 @@ import realOs from 'node:os';
 import * as fs from 'node:fs/promises';
 import * as child from 'node:child_process';
 import path from 'node:path';
-import { MINIMUM_PEAK_BYTES, IDLE_SYSTEM_GIB, headroomBytes, planTuning, smallestPeakBytes, tuningTier } from '../../lib/tuning-tiers.mjs';
+import { MINIMUM_PEAK_BYTES, IDLE_SYSTEM_GIB, TUNING_BASE, headroomBytes, minimumPeakBytes, planTuning, smallestPeakBytes, tuningTier } from '../../lib/tuning-tiers.mjs';
 
 const GiB = 2 ** 30, GB = 1e9, page = 16_384;
 let total, available, disk, haveRuntime = true;
@@ -33,8 +33,12 @@ mock.module('../../lib/relay.mjs', { namedExports: { relayStatus: {} } });
 mock.module('../../lib/documents.mjs', { namedExports: { documentReaders: async () => ({}) } });
 mock.module('../../lib/model-check-results.mjs', { namedExports: { applyMeasuredSelection: setup => setup, checkIdentity: async () => null, readMeasurement: assert.fail } });
 mock.module('../../lib/tool-setup.mjs', { namedExports: { setupAvailability: async () => ({ ...setup, runtimeReady: cachedRuntime }), prepareTraining: assert.fail } });
+const trainingModel = { repository: 'mlx-community/Qwen3-4B-4bit', revision: '4dcb3d101c2a062e5c1d4bb173588c54ea6c4d25', downloadGB: 2.3 };
+const smallTrainingModel = { repository: 'Qwen/Qwen3-1.7B-MLX-4bit', revision: '21457c6f51ed54a7c16e988c0844db973815c137', downloadGB: 0.95 };
 mock.module('../../lib/tool-artifacts.mjs', { namedExports: {
-  trainingModel: { repository: 'local/test', revision: 'r1', downloadGB: 2.3 },
+  trainingModel, smallTrainingModel,
+  mlxBaseFor: model => [trainingModel, smallTrainingModel].find(base => base.repository === (model?.repository ?? model?.id)) ?? null,
+  reviewedBase: model => model, trainingBaseFor: model => model,
   bindToolArtifacts: assert.fail, verifyToolArtifacts: assert.fail, writeTrainingModelRecord: async () => {},
 } });
 mock.module('../../lib/account-workspace.mjs', { namedExports: { workspaceJobChange: work => work() } });
@@ -64,12 +68,15 @@ const { tuneConversation } = await import('../../lib/task-tuning.mjs');
 const { conversationPlan, queueConversation } = await import('../../lib/conversations.mjs');
 const { improvementTuningTier } = await import('../../lib/improvement-runtime.mjs');
 const examples = Array.from({ length: 6 }, (_, i) => ({ request: 'Synthetic question ' + i, response: 'Synthetic answer ' + i }));
-const model = { id: 'local/test', revision: 'r1', runtime: 'mlx' };
+const model = { id: trainingModel.repository, revision: trainingModel.revision, runtime: 'mlx' };
+// A chat is set up with the base this Mac's idle memory can tune: the 1.7B on the smallest Macs.
+const modelFor = machine => tuningTier(machine).base?.id === smallTrainingModel.repository
+  ? { id: smallTrainingModel.repository, revision: smallTrainingModel.revision, runtime: 'mlx' } : model;
 const prepared = { binding: { base: { fingerprint: 'base' } } };
 const setup = { modelCached: true, runtimeReady: true, setupDownloadBytes: 0 };
 const signal = new AbortController().signal;
 const tune = machine => {
-  const task = { id: crypto.randomUUID(), kind: 'conversation', model, turns: [] };
+  const task = { id: crypto.randomUUID(), kind: 'conversation', model: modelFor(machine), turns: [] };
   records['task:' + task.id] = task;
   return tuneConversation({ id: crypto.randomUUID(), payload: { examples } }, task, prepared,
     'Synthetic instructions', signal, async () => {}, { machine });
@@ -83,7 +90,7 @@ async function probe(bytes, tier, ready) {
     assert.deepEqual([machine.memoryBytes, machine.availableMemoryBytes, machine.freeDiskBytes], bytes);
     assert.deepEqual([tuningTier(machine).tier, tuningTier(machine).ready], [tier, ready], String(bytes));
   }
-  for (const bound of [undefined, model]) {
+  for (const bound of [undefined, modelFor(environment.machine)]) {
     const planned = selectTextSetup('general', 'Tune a local model for short labels.', bound, environment, setup);
     assert.equal(planned.tuning.tier, tier);
     assert.equal(!planned.error, ready);
@@ -118,7 +125,8 @@ try {
   // total memory that can tune when idle, the least free memory on a 32 GB
   // Mac, and the free disk.
   const idleBoundary = Math.ceil(MINIMUM_PEAK_BYTES + IDLE_SYSTEM_GIB * GiB + headroomBytes(10 * GiB));
-  const freeBoundary = Math.ceil(MINIMUM_PEAK_BYTES + headroomBytes(32 * GiB));
+  // A 32 GB Mac tunes the 4B, so its free-memory boundary is the 4B's.
+  const freeBoundary = Math.ceil(minimumPeakBytes(TUNING_BASE) + headroomBytes(32 * GiB));
   for (const offset of [-1, 0, 1]) {
     await probe([idleBoundary + offset, 8 * GiB, 8 * GB], offset < 0 ? 'none' : 'fitted', offset >= 0);
     await probe([32 * GiB, freeBoundary + offset, 8 * GB], 'fitted', offset >= 0);

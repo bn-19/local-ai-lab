@@ -3,7 +3,7 @@ const sourceId=crypto.randomUUID(),newId=crypto.randomUUID();const store={};
 store['task:'+sourceId]={id:sourceId,kind:'conversation',recipeKind:'general',createdAt:1,request:'Teach my weekly update style: Shipped / Risks / Next.',model:{id:'old'},incoming:'OLD PRIVATE PROJECT',prepared:{old:true},writingStyle:{text:'Weekly update Shipped / Risks / Next.',savedAt:2},turns:Array.from({length:40},(_,i)=>({id:i===39?'12345678-1234-1234-1234-123456789abc':crypto.randomUUID(),request:'Cedar old facts',answer:{text:'Old fact'}}))};
 mock.module('../../lib/actors.mjs',{namedExports:{state:async()=>store,save:async(k,v)=>{store[k]=v;}}});
 mock.module('../../lib/quarter-sales.mjs',{namedExports:{salesColumns:()=>{},salesPeriods:()=>{}}});
-mock.module('../../lib/tool-artifacts.mjs',{namedExports:{trainingModel:{}}});
+mock.module('../../lib/tool-artifacts.mjs',{namedExports:{trainingModel:{},smallTrainingModel:{},mlxBaseFor:()=>null,reviewedBase:model=>model, trainingBaseFor: model => model}});
 mock.module('../../lib/general-conversation.mjs',{namedExports:{generalSetup:async()=>({model:{id:'current'},runtimeReady:true,modelCached:true}),generalTurn:async()=>{}}});
 const {queueConversation}=await import('../../lib/conversations.mjs');let enqueued=0;
 const enqueue=async(kind,taskId,payload)=>{enqueued++;const j={id:crypto.randomUUID(),kind,taskId,payload,status:'queued'};store['job:'+j.id]=j;return j;};

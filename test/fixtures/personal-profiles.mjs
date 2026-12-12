@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';import {mock} from 'node:test';
 let owner='a';const accounts={a:{},b:{}};const state=async()=>accounts[owner];let trained=0,improve=false;
 mock.module('../../lib/general-conversation.mjs',{namedExports:{chatInstructions:'Synthetic test system'}});
 mock.module('../../lib/actors.mjs',{namedExports:{state,save:async(k,v)=>accounts[owner][k]=structuredClone(v)}});
-mock.module('../../lib/tool-artifacts.mjs',{namedExports:{trainingModel:{repository:'test',revision:'fixed'},verifyToolArtifacts:async b=>b,writeTrainingModelRecord:async()=>({repository:'test',revision:'fixed'}),bindToolArtifacts:async r=>({base:{fingerprint:'base'},adapter:{path:r.adapterPath},fingerprint:r.adapterSHA256})}});
+mock.module('../../lib/tool-artifacts.mjs',{namedExports:{trainingModel:{repository:'test',revision:'fixed'},smallTrainingModel:{repository:'small-test',revision:'fixed'},mlxBaseFor:()=>null,reviewedBase:model=>model, trainingBaseFor: model => model,verifyToolArtifacts:async b=>b,writeTrainingModelRecord:async()=>({repository:'test',revision:'fixed'}),bindToolArtifacts:async r=>({base:{fingerprint:'base'},adapter:{path:r.adapterPath},fingerprint:r.adapterSHA256})}});
 mock.module('../../lib/health.mjs',{namedExports:{health:async()=>({machine:{memoryGB:32,availableMemoryGB:16,freeDiskGB:100}})}});
 mock.module('../../lib/tool-setup.mjs',{namedExports:{setupAvailability:async()=>({modelCached:true,runtimeReady:true})}});
 mock.module('../../lib/account-workspace.mjs',{namedExports:{workspaceChange:async fn=>fn(),keepStorageReferences:async()=>{}}});

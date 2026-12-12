@@ -40,6 +40,8 @@ mockLib('managed-python', {
 mockLib('tool-artifacts', {
   fileIdentity: async () => ({ sha256: sourceHash }),
   trainingModel: { repository: 'test', revision: 'test' },
+  smallTrainingModel: { repository: 'small-test', revision: 'test' },
+  mlxBaseFor: () => null, reviewedBase: model => model, trainingBaseFor: model => model,
   writeTrainingModelRecord: async () => ({ fingerprint: 'test' }),
   bindToolArtifacts: async () => ({ base: { fingerprint: 'test' } }),
 });

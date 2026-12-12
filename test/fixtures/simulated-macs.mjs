@@ -9,12 +9,13 @@ const bytes = (size, unit) => Math.round(size * unit);
 const profile = (name, memoryGB, {
   availableMemoryGB = memoryGB / 2, freeDiskGB = 100, platform = 'darwin', arch = 'arm64',
   ollamaReady = true, ollamaModelIds = [], modelCached = true, runtimeReady = true, setupError = null,
+  smallModelCached = false,
 } = {}) => ({
   name,
   machine: { platform, arch, memoryGB, availableMemoryGB, freeDiskGB,
     memoryBytes: bytes(memoryGB, 2 ** 30), availableMemoryBytes: bytes(availableMemoryGB, 2 ** 30), freeDiskBytes: bytes(freeDiskGB, 1e9) },
   ollama: { ready: ollamaReady, modelIds: ollamaModelIds },
-  mlx: { modelCached, runtimeReady, setupError },
+  mlx: { modelCached, smallModelCached, runtimeReady, setupError },
 });
 
 export const simulatedMacs = [
@@ -31,6 +32,10 @@ export const simulatedMacs = [
   profile('24 GB, MLX download needed', 24, { modelCached: false, runtimeReady: false, ollamaReady: false }),
   profile('24 GB, MLX runtime unavailable', 24, { runtimeReady: false, ollamaReady: false,
     setupError: 'The local MLX runtime is unavailable in this fixture.' }),
+  // An 8 GB M1 tunes the smaller reviewed base (Qwen3 1.7B) once enough memory is free.
+  profile('8 GB M1, half free', 8),
+  profile('8 GB M1, 5 GB free', 8, { availableMemoryGB: 5 }),
+  profile('8 GB M1, 5 GB free, small model cached', 8, { availableMemoryGB: 5, smallModelCached: true }),
   profile('8 GB, neither runtime usable', 8, { availableMemoryGB: 2, modelCached: false, runtimeReady: false, ollamaReady: false }),
   profile('32 GB, Intel Mac', 32, { arch: 'x64' }),
   profile('32 GB, ARM64 Linux', 32, { platform: 'linux' }),

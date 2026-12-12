@@ -7,7 +7,7 @@ import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import {
-  MINIMUM_PEAK_BYTES, PERSONAL_PROFILE_RECIPE, TUNING_BASE, checkedRecipe, estimatePeakBytes, headroomBytes, minimumMemoryGB,
+  MINIMUM_PEAK_BYTES, PERSONAL_PROFILE_RECIPE, SMALL_TUNING_BASE, TUNING_BASE, TUNING_BASES, checkedRecipe, minimumPeakBytes, estimatePeakBytes, headroomBytes, minimumMemoryGB,
   minimumRequirements, planTuning, publicTuningTier, smallestPeakBytes, tuningBudget, tuningTier,
 } from '../lib/tuning-tiers.mjs';
 import { conversationTuningTier, tuneConversation } from '../lib/task-tuning.mjs';
@@ -58,10 +58,13 @@ test('no Mac size is written into the rule: the settings follow the budget, not 
 });
 
 test('more free memory never gives weaker settings, and every plan fits its budget', () => {
+  for (const tuned of TUNING_BASES) {
   let previous = null;
-  for (let budget = 3 * GiB; budget <= 64 * GiB; budget += GiB / 32) {
-    const plan = planTuning(budget);
-    if (!plan) { assert.ok(budget < MINIMUM_PEAK_BYTES, String(budget)); continue; }
+  for (let budget = 2 * GiB; budget <= 64 * GiB; budget += GiB / 32) {
+    const plan = planTuning(budget, tuned);
+    if (!plan) { assert.ok(budget < minimumPeakBytes(tuned), String(budget)); continue; }
+    assert.deepEqual(plan.base, { id: tuned.id, revision: tuned.revision, name: tuned.name });
+    assert.match(plan.label, new RegExp(' of ' + tuned.layers + ' layers'));
     assert.ok(plan.estimatedPeakBytes <= budget, 'fits');
     assert.ok(plan.mlxMemoryLimitGB >= Math.ceil(plan.estimatedPeakBytes / GiB) && plan.mlxMemoryLimitGB <= 16, 'allocator guideline');
     assert.ok(plan.rank >= 4 && plan.batchSize === 1 && plan.maxSeqLength >= 640, 'sane settings');
@@ -74,8 +77,13 @@ test('more free memory never gives weaker settings, and every plan fits its budg
     if (previous) assert.ok(atLeast(strength(plan), strength(previous)), 'not weaker at ' + budget);
     previous = plan;
   }
-  assert.equal(planTuning(MINIMUM_PEAK_BYTES - 1), null);
-  assert.ok(planTuning(MINIMUM_PEAK_BYTES));
+  assert.equal(planTuning(minimumPeakBytes(tuned) - 1, tuned), null);
+  assert.ok(planTuning(minimumPeakBytes(tuned), tuned));
+  }
+  // The smaller base needs less memory for the same settings, so it is the overall minimum.
+  assert.equal(MINIMUM_PEAK_BYTES, minimumPeakBytes(SMALL_TUNING_BASE));
+  assert.ok(minimumPeakBytes(SMALL_TUNING_BASE) < minimumPeakBytes(TUNING_BASE));
+  assert.equal(planTuning(8 * GiB, { ...TUNING_BASE }), null, 'only reviewed bases are planned');
   // The estimate grows with every setting it depends on.
   const base = { numLayers: 8, rank: 8, maxSeqLength: 768 };
   for (const [key, value] of [['numLayers', 12], ['rank', 16], ['maxSeqLength', 1024], ['batchSize', 2]])
@@ -84,10 +92,23 @@ test('more free memory never gives weaker settings, and every plan fits its budg
 });
 
 test('the least memory to tune, and what a busy Mac needs free, are derived from the estimate', () => {
+  for (const tuned of TUNING_BASES) {
+    const least = minimumMemoryGB(minimumPeakBytes(tuned));
+    const idle = memoryGB => planTuning(tuningBudget({ memoryBytes: memoryGB * GiB }).bestCaseBytes, tuned);
+    assert.ok(idle(least), least + ' GB can tune ' + tuned.name + ' when idle');
+    assert.equal(idle(least - 1), null, (least - 1) + ' GB cannot');
+  }
+  // Each Mac gets the strongest base its idle budget holds: the 1.7B from 8 GB, the 4B from 9 GB.
   const minimum = minimumMemoryGB();
-  const idle = memoryGB => planTuning(tuningBudget({ memoryBytes: memoryGB * GiB }).bestCaseBytes);
-  assert.ok(idle(minimum), minimum + ' GB can tune when idle');
-  assert.equal(idle(minimum - 1), null, (minimum - 1) + ' GB cannot');
+  assert.equal(minimum, 8);
+  assert.equal(tuningTier(macFacts(8, 6, 100)).base, SMALL_TUNING_BASE);
+  assert.equal(tuningTier(macFacts(16, 8, 100)).base, TUNING_BASE);
+  assert.equal(tuningTier(macFacts(minimumMemoryGB(minimumPeakBytes(TUNING_BASE)), 8, 100)).base, TUNING_BASE);
+  // A chat keeps the base it was made with: a 4B chat on an 8 GB Mac says a new chat can tune the 1.7B.
+  const bound = tuningTier(macFacts(8, 6, 100), { base: { repository: TUNING_BASE.id } });
+  assert.equal(bound.tier, 'none');
+  assert.match(bound.reason, /Tuning Qwen3 4B needs about 4\.2 GB .*about 9 GB in all.*A new chat can tune Qwen3 1\.7B on this Mac/);
+  assert.equal(tuningTier(macFacts(32, 16, 100), { base: { repository: SMALL_TUNING_BASE.id } }).base, SMALL_TUNING_BASE, 'a 1.7B chat stays on the 1.7B');
   assert.deepEqual(minimumRequirements(), { memoryGB: minimum, availableMemoryGB: Math.ceil((MINIMUM_PEAK_BYTES + 1.5 * GiB) / GiB * 10) / 10, freeDiskGB: 8 });
   // The free memory a Mac needs grows with its headroom, not a bracket.
   const free = memoryGB => tuningTier(macFacts(memoryGB, 1, 100)).requirements.availableMemoryGB;
@@ -103,9 +124,11 @@ test('missing or odd readings never tune', () => {
   assert.equal(tuningTier({ platform: 'darwin', arch: 'arm64', memoryGB: 32, availableMemoryGB: 16, freeDiskGB: 100 }).ready, false);
   assert.match(tuningTier({ ...mac, freeDiskBytes: null }).reason, /didn’t report its free disk/);
   const shown = publicTuningTier(mac);
-  assert.deepEqual(Object.keys(shown).sort(), ['ready', 'reason', 'requirements', 'settings', 'summary', 'tier']);
+  assert.deepEqual(Object.keys(shown).sort(), ['model', 'ready', 'reason', 'requirements', 'settings', 'summary', 'tier']);
+  assert.deepEqual(shown.model, { id: TUNING_BASE.id, revision: TUNING_BASE.revision, name: 'Qwen3 4B' });
   assert.deepEqual(Object.keys(shown.settings).sort(), ['budgetGB', 'estimatedPeakGB', 'forNow', 'label', 'maxSeqLength', 'numLayers', 'rank']);
-  assert.equal(publicTuningTier(macFacts(8, 4, 100)).settings, null);
+  assert.equal(publicTuningTier(macFacts(8, 4, 100)).settings.forNow, false, 'a busy 8 GB Mac only sees its idle settings');
+  assert.equal(publicTuningTier(macFacts(6, 3, 100)).settings, null);
 });
 
 test('unreviewed settings are refused before the worker sees them', () => {
@@ -123,7 +146,8 @@ test('unreviewed settings are refused before the worker sees them', () => {
 
 test('Tune with examples: the gate on each simulated Mac, before any training starts', async () => {
   const job = { id: 'job', payload: { examples: [] } };
-  const task = { model: { runtime: 'mlx' } };
+  // A chat set up on this Mac is bound to the base its idle memory can tune.
+  const chatOn = machine => ({ model: { runtime: 'mlx', id: tuningTier(machine).base?.id ?? TUNING_BASE.id } });
   const prepared = { binding: { base: { repository: 'test' } } };
   const signal = new AbortController().signal;
   for (const { name, machine, tier, ready, reason } of ALL_PROFILES) {
@@ -133,7 +157,7 @@ test('Tune with examples: the gate on each simulated Mac, before any training st
       assert.ok(planned.recipe.estimatedPeakBytes <= planned.budget.budgetBytes, name + ' fits its own budget');
     } else {
       assert.throws(() => conversationTuningTier(machine), reason ?? /./, name);
-      await assert.rejects(tuneConversation(job, task, prepared, 'System', signal, async () => {}, { machine }), error => error.message === tuningTier(machine).reason, name);
+      await assert.rejects(tuneConversation(job, chatOn(machine), prepared, 'System', signal, async () => {}, { machine }), error => error.message === tuningTier(machine).reason, name);
     }
   }
   await assert.rejects(tuneConversation(job, { model: { runtime: 'ollama' } }, prepared, 'System', signal, async () => {}, { machine: MAC_PROFILES[1].machine }), /local MLX model/);
@@ -145,8 +169,10 @@ test('a training request: the setup each simulated Mac is offered', () => {
   for (const { name, machine, tier, ready } of ALL_PROFILES) {
     const setup = selectTextSetup('general', request, null, { machine, runtimes: { ollama: { ready: true } }, models: [] }, cached);
     const appleSilicon = machine.platform === 'darwin' && machine.arch === 'arm64';
-    const smallMac = machine.memoryGB < 8 || machine.availableMemoryGB < 5;
     const expected = tuningTier(machine);
+    // The 1.7B needs about 3 GB free to chat, the 4B about 5 GB (estimates).
+    const smallMac = machine.memoryGB < 8 || machine.availableMemoryGB < (expected.base === SMALL_TUNING_BASE ? 3 : 5);
+    assert.equal(setup.model.id, expected.base?.id ?? TUNING_BASE.id, name + ' is set up with the base its memory can tune');
     if (!appleSilicon || smallMac) assert.ok(setup.error, name + ' cannot run the MLX model at all');
     else assert.equal(setup.error, ready ? null : expected.reason, name);
     assert.equal(setup.model.runtime, 'mlx', name);
@@ -157,7 +183,12 @@ test('a training request: the setup each simulated Mac is offered', () => {
   }
   const sixteen = selectTextSetup('general', request, null, { machine: MAC_PROFILES[1].machine, runtimes: { ollama: { ready: true } }, models: [] }, cached);
   assert.equal(sixteen.error, null, 'a 16 GB Mac can start a training request');
-  assert.equal(sixteen.hardware.memoryGB, minimumMemoryGB());
+  assert.equal(sixteen.hardware.memoryGB, minimumMemoryGB(minimumPeakBytes(TUNING_BASE)));
+  const eight = selectTextSetup('general', request, null, { machine: macFacts(8, 5, 100), runtimes: { ollama: { ready: true } }, models: [] },
+    { ...cached, smallModelCached: true });
+  assert.equal(eight.error, null, 'an 8 GB M1 with about 5 GB free can start a training request');
+  assert.equal(eight.model.id, SMALL_TUNING_BASE.id);
+  assert.match(eight.selectionBasis, /smaller reviewed 4-bit MLX model \(Qwen3 1\.7B\)/);
 });
 
 test('background improvement: the check inside each run on each simulated Mac', () => {

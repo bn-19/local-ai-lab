@@ -401,9 +401,15 @@ test('Device: model-improve runs last, an interactive request drops a waiting ru
 
 test('scheduling gate on simulated Macs: Macs with room can improve, smaller or busy Macs say why', () => {
   const { records, model } = world();
-  for (const { name, machine, tier, ready } of ALL_PROFILES) {
+  for (const profile of ALL_PROFILES) {
+    const { name, machine } = profile;
     const gate = improvementGate({ records, model, device: emptyDevice, machine: { ...machine, power: { source: 'ac' } }, now: NOW });
-    const expected = tuningTier(machine);
+    // The chat is bound to the 4B, so the gate judges the 4B on every Mac.
+    const expected = tuningTier(machine, { base: { repository: mlx.repository, revision: mlx.revision } });
+    const idle = tuningTier(machine);
+    const sameBase = idle.base?.id === expected.base?.id;
+    const { tier, ready } = sameBase ? profile : expected;
+    if (sameBase) assert.equal(expected.tier, profile.tier, name + ' matches the profile');
     if (ready) assert.equal(gate.code, 'ready', name);
     else {
       assert.equal(gate.code, 'resources', name);

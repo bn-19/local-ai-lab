@@ -28,7 +28,7 @@ mock.module('../../lib/actors.mjs',{namedExports:{state:async()=>store,save:asyn
 }}}});
 mock.module('../../lib/quarter-sales.mjs',{namedExports:{salesColumns:()=>{},salesPeriods:()=>{}}});
 let dropDuringVerification = false, bytesAvailable = 8 * 2 ** 30;
-mock.module('../../lib/tool-artifacts.mjs',{namedExports:{trainingModel:{repository:starter.id,revision:starter.revision},writeTrainingModelRecord:async()=>{
+mock.module('../../lib/tool-artifacts.mjs',{namedExports:{trainingModel:{repository:starter.id,revision:starter.revision},smallTrainingModel:{repository:'Qwen/Qwen3-1.7B-MLX-4bit',revision:'small'},mlxBaseFor:model=>(model?.repository??model?.id)===starter.id?{repository:starter.id,revision:starter.revision}:null,reviewedBase:model=>model, trainingBaseFor: model => model,writeTrainingModelRecord:async()=>{
   if (dropDuringVerification) bytesAvailable -= 16 * 1024;
 }}});
 mock.module('../../lib/general-conversation.mjs',{namedExports:{

@@ -198,13 +198,13 @@ def _configure_mlx(limit_gb=16):
 
 def _memory_limit_gb(manifest):
     # Fitted conversation settings carry an MLX allocator guideline sized from
-    # this Mac's budget (lib/tuning-tiers.mjs), in whole GiB from 4 to 16.
+    # this Mac's budget (lib/tuning-tiers.mjs), in whole GiB from 2 to 16.
     # This does not cap process memory or change MLX-LM's wired-memory setting.
     # Runs without tuning settings keep the earlier setting.
     tuning = manifest.get('tuning')
     if tuning is not None:
         limit = tuning.get('mlxMemoryLimitGB') if isinstance(tuning, dict) else None
-        if type(limit) is not int or not 4 <= limit <= 16:
+        if type(limit) is not int or not 2 <= limit <= 16:
             raise ValueError('Unreviewed tuning memory limit')
         return limit
     return 8 if manifest.get('requireCriticalGate') else 16

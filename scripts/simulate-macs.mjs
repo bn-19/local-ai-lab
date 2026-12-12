@@ -32,7 +32,7 @@ if (args.length === 1 && args[0] === '--help') {
     console.log(JSON.stringify({ simulated: true, disclaimer, rows }, null, 2));
   } else {
     console.log(disclaimer);
-    const header = ['Fixture', 'Total / available GiB / disk GB', 'Welcome action', 'Catalog fit', 'Code recommendation (Ollama)', 'Weight tuning setup', 'Tuning settings (estimate)'];
+    const header = ['Fixture', 'Total / available GiB / disk GB', 'Welcome action', 'Catalog fit', 'Code recommendation (Ollama)', 'Weight tuning setup', 'Tuning model', 'Tuning settings (estimate)'];
     const cells = rows.map(({ name, machine, welcome, catalog, codeRecommendation, weightTuning }) => [
       name,
       [machine.memoryGB, machine.availableMemoryGB, machine.freeDiskGB].join(' / '),
@@ -41,6 +41,7 @@ if (args.length === 1 && args[0] === '--help') {
       codeRecommendation?.modelId ?? 'None',
       weightTuning.action === 'unavailable' ? 'Unavailable' :
         weightTuning.action === 'review-download' ? 'Review MLX setup first' : 'Ready to review examples',
+      weightTuning.model ?? '—',
       weightTuning.settings ? `${weightTuning.settings.label} · est. ${weightTuning.settings.estimatedPeakGB} of ${weightTuning.settings.budgetGB} GB` : '—',
     ]);
     const widths = header.map((label, index) => Math.max(label.length, ...cells.map(row => row[index].length)));
@@ -88,10 +89,12 @@ async function simulate() {
     const tune = selectTextSetup('general', 'Tune a local model with my examples', null, environment, availability);
     // The settings fitted to this Mac's own readings (lib/tuning-tiers.mjs):
     // an estimate, until the worker's trial run measures the real peak.
-    const { settings } = publicTuningTier(machine);
+    const { settings, model } = publicTuningTier(machine);
     const weightTuning = {
       action: tune.error ? 'unavailable' : tune.modelCached && tune.runtimeReady ? 'review-examples' : 'review-download',
       requirements: tune.hardware,
+      // The reviewed base this Mac's idle memory can tune: the 4B, or the 1.7B on smaller Macs.
+      model: model?.id ?? null,
       // Only settings sized to the memory free now; a busy Mac shows none.
       settings: settings?.forNow ? { label: settings.label, estimatedPeakGB: settings.estimatedPeakGB, budgetGB: settings.budgetGB } : null,
       ...(tune.error ? { reason: tune.error } : {}),

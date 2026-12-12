@@ -14,6 +14,10 @@ Until a candidate is promoted, the app ignores it completely: it is not in `cata
 | The verification gate | `isVerifiedEntry`, `installableEntry`, `isVerifiedTuningBase` |
 | Reviewed manifests | `lib/manifests/<id with : replaced by ->.json` |
 
+## Smaller reviewed tuning base (not a placeholder)
+
+`Qwen/Qwen3-1.7B-MLX-4bit` (Qwen's own 4-bit MLX conversion) is reviewed for tuning on 8 GB Macs, separately from the bigger candidates below. Its revision `21457c6f51ed54a7c16e988c0844db973815c137`, license (Apache-2.0), file sizes and hashes were read from its Hugging Face page and API on 2026-12-12 and pinned in `lib/tool-artifacts.mjs` `smallTrainingModel`; `scripts/download-training-model.py --model qwen3-1.7b` fails closed if a downloaded file differs. What is still unmeasured: its training peak (`peakGB` in `lib/model-tiers.mjs` is the estimate from `lib/tuning-tiers.mjs`, about 2.7 GB at its smallest settings) and a full run on a real 8 GB Mac. On a Mac, check it with the same steps as an MLX tuning base below: download, a short trial run, and compare the measured peak with the estimate.
+
 ## Candidates
 
 | Candidate | Size class (`paramsB`) | Macs it would be offered on with the planning numbers in `test/fixtures/mac-profiles.mjs` | Upstream card for context facts |
