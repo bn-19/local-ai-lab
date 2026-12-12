@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Decide what each Mac can run and tune from its own specs with one rule (`lib/mac-capability.mjs`) instead of fixed memory tiers: a model is offered when the Mac has its verified minimum memory and preferred when its working budget fits in an estimated share of memory, and a tuning recipe is used when its estimated training peak fits. `npm run simulate:macs` shows the result for Macs from the MacBook Neo to a 512 GB Mac Studio. Add unverified placeholder entries for bigger models (Qwen3 8B, 14B, 30B A3B; Qwen2.5 Coder 7B) that are never installed, recommended or downloaded until verified on a Mac (docs/bigger-models-verification.md).
+- Stream plain-text chat replies from the MLX model too, so words appear while it writes; the worker that produces the reply is unchanged, so tuned chat adapters need no retest, and structured steps still arrive whole.
 - Draft tuning examples from a chat's task description with its local model. Drafts can be edited, approved or removed, and only approved examples are used to tune.
 - Tune chats and improve models on Apple silicon Macs with 16 GB of memory using a lighter LoRA recipe; Macs with 24 GB or more keep the full recipe. The lighter recipe's memory needs are estimates, not yet measured on a 16 GB Mac. Each run records which recipe it used, and Macs that can't tune say why and that chatting still works.
 - Offer a one-time shortcut to Settings › Improvement when a model is made from a chat. Scheduled improvement is off by default and can only be enabled in account Settings. Dismissing the suggestion applies only to that model. Show improvement progress on model cards and pages.
@@ -10,7 +11,7 @@
 - Add learned preferences for eligible local MLX and Ollama chats, including on Macs too small for weight tuning. The guide uses replies explicitly marked Good and can be viewed, turned off, or rolled back on the model page.
 - Attach a text or code file, a PDF or a Word document to a message in an ordinary chat. The file stays on this Mac, is quoted to the model as data (whole when it fits, otherwise matching passages, and the message says so), and turns with a file never feed background improvement. CSV attachments keep their existing analytics path.
 - Label every reviewed model as running well, close, or too big for this Mac, suggest one starter model on first launch from this Mac's memory, and prefer larger reviewed models on Macs with more memory.
-- Stream plain-text chat replies from Ollama models so words appear while the local model writes; the validated reply still replaces the preview when it is saved. MLX replies still arrive whole.
+- Stream plain-text chat replies from Ollama models so words appear while the local model writes; the validated reply still replaces the preview when it is saved.
 - Keep requested names and exact sentence counts in short drafts, and run installed-model comparisons only when requested.
 - Show download approval and progress during first model setup.
 - Return plain source without a single wrapping Markdown fence when explicitly requested, preserving the enclosed code.
