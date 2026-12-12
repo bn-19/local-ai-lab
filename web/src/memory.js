@@ -130,7 +130,7 @@ export function personalisationPanel(api, { available = () => true, onChanged = 
     if (saved) { field.value = ''; await load(); field.focus(); }
   });
   clear.addEventListener('click', () => {
-    confirmText.textContent = `Delete all ${memory.items.length === 1 ? '1 note' : memory.items.length + ' notes'}? This removes them from this Mac and from future workspace archives.`;
+    confirmText.textContent = `Delete all ${memory.items.length === 1 ? '1 note' : memory.items.length + ' notes'}? This removes them from this Mac and from future workspace archives, along with the summaries and replies kept from compacted older chats.`;
     confirm.hidden = false; render(); confirmNo.focus();
   });
   confirmNo.addEventListener('click', () => { confirm.hidden = true; render(); clear.focus(); });
@@ -280,4 +280,150 @@ export function personalStarters(state) {
   return list(state?.models).filter(model => canStartNamedChat(model) && model.status !== 'deleting' && model.name)
     .sort((a, b) => (b.lastUsedAt || 0) - (a.lastUsedAt || 0)).slice(0, 2)
     .map(model => ({ key: 'continue:' + model.id, label: 'Continue with ' + model.name, model }));
+}
+
+let olderSeq = 0;
+/**
+ * Settings › Personalisation › Older chats (memory layer 2,
+ * lib/memory-archive.mjs): the Compact older chats switch (off by default,
+ * confirmed before it is turned on), how many days chats are kept whole,
+ * Compact now, and what was kept from compacted chats, each deletable.
+ * load() reads GET /api/memory/archive.
+ */
+export function olderChatsPanel(api, { available = () => true, onChanged = () => {} } = {}) {
+  const uid = 'older-' + (++olderSeq);
+  const heading = el('h4', { id: uid + '-title', tabindex: '-1' }, 'Older chats');
+  const intro = el('p', { class: 'settings-note' }, 'Compacting deletes the original chat and keeps a digest and eligible replies for future learning. Private chats, chats with memory off, and chats with attachments stay whole. This does not undo existing adapters.');
+  const toggle = el('input', { type: 'checkbox', role: 'switch', id: uid + '-on' });
+  const days = el('input', { type: 'number', id: uid + '-days', min: 7, max: 365, step: 1, inputmode: 'numeric' });
+  const saveDays = el('button', { type: 'button', class: 'secondary' }, 'Save');
+  const controls = el('div', { class: 'memory-switches' },
+    el('label', { class: 'memory-switch', for: toggle.id }, toggle, el('span', {}, el('strong', {}, 'Compact older chats'), el('small', {}, 'Off until you turn it on.'))),
+    el('div', { class: 'memory-add' }, el('label', { for: days.id }, 'Keep chats whole for (days)'), days, saveDays));
+  const confirmText = el('p', {});
+  const confirmYes = el('button', { type: 'button', class: 'danger' }, 'Compact');
+  const confirmNo = el('button', { type: 'button', class: 'text-button' }, 'Cancel');
+  const confirm = el('div', { class: 'memory-confirm', role: 'group', 'aria-label': 'Confirm compacting older chats', hidden: true }, confirmText, confirmYes, confirmNo);
+  const now = el('button', { type: 'button', class: 'text-button' }, 'Compact now');
+  const preview = el('p', { class: 'settings-note' });
+  const chats = el('ul', { class: 'memory-list', role: 'list', 'aria-label': 'Compacted chats' });
+  const empty = el('p', { class: 'muted memory-empty' }, 'No chats compacted yet.');
+  const status = el('p', { class: 'settings-note memory-status', role: 'status' });
+  const body = el('div', { class: 'memory-body' }, controls, preview, el('div', { class: 'memory-clear' }, now), confirm, chats, empty, status);
+  const element = el('section', { class: 'settings-row memory-panel', 'aria-labelledby': heading.id }, el('div', {}, heading, intro, body));
+  const emptyArchive = () => ({ settings: { compactOlderChats: false, keepChatsDays: 30 }, preview: { chats: 0, examples: 0 }, chats: [], examples: [] });
+  let archive = emptyArchive(), loadId = 0;
+  let busy = false, pending = null, open = null;
+  const plural = (count, one, many) => count === 1 ? '1 ' + one : count + ' ' + many;
+  const call = async (work, done) => {
+    if (busy) return null;
+    const generation = api.workspaceGeneration;
+    busy = true; render();
+    try {
+      const result = await work();
+      if (generation !== api.workspaceGeneration) return null;
+      status.textContent = done ? done(result) : ''; onChanged(); return result;
+    } catch (error) {
+      if (generation === api.workspaceGeneration) status.textContent = error.message;
+      return null;
+    } finally {
+      if (generation === api.workspaceGeneration) { busy = false; render(); }
+    }
+  };
+  const ask = (text, action) => { pending = action; confirmText.textContent = text; confirm.hidden = false; render(); confirmNo.focus(); };
+  const dueText = () => `${plural(archive.preview.chats, 'chat', 'chats')} not used for ${archive.settings.keepChatsDays} days would be compacted now, keeping ${plural(archive.preview.examples, 'reply', 'replies')} for learning. Each original chat is deleted from this Mac. Existing adapters are unchanged.`;
+  function chatRow(chat) {
+    const kept = list(archive.examples).filter(example => example.chatId === chat.chatId);
+    const title = el('p', { class: 'memory-text' }, chat.title || 'Chat');
+    const when = chat.lastAt ? new Date(chat.lastAt).toLocaleDateString() : '';
+    const meta = el('small', { class: 'muted' }, `${when ? 'Last used ' + when + ' · ' : ''}${plural(chat.turnCount || 0, 'message', 'messages')} · ${plural(kept.length, 'kept reply', 'kept replies')}`);
+    const show = el('button', { type: 'button', class: 'text-button', 'aria-expanded': String(open === chat.chatId) }, open === chat.chatId ? 'Hide' : 'Show');
+    const remove = el('button', { type: 'button', class: 'text-button', 'aria-label': 'Delete what was kept from: ' + String(chat.title || 'Chat').slice(0, 60) }, 'Delete');
+    show.disabled = remove.disabled = busy;
+    const li = el('li', { class: 'memory-item' }, title, meta, el('div', { class: 'memory-actions' }, show, remove));
+    if (open === chat.chatId) {
+      const summary = [...list(chat.summaries), ...(list(chat.summaries).length ? [] : list(chat.asked).map(item => 'You asked: ' + item))];
+      li.append(el('div', { class: 'memory-detail' },
+        ...summary.map(text => el('p', { class: 'settings-note' }, text)),
+        el('ul', { class: 'memory-list', role: 'list', 'aria-label': 'Kept replies' }, ...kept.map(example => {
+          const drop = el('button', { type: 'button', class: 'text-button', 'aria-label': 'Delete kept reply: ' + example.request.slice(0, 60) }, 'Delete');
+          drop.disabled = busy;
+          drop.addEventListener('click', async () => {
+            if (await call(() => api.delete('/api/memory/archive/examples/' + example.id), () => 'Deleted.')) await load();
+          });
+          return el('li', { class: 'memory-item' }, el('p', { class: 'memory-text' }, example.request), el('small', { class: 'muted' }, example.response.slice(0, 280)), el('div', { class: 'memory-actions' }, drop));
+        }))));
+    }
+    show.addEventListener('click', () => { open = open === chat.chatId ? null : chat.chatId; render(); });
+    remove.addEventListener('click', () => ask(`Delete the summary of “${String(chat.title || 'Chat').slice(0, 60)}” and ${plural(kept.length, 'kept reply', 'kept replies')}? They will not be used for future learning. Existing adapters are unchanged.`,
+      () => api.delete('/api/memory/archive/chats/' + chat.chatId)));
+    return li;
+  }
+  function render() {
+    const on = available();
+    element.hidden = !on;
+    toggle.checked = archive.settings.compactOlderChats === true;
+    if (globalThis.document?.activeElement !== days) days.value = String(archive.settings.keepChatsDays);
+    for (const node of [toggle, days, saveDays, now, confirmYes]) node.disabled = busy || !on;
+    now.hidden = !archive.settings.compactOlderChats;
+    preview.textContent = archive.settings.compactOlderChats || archive.preview.chats ? dueText() : '';
+    chats.replaceChildren(...list(archive.chats).map(chatRow));
+    empty.hidden = list(archive.chats).length > 0;
+  }
+  async function load() {
+    if (!available()) { render(); return archive; }
+    const generation = api.workspaceGeneration, request = ++loadId;
+    const current = () => generation === api.workspaceGeneration && request === loadId;
+    try {
+      const data = await api.get('/api/memory/archive');
+      if (current()) { archive = data; status.textContent = ''; }
+    } catch (error) { if (current()) status.textContent = error.message; }
+    render();
+    return archive;
+  }
+  toggle.addEventListener('change', async () => {
+    const value = toggle.checked;
+    if (value) {
+      toggle.checked = false;
+      const confirmed = archive.preview.token;
+      return ask(dueText() + ' Turn on automatic compaction for future eligible chats?', () => api.patch('/api/memory/settings', { compactOlderChats: true, compactionPreview: confirmed }));
+    }
+    if (await call(() => api.patch('/api/memory/settings', { compactOlderChats: false }), () => 'Compacting is off. Chats already compacted stay as they are.')) await load();
+  });
+  saveDays.addEventListener('click', async () => {
+    const value = Number(days.value);
+    if (!Number.isInteger(value) || value < 7 || value > 365) { status.textContent = 'Keep chats from 7 to 365 days.'; days.focus(); return; }
+    if (archive.settings.compactOlderChats && value < archive.settings.keepChatsDays) {
+      const generation = api.workspaceGeneration;
+      try {
+        const { preview: next } = await api.get('/api/memory/archive?days=' + value);
+        if (generation !== api.workspaceGeneration) return;
+        return ask(`Keep chats whole for ${value} days? The preview covers ${plural(next.chats, 'chat', 'chats')} and ${plural(next.examples, 'kept reply', 'kept replies')}. The original chats will be deleted. Existing adapters are unchanged.`,
+          () => api.patch('/api/memory/settings', { keepChatsDays: value, compactionPreview: next.token }));
+      } catch (error) { if (generation === api.workspaceGeneration) status.textContent = error.message; return; }
+    }
+    if (await call(() => api.patch('/api/memory/settings', { keepChatsDays: value }), () => 'Saved.')) await load();
+  });
+  now.addEventListener('click', () => {
+    const previewToken = archive.preview.token;
+    if (!previewToken) return;
+    ask(dueText() + ' Compact now?', () => api.post('/api/memory/archive/compact', { previewToken }));
+  });
+  confirmNo.addEventListener('click', () => { pending = null; confirm.hidden = true; render(); });
+  confirmYes.addEventListener('click', async () => {
+    const action = pending;
+    pending = null; confirm.hidden = true;
+    const result = action && await call(action, done => Number.isInteger(done?.compacted) ? `Compacted ${plural(done.compacted, 'chat', 'chats')}.` : 'Saved.');
+    if (result) await load(); else render();
+  });
+  api.onWorkspaceChange?.(() => {
+    archive = emptyArchive();
+    pending = open = null;
+    busy = false;
+    confirm.hidden = true;
+    status.textContent = '';
+    render();
+  });
+  render();
+  return { element, load, heading, current: () => archive };
 }

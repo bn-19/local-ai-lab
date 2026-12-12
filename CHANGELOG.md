@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Add opt-in compaction for eligible older chats with a reviewed preview. Keep the listed exchanges and a short digest, and delete the original chat.
 - Add an opt-in to share eligible chats across models of the same kind. Older ambiguous turns stay in their original model scope. Turning off sharing stops using guides and weight versions made from shared examples.
 - Edit a text reply to keep your own version in the conversation and restore the original at any time. A separate Settings switch lets eligible future edits contribute to weight tuning.
 - Decide background improvement on independent held-out requests with the local pairwise judge. Keep the current version if any changed held-out reply is empty or lacks two readable verdicts, and keep the exact fixed checks required.

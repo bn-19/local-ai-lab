@@ -273,6 +273,19 @@ const server = createServer(async (req, res) => {
         if (pathname === '/api/memory/forgotten/dismiss' && req.method === 'POST') return send(200, await memory.dismissForgotten(await jsonBody(req)));
         if (item && req.method === 'PATCH') return send(200, await memory.editMemoryItem(item[1], await jsonBody(req)));
         if (item && req.method === 'DELETE') return send(200, await memory.deleteMemoryItem(item[1]));
+        // Older chats kept in memory (lib/memory-archive.mjs).
+        if (pathname.startsWith('/api/memory/archive')) {
+          const archive = await import('./lib/memory-archive.mjs');
+          const kept = pathname.match(/^\/api\/memory\/archive\/(examples|chats)\/([a-f0-9-]{32,36})$/);
+          if (pathname === '/api/memory/archive' && req.method === 'GET') return send(200, await archive.listArchive(url.searchParams.has('days') ? Number(url.searchParams.get('days')) : undefined));
+          if (pathname === '/api/memory/archive/compact' && req.method === 'POST') {
+            const { previewToken } = await jsonBody(req);
+            // Already inside this request's workspace change.
+            return send(200, await archive.compactChats({ manual: true, previewToken }));
+          }
+          if (kept && req.method === 'DELETE')
+            return send(200, kept[1] === 'examples' ? await archive.deleteArchivedExample(kept[2]) : await archive.deleteArchivedChat(kept[2]));
+        }
         return send(404, { error: 'Endpoint not found' });
       }
       if(pathname==='/api/conversations/setup' && req.method==='GET')return send(200,await conversationSetup(url.searchParams.get('kind')));

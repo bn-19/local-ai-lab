@@ -14,7 +14,7 @@ import { macStatus } from './mac-status.js';
 import { settingsDialog, applyAppearance, readAppearance, saveAppearance } from './settings.js';
 import { modelsPage } from './models-page.js';
 import { modelPage, formatBytes } from './model-page.js';
-import { personalisationPanel, modelSuggestion, suggestionCard, personalStarters, landingBanner } from './memory.js';
+import { personalisationPanel, olderChatsPanel, modelSuggestion, suggestionCard, personalStarters, landingBanner } from './memory.js';
 import { improvementNotice, improvementOfferCard, improvementSettingsPanel } from './improvement.js';
 import { welcomePanel, shouldShowWelcome, welcomeDismissed, dismissWelcome, WELCOME_GREETING } from './welcome.js';
 import { offlineBanner, reachabilityTracker } from './states.js';
@@ -59,6 +59,9 @@ const mac = macStatus({chip:$('mac-status'), badge:$('connection-badge'), jobs:$
 // opener now sits in the closed phone slide-over.
 const memoryPanel = personalisationPanel(api, {available: () => api.connected && !api.needsSignIn && supports('memory')});
 $('settings-memory').append(memoryPanel.element);
+// Older chats kept in memory (features.olderChats).
+const olderChats = olderChatsPanel(api, {available: () => api.connected && !api.needsSignIn && supports('olderChats')});
+$('settings-memory').append(olderChats.element);
 // Settings › Improvement (features.modelImprovement).
 const improving = () => api.connected && !api.needsSignIn && supports('modelImprovement');
 const improvementSettings = improvementSettingsPanel(api, {available: improving});
@@ -74,7 +77,7 @@ $('settings-data').append(dataSettings.element);
 const cloudCostAvailable = () => api.connected && !api.needsSignIn && supports('cloudCostMeter');
 const usageSettings = usagePanel(api, {available: cloudCostAvailable});
 $('settings-usage').append(usageSettings.element);
-const settings = settingsDialog($('settings-dialog'), {onSelect: tab => { if (tab === 'savings') void usageSettings.load(); if (tab === 'account') renderAccountSettings(); if (tab === 'personalisation') void memoryPanel.load(); if (tab === 'improvement') void improvementSettings.load(); },
+const settings = settingsDialog($('settings-dialog'), {onSelect: tab => { if (tab === 'savings') void usageSettings.load(); if (tab === 'account') renderAccountSettings(); if (tab === 'personalisation') { void memoryPanel.load(); void olderChats.load(); } if (tab === 'improvement') void improvementSettings.load(); },
   fallbackFocus: () => [$('sidebar-toggle'), $('main')]});
 const models = modelsPage({
   api,
