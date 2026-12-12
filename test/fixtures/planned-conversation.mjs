@@ -16,7 +16,10 @@ mock.module('../../lib/actors.mjs',{namedExports:{state:async()=>store,save:asyn
   return JSON.stringify(job);
 }}}});
 mock.module('../../lib/quarter-sales.mjs',{namedExports:{salesColumns:()=>{},salesPeriods:()=>{}}});
-mock.module('../../lib/tool-artifacts.mjs',{namedExports:{trainingModel:{repository:starter.id,revision:starter.revision},writeTrainingModelRecord:async()=>{}}});
+let dropDuringVerification = false, bytesAvailable = 8 * 2 ** 30;
+mock.module('../../lib/tool-artifacts.mjs',{namedExports:{trainingModel:{repository:starter.id,revision:starter.revision},writeTrainingModelRecord:async()=>{
+  if (dropDuringVerification) bytesAvailable -= 16 * 1024;
+}}});
 mock.module('../../lib/general-conversation.mjs',{namedExports:{
   generalSetup: async (request,bound) => {if(unreadableModel)throw Object.assign(Error("Model-file read failed"),{code:"EIO"});assert.match(request,/Python|first hint|this CSV/);const exact = bound ? { ...bound, context: 8192 } : selection;
     return {model:exact,downloadGB:cached?0:1,modelCached:cached,runtimeReady:true};},
@@ -233,7 +236,9 @@ await assert.rejects(queueConversation(tuningId, tuneInput, enqueue), /may have 
 await assert.rejects(tuneConversation({payload:tuneInput}, tuning, tuning.prepared, 'Synthetic instructions', noSignal, async()=>{}), /may have been sent/);
 const separate = [...independent.slice(0,5), {request:'New independent final question',response:'Expected independently'}];
 const admitted = await queueConversation(tuningId, {...tuneInput,examples:separate}, enqueue);
-mock.module('../../lib/health.mjs', {namedExports:{health:async()=>({machine:{memoryGB:32,availableMemoryGB:16,freeDiskGB:40}})}});
+mock.module('../../lib/health.mjs', {namedExports:{checkWeightTuningResources:async message=>{
+  if (bytesAvailable < 8 * 2 ** 30) throw Error(message);
+}}});
 let finalCases = 0;
 mock.module('../../lib/finetune.mjs', {namedExports:{runFineTune:async(_job,_signal,_progress,options)=>{
   finalCases = options.data.final.length;
@@ -241,6 +246,11 @@ mock.module('../../lib/finetune.mjs', {namedExports:{runFineTune:async(_job,_sig
   assert.doesNotMatch(JSON.stringify(options.data), /Ordinary independent example 5/);
   return {selected:'baseline',baseline:{score:2}};
 }}});
+dropDuringVerification = true;
+await assert.rejects(tuneConversation(admitted, tuning, tuning.prepared, 'Synthetic instructions', noSignal, async()=>{}), /8 GB available/);
+assert.equal(finalCases, 0, 'a resource drop during verification must never call the trainer');
+dropDuringVerification = false;
+bytesAvailable = 8 * 2 ** 30;
 const kept = await tuneConversation(admitted, tuning, tuning.prepared, 'Synthetic instructions', noSignal, async()=>{});
 assert.equal(finalCases, 2);
 assert.equal(kept.prepared.tuning.promoted, false);
