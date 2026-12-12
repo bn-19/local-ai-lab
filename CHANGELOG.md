@@ -3,12 +3,14 @@
 ## Unreleased
 
 - Add a Savings tab in Settings: an estimate of the money saved by running chats on this Mac instead of paying for similar usage of Claude or ChatGPT at their pay-as-you-go API prices, shown side by side for this month and in total, for mid-tier models (Claude Sonnet 5.5, GPT-6.2 Sol) or small, fast ones (Claude Haiku 5.5, GPT-6.1 Terra), with prices checked 2026-12-12 on the providers' pages. A breakdown names the tokens counted from replies recorded on this Mac, each price and the day it was checked, and that local electricity is not measured or subtracted. With no recorded usage the tab says so instead of showing $0. A price that could not be confirmed is marked unverified. Counts come from the local runtime where reported and are otherwise marked as estimates. Totals are read from local chats only (`GET /api/usage/cloud-cost`).
+- Stream plain-text chat replies from the MLX model too, so words appear while it writes; the worker that produces the reply is unchanged, so tuned chat adapters need no retest, and structured steps still arrive whole.
 - Draft tuning examples from a chat's task description with its local model. Drafts can be edited, approved or removed, and only approved examples are used to tune.
 - Offer a one-time shortcut to Settings › Improvement when a model is made from a chat. Scheduled improvement is off by default and can only be enabled in account Settings. Dismissing the suggestion applies only to that model. Show improvement progress on model cards and pages.
+- Make the one-time improvement suggestion for models that can improve only through learned preferences, such as Ollama general chats; their card describes the local style guide instead of weight training.
 - Add learned preferences for eligible local MLX and Ollama chats, including on Macs too small for weight tuning. The guide uses replies explicitly marked Good and can be viewed, turned off, or rolled back on the model page.
 - Attach a text or code file, a PDF or a Word document to a message in an ordinary chat. The file stays on this Mac, is quoted to the model as data (whole when it fits, otherwise matching passages, and the message says so), and turns with a file never feed background improvement. CSV attachments keep their existing analytics path.
 - Label every reviewed model as running well, close, or too big for this Mac, suggest one starter model on first launch by memory tier, and prefer larger reviewed models on Macs with more memory.
-- Stream plain-text chat replies from Ollama models so words appear while the local model writes; the validated reply still replaces the preview when it is saved. MLX replies still arrive whole.
+- Stream plain-text chat replies from Ollama models so words appear while the local model writes; the validated reply still replaces the preview when it is saved.
 - Keep requested names and exact sentence counts in short drafts, and run installed-model comparisons only when requested.
 - Show download approval and progress during first model setup.
 - Return plain source without a single wrapping Markdown fence when explicitly requested, preserving the enclosed code.
