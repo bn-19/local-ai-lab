@@ -36,12 +36,31 @@ export class LocalAPI {
     this.activityTimer = null;
     this.activityGeneration = 0;
     this.activityStarted = false;
+    this.workspaceGeneration = 0;
+    this.workspaceListeners = new Set();
+  }
+  onWorkspaceChange(listener) {
+    this.workspaceListeners.add(listener);
+    return () => this.workspaceListeners.delete(listener);
+  }
+  #workspaceChanged() {
+    const generation = ++this.workspaceGeneration;
+    for (const listener of this.workspaceListeners) {
+      try { listener(); } catch { /* A view failure must not interrupt pairing. */ }
+    }
+    return generation;
   }
   async pair(token) {
     if (!token.trim()) throw new Error('Enter the pairing token shown by your local companion.');
+    this.connected = false;
     this.token = token.trim();
+    this.session = '';
+    this.needsSignIn = false;
+    this.stopActivity();
+    const generation = this.#workspaceChanged();
     try {
       const health = await this.request('/api/health');
+      if (generation !== this.workspaceGeneration) throw new Error('The local connection changed while pairing.');
       if (!health.machine || !health.runtimes) throw new Error('The companion returned an unsupported health response.');
       this.connected = true;
       this.googleConfigured = this.sameOrigin && health.googleSignIn === true;
@@ -52,18 +71,24 @@ export class LocalAPI {
       publishActivity({ type: 'connected' });
       this.startActivity();
       return health;
-    } catch (error) { this.disconnect(); throw error; }
+    } catch (error) {
+      if (generation === this.workspaceGeneration) this.disconnect();
+      throw error;
+    }
   }
   acceptAccount(token) {
+    const changed = this.session !== token || this.needsSignIn;
     this.session = token; this.needsSignIn = false;
+    if (changed) this.#workspaceChanged();
     this.stopActivity();
     this.startActivity();
   }
   disconnect() {
     this.session = ''; this.needsSignIn = false;
     this.stopActivity();
-    if (activityClient === this) { activityClient = null; selectedTaskId = null; publishActivity({ type: 'disconnected' }); }
     this.token = ''; this.connected = false;
+    this.#workspaceChanged();
+    if (activityClient === this) { activityClient = null; selectedTaskId = null; publishActivity({ type: 'disconnected' }); }
     for (const controller of this.controllers) controller.abort();
     this.controllers.clear();
   }
@@ -112,6 +137,7 @@ export class LocalAPI {
   async request(path, { method = 'GET', body, headers = {}, timeout = 30000, archive = false } = {}) {
     if (!/^\/api\/[a-zA-Z0-9_/?=&.%:-]+$/.test(path)) throw new Error('Unsupported local API path.');
     if (!this.token) throw new Error('Connect your local companion first.');
+    const generation = this.workspaceGeneration;
     const controller = new AbortController(); this.controllers.add(controller);
     const timer = setTimeout(() => controller.abort(), timeout);
     try {
@@ -125,10 +151,12 @@ export class LocalAPI {
         return await response.blob();
       if (!response.headers.get('content-type')?.includes('application/json')) throw Object.assign(new Error('Local companion API is unavailable. Start it and try connecting again.'), {network:true, status:response.status});
       const result = await response.json();
-      if (response.status === 401 && this.connected && !this.needsSignIn && !path.startsWith('/api/accounts/') && path !== '/api/health') {
+      if (response.status === 401 && generation === this.workspaceGeneration && this.connected &&
+          !this.needsSignIn && !path.startsWith('/api/accounts/') && path !== '/api/health') {
         this.stopActivity();
         this.session = '';
         this.needsSignIn = true;
+        this.#workspaceChanged();
         publishActivity({ type: 'account-locked' });
       }
       if (!response.ok) throw Object.assign(new Error(result.error || `Local request failed (${response.status}).`), {status:response.status});

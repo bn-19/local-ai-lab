@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Add Settings › Cloud API cost. See what the tokens recorded in this workspace could cost at standard text API list rates for selected Claude and OpenAI models, with sources, check dates and rate assumptions. The estimate is calculated locally and excludes Mac and electricity costs.
 - Stream plain-text chat replies from the MLX model too, so words appear while it writes; the worker that produces the reply is unchanged, so tuned chat adapters need no retest, and structured steps still arrive whole.
 - Draft tuning examples from a chat's task description with its local model. Drafts can be edited, approved or removed, and only approved examples are used to tune.
 - Offer a one-time shortcut to Settings › Improvement when a model is made from a chat. Scheduled improvement is off by default and can only be enabled in account Settings. Dismissing the suggestion applies only to that model. Show improvement progress on model cards and pages.
