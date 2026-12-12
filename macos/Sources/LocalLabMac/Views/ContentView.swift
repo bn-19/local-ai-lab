@@ -12,7 +12,7 @@ struct ContentView: View {
                 let pack = runtime.nearbyChatPack
                 SetupView(
                     title: "Set up Local Lab",
-                    detail: pack != nil ? "This download includes the Qwen3 4B text model and its runner. Local Lab will verify them on this Mac and fetch its app runtime." : "For a faster first reply, download the Qwen3 4B chat model and its runner during setup (about 2.45 GB extra). You can write your first message while the download finishes.",
+                    detail: pack != nil ? "This download includes the Qwen3 4B text model and its runner. Local Lab will verify them on this Mac and fetch its app runtime." : "Prepare Qwen3 4B during setup if it fits this Mac (about 2.45 GB extra). Otherwise, review model setup in Welcome.",
                     symbol: "internaldrive",
                     primaryTitle: pack != nil ? "Install with Included Model" : "Install & Prepare Chat",
                     primaryAction: { Task { await runtime.installRuntime(prepareChat: true, pack: pack) } },
