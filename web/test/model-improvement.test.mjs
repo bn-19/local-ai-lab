@@ -29,7 +29,7 @@ const memoryStore = () => { const data = new Map(); return { getItem: key => dat
 
 const status = (overrides = {}) => ({
   modelId: MODEL, supported: true, state: 'up-to-date', label: 'Up to date · v3 (better than v2 on 7 of 9 checks)', reason: 'Up to date',
-  examples: 24, newExamples: 2, minExamples: 10, minNewExamples: 8, sources: { good: 18, corrected: 4, pinned: 2 },
+  examples: 24, newExamples: 2, minExamples: 10, minNewExamples: 8, sources: { edited: 3, good: 15, corrected: 4, pinned: 2 },
   current: { number: 3, label: 'v3', score: { right: 7, previousRight: 5, total: 9 }, createdAt: NOW - 86400000 },
   versions: [
     { number: 3, label: 'v3', status: 'current', createdAt: NOW - 86400000, exampleCount: 24, score: { right: 7, previousRight: 5, total: 9 }, previousNumber: 2, canUse: false },
@@ -90,7 +90,7 @@ test('model page: quiet status line, versions with scores, Use this version, Pau
   const section = page.element.querySelector('.model-page-improvement');
   assert.equal(section.hidden, false);
   assert.equal(section.querySelector('.improvement-line').textContent, 'Up to date · v3 (better than v2 on 7 of 9 checks)');
-  assert.equal(section.querySelector('.improvement-examples').textContent, 'Learning from 24 examples · 18 marked Good · 4 corrected · 2 pinned');
+  assert.equal(section.querySelector('.improvement-examples').textContent, 'Learning from 24 examples · 3 edited by you · 15 marked Good · 4 corrected · 2 pinned');
   const rows = [...section.querySelectorAll('.improvement-versions li')];
   assert.deepEqual(rows.map(row => row.dataset.status), ['current', 'kept', 'kept']);
   assert.match(rows[0].textContent, /v3Current.*7 of 9 checks right \(v2 had 5\)/);
@@ -136,13 +136,14 @@ test('model page: unsupported models show only the reason; without the feature n
   assert.equal(plain.calls.some(call => call[1].endsWith('/improvement')), false);
   assert.equal(page.element.querySelector('.model-page-improvement').hidden, true);
   assert.equal(examplesText({ examples: 1, sources: {} }), 'Learning from 1 example');
+  assert.equal(examplesText({ examples: 2, sources: { edited: 2, good: 0 } }), 'Learning from 2 examples · 2 edited by you', 'a status from an older companion without edits still reads');
 });
 
 test('chat notice: once per version, What changed shows the measured checks, Go back uses the previous version', async t => {
   dom(t);
   const api = fakeApi();
   const storage = memoryStore();
-  const improved = { ...model, improvement: { notice: { number: 3, previousNumber: 2, right: 7, previousRight: 5, total: 9, at: NOW } } };
+  const improved = { ...model, improvement: { notice: { number: 3, previousNumber: 2, right: 7, previousRight: 5, total: 9, at: NOW, sources: { edited: 2, good: 5, corrected: 0, pinned: 0 } } } };
   let opened = null;
   const notice = improvementNotice(api, improved, { storage, onOpenModel: item => { opened = item.id; } });
   document.body.append(notice);
@@ -152,6 +153,7 @@ test('chat notice: once per version, What changed shows the measured checks, Go 
   button(notice, 'What changed').click();
   assert.equal(body.hidden, false);
   assert.match(body.textContent, /v3 got 7 of 9 right; v2 got 5/);
+  assert.match(body.textContent, /Replies it learned from: 2 edited by you and 5 marked Good\./, 'only the recorded sources');
   button(notice, 'Model page').click();
   assert.equal(opened, MODEL);
   button(notice, 'Go back to v2').click();
@@ -202,6 +204,31 @@ test('Settings › Improvement: pause all, power, unknown power, idle and versio
   keep.value = '4'; keep.dispatchEvent(new window.Event('change'));
   await flush();
   assert.deepEqual(api.calls.at(-1), ['PATCH', '/api/improvement/settings', { keepVersions: 4 }]);
+});
+
+test('Settings › Improvement: future edits use a separate, reversible switch', async t => {
+  dom(t);
+  const api = fakeApi(status({ settings: { ...status().settings, paused: false, scheduleEnabled: true, includeEdits: false } }));
+  const panel = improvementSettingsPanel(api);
+  document.body.append(panel.element);
+  await panel.load();
+  const edits = panel.element.querySelector('#improvement-edits');
+  assert.equal(edits.closest('label').hidden, false);
+  assert.equal(edits.checked, false);
+  assert.match(edits.closest('label').textContent, /Older and restored edits stay visible/);
+  edits.checked = true;
+  edits.dispatchEvent(new window.Event('change'));
+  await flush();
+  assert.deepEqual(api.calls.at(-1), ['PATCH', '/api/improvement/settings', { includeEdits: true }]);
+  assert.equal(edits.checked, true);
+  edits.checked = false;
+  edits.dispatchEvent(new window.Event('change'));
+  await flush();
+  assert.deepEqual(api.calls.at(-1), ['PATCH', '/api/improvement/settings', { includeEdits: false }]);
+  assert.equal(edits.checked, false);
+  const older = improvementSettingsPanel(fakeApi(status()));
+  await older.load();
+  assert.equal(older.element.querySelector('#improvement-edits').closest('label').hidden, true);
 });
 
 test('Mac status: a background improvement is named, marked low priority and can be stopped', async t => {

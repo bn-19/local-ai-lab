@@ -13,7 +13,7 @@ import { catalog } from '../lib/model-catalog.mjs';
 import { trainingModel } from '../lib/tool-artifacts.mjs';
 import { checkPin, pinsFit, SYSTEM_RESERVE, LONGEST_REPLY, MAX_PINS, PIN_CHARS } from '../lib/chat-pins.mjs';
 import { conversationMessages, describeContext, fitHistory, PINS_LABEL, SUMMARIES_LABEL } from '../lib/conversation-context.mjs';
-import { queueSummary, runChatSummary, summaryNeed, summariesForHistory, BLOCK } from '../lib/chat-summaries.mjs';
+import { queueSummary, runChatSummary, summaryNeed, summariesForHistory, packedHistory, effectiveReply, BLOCK } from '../lib/chat-summaries.mjs';
 import { cosine, crossChatScores, deleteChatVectors, semanticRanks, vectorsFor, embeddingProvider } from '../lib/embeddings.mjs';
 import { historyRecall, recallCandidates } from '../lib/history-recall.mjs';
 import { checkProposal, explicitMemory, looksLikeInstruction, matchingItems, notesForTurn, NOTES_BUDGET } from '../lib/memory.mjs';
@@ -121,7 +121,7 @@ test('summaries: packed after pins only for turns left out, never displacing rec
   const recalled = fitHistory({ history: keyed, request: 'Which venue did we choose, the Alder hall?' }, 'SYSTEM', 8192, 768, true);
   assert.ok(recalled.earlierExchanges.some(item => item.turn === 3));
   // Summaries map onto the packed history by turn id.
-  const task = { summaries: [{ id: 's', fromTurnId: 't0', toTurnId: 't7', text: 'x' }] };
+  const task = { turns: history, summaries: [{ id: 's', fromTurnId: 't0', toTurnId: 't7', text: 'x' }] };
   assert.deepEqual(summariesForHistory(task, history.slice(0)), [{ id: 's', text: 'x', from: 1, to: 8 }]);
   assert.deepEqual(summariesForHistory(task, history.slice(4)), [], 'a summary of turns before a fresh start is not used');
 });
@@ -187,6 +187,66 @@ test('summaries: needed only for whole blocks outside the reply, failures and ch
   assert.equal(JSON.parse(await actor.chatSummary(chat, JSON.stringify({ ...summary, id: id(), text: 'Two.' }))).text, 'One.');
   await assert.rejects(actor.chatSummary(chat, JSON.stringify({ ...summary, fromTurnId: id() })), /changed/);
   assert.equal(JSON.parse(await actor.read())['task:' + chat].summaries.length, 1);
+});
+
+test('an edited reply invalidates only its prior summaries and cannot pack the old text', async () => {
+  const { memoryKey } = await import('../lib/chat-settings.mjs');
+  const { Project } = await actors();
+  const actor = new Project(), chat = id();
+  const turns = Array.from({ length: 24 }, (_, i) => ({
+    id: id(), request: i === 0 ? 'Which room is the venue?' : 'Other topic ' + 'x'.repeat(500),
+    answer: { kind:'text', text: i === 0 ? 'The venue is Birch.' : 'Other answer ' + 'y'.repeat(500) },
+  }));
+  turns.at(-1).answer.contextWindow = { used:8, total:24 };
+  const task = { id:chat, kind:'conversation', recipeKind:'general', taskPlan:{}, model:{id:'m',runtime:'ollama'},
+    prepared:{binding:{fingerprint:'model'}}, turns };
+  await actor.put('task:' + chat, JSON.stringify(task));
+  await actor.put(memoryKey(task), JSON.stringify({enabled:true}));
+  const read = async () => JSON.parse(await actor.read());
+  const readTask = async () => (await read())['task:' + chat];
+  const change = async (_, summary) => JSON.parse(await actor.chatSummary(chat, JSON.stringify(summary)));
+  const enqueue = async (kind, taskId, payload) => ({id:id(), kind, taskId, payload, status:'queued'});
+  const next = async () => queueSummary(await read(), await readTask(), enqueue);
+  const job = await next();
+  const unaffected = { id:id(), from:9, to:16, fromTurnId:turns[8].id, toTurnId:turns[15].id, text:'Unrelated summary.' };
+  await change(chat, unaffected);
+  await assert.rejects(runChatSummary(job, new AbortController().signal, async()=>{}, {read,change,generate:async (_, brief) => {
+    assert.equal(brief.exchanges[0].assistant, 'The venue is Birch.');
+    // Another window saves its edit after the model took its input.
+    await actor.turnFeedback(chat, turns[0].id, JSON.stringify({edited:{text:'The venue is Cedar.',at:2}}));
+    return {value:{text:'Venue: Birch.'}};
+  }}), /changed before its summary could be saved/);
+  const stale = { id:id(), from:1, to:8, fromTurnId:turns[0].id, toTurnId:turns[7].id, text:'Venue: Birch.' };
+  await assert.rejects(change(chat, stale), /changed before the summary finished/);
+  const edited = await readTask();
+  const legacy = { ...edited, summaries:[stale, unaffected] };
+  const history = packedHistory(legacy).map(turn => ({id:turn.id,request:turn.request,response:effectiveReply(turn)}));
+  const summaries = summariesForHistory(legacy, history);
+  assert.deepEqual(summaries.map(item=>item.text), ['Unrelated summary.']);
+  const input = {history, summaries, request:'Which room is the venue?'};
+  const staleRanks = [{score:1,user:'Which room is the venue?',assistant:'The venue is Birch.'}];
+  const messages = conversationMessages('SYSTEM', fitHistory(input, 'SYSTEM', 8192, 768, true, undefined, {semantic:staleRanks}));
+  assert.doesNotMatch(JSON.stringify(messages), /Birch/);
+  assert.match(JSON.stringify(messages), /Cedar/);
+  const already = { ...job, status:'ready' };
+  const fresh = await queueSummary({ ...await read(), ['job:'+job.id]:already }, edited, enqueue);
+  assert.notEqual(fresh.id, job.id);
+  assert.ok(fresh.payload.sourceEdits);
+  let saved;
+  await runChatSummary(fresh, new AbortController().signal, async()=>{}, {read,
+    change:async (chatId, summary)=>{ saved=summary; return change(chatId,summary); },
+    generate:async (_, brief)=>{
+      assert.equal(brief.exchanges[0].assistant, 'The venue is Cedar.');
+      assert.doesNotMatch(JSON.stringify(brief), /Birch/);
+      return {value:{text:'Venue: Cedar.'}};
+    },
+  });
+  assert.equal(saved.text, 'Venue: Cedar.');
+  assert.deepEqual((await readTask()).summaries.map(item=>item.text), ['Venue: Cedar.', 'Unrelated summary.']);
+  await actor.turnFeedback(chat, turns[0].id, JSON.stringify({edited:null}));
+  assert.deepEqual((await readTask()).summaries.map(item=>item.text), ['Unrelated summary.']);
+  await actor.put('task:' + chat, JSON.stringify(task));
+  await assert.rejects(change(chat, saved), /changed before the summary finished/, 'stale saving cannot drop the restore revision');
 });
 
 test('the Device queue runs replies before rolling summaries and stops a running summary for a reply', async () => {
