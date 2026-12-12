@@ -5,7 +5,7 @@ import path from 'node:path';
 import { simulatedMacs } from '../test/fixtures/simulated-macs.mjs';
 
 const usage = 'Usage: npm run --silent simulate:macs -- [--json]';
-const disclaimer = 'Synthetic inputs and current policy decisions only. This does not measure hardware, launch runtimes, download models, or run training.';
+const disclaimer = 'Synthetic inputs and current policy decisions only. This does not measure hardware, launch runtimes, download models, or run training. Tuning settings are sized to each Mac’s free memory from an estimate; a short trial run measures the real peak before training.';
 const args = process.argv.slice(2);
 
 if (args.length === 1 && args[0] === '--help') {
@@ -32,7 +32,7 @@ if (args.length === 1 && args[0] === '--help') {
     console.log(JSON.stringify({ simulated: true, disclaimer, rows }, null, 2));
   } else {
     console.log(disclaimer);
-    const header = ['Fixture', 'Total / available GiB / disk GB', 'Welcome action', 'Catalog fit', 'Code recommendation (Ollama)', 'Weight tuning setup'];
+    const header = ['Fixture', 'Total / available GiB / disk GB', 'Welcome action', 'Catalog fit', 'Code recommendation (Ollama)', 'Weight tuning setup', 'Tuning settings (estimate)'];
     const cells = rows.map(({ name, machine, welcome, catalog, codeRecommendation, weightTuning }) => [
       name,
       [machine.memoryGB, machine.availableMemoryGB, machine.freeDiskGB].join(' / '),
@@ -41,6 +41,7 @@ if (args.length === 1 && args[0] === '--help') {
       codeRecommendation?.modelId ?? 'None',
       weightTuning.action === 'unavailable' ? 'Unavailable' :
         weightTuning.action === 'review-download' ? 'Review MLX setup first' : 'Ready to review examples',
+      weightTuning.settings ? `${weightTuning.settings.label} · est. ${weightTuning.settings.estimatedPeakGB} of ${weightTuning.settings.budgetGB} GB` : '—',
     ]);
     const widths = header.map((label, index) => Math.max(label.length, ...cells.map(row => row[index].length)));
     const line = row => row.map((cell, index) => index === row.length - 1 ? cell : cell.padEnd(widths[index])).join('  ');
@@ -63,6 +64,7 @@ async function simulate() {
   const { selectTextSetup } = await import('../lib/conversation-model.mjs');
   const { trainingRuntimeSpec } = await import('../lib/managed-python.mjs');
   const { downloadBytes } = await trainingRuntimeSpec();
+  const { publicTuningTier } = await import('../lib/tuning-tiers.mjs');
 
   return Promise.all(simulatedMacs.map(async ({ name, machine, ollama, mlx }) => {
     const models = ollama.modelIds.map(id => {
@@ -84,9 +86,14 @@ async function simulate() {
     const codeRecommendation = selected
       ? { modelId: selected.id, setupRequired: selected.setupRequired, downloadGB: selected.downloadRequiredGB } : null;
     const tune = selectTextSetup('general', 'Tune a local model with my examples', null, environment, availability);
+    // The settings fitted to this Mac's own readings (lib/tuning-tiers.mjs):
+    // an estimate, until the worker's trial run measures the real peak.
+    const { settings } = publicTuningTier(machine);
     const weightTuning = {
       action: tune.error ? 'unavailable' : tune.modelCached && tune.runtimeReady ? 'review-examples' : 'review-download',
       requirements: tune.hardware,
+      // Only settings sized to the memory free now; a busy Mac shows none.
+      settings: settings?.forNow ? { label: settings.label, estimatedPeakGB: settings.estimatedPeakGB, budgetGB: settings.budgetGB } : null,
       ...(tune.error ? { reason: tune.error } : {}),
     };
     return { name, machine, runtimes: { ollama, mlx }, welcome, catalog: fits, codeRecommendation, weightTuning };

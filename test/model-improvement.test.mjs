@@ -315,7 +315,7 @@ test('gating: pause, examples, interval, idle, power (unknown waits unless allow
   assert.equal(gate({ records: { ...base.records, improvementSettings: { ...defaultImprovementSettings(), paused: true } } }).code, 'paused');
   assert.equal(gate({ records: { ...base.records, [recordKey(base.model.id)]: { paused: true } } }).code, 'model-paused');
   assert.equal(gate({ machine: { ...idleMachine, ...macFacts(8, 4, 100) } }).code, 'resources');
-  assert.equal(gate({ machine: { ...idleMachine, ...macFacts(16, 16, 100) } }).code, 'ready', 'a 16 GB Mac improves with the lighter recipe');
+  assert.equal(gate({ machine: { ...idleMachine, ...macFacts(16, 16, 100) } }).code, 'ready', 'a 16 GB Mac improves, with settings fitted to its free memory');
   // Interactive work recently or waiting: not idle. Background jobs never count.
   const reply = { id: id(), kind: 'conversation-turn', status: 'ready', finishedAt: NOW - IDLE_MS / 2 };
   assert.equal(gate({ device: { ...emptyDevice, history: [reply] } }).code, 'busy');
@@ -399,7 +399,7 @@ test('Device: model-improve runs last, an interactive request drops a waiting ru
   assert.equal(state.active.cancel, true, 'even a background summary stops a running improvement');
 });
 
-test('scheduling gate on simulated Macs: 16 GB and up can improve, smaller or busy Macs say why', () => {
+test('scheduling gate on simulated Macs: Macs with room can improve, smaller or busy Macs say why', () => {
   const { records, model } = world();
   for (const { name, machine, tier, ready } of ALL_PROFILES) {
     const gate = improvementGate({ records, model, device: emptyDevice, machine: { ...machine, power: { source: 'ac' } }, now: NOW });
@@ -412,7 +412,7 @@ test('scheduling gate on simulated Macs: 16 GB and up can improve, smaller or bu
       assert.equal(gate.tier, tier, name);
     }
     const status = improvementStatus({ records, model, device: emptyDevice, machine: { ...machine, power: { source: 'ac' } }, now: NOW });
-    assert.deepEqual(status.tuning, { tier, summary: expected.summary }, name);
+    assert.deepEqual(status.tuning, { tier, summary: expected.summary, settings: expected.recipe?.label ?? null }, name);
     if (!ready) assert.equal(status.reason, expected.reason, name + ' shows the full reason on the model page');
   }
   const legacy = { platform: 'darwin', arch: 'arm64', memoryGB: 32, availableMemoryGB: 16, freeDiskGB: 100, power: { source: 'ac' } };
@@ -424,10 +424,11 @@ test('scheduling gate on simulated Macs: 16 GB and up can improve, smaller or bu
   assert.equal(improvementGate({ records, model, device: emptyDevice, machine: null, now: NOW, manual: true }).code, 'resources');
 });
 
-test('a version made with the lighter recipe says so', async () => {
+test('a version records the settings it trained with, including a step-down', async () => {
   const { records, model } = world({ good: 12 });
   const db = await store(records);
-  const compact = async (job, signal, progress, { data }) => ({ run: job.id, adapterBytes: 10, tuning: { tier: 'compact', label: 'Lighter recipe for 16 GB Macs', mlxMemoryLimitGB: 6 },
+  const compact = async (job, signal, progress, { data }) => ({ run: job.id, adapterBytes: 10,
+    tuning: { tier: 'fitted', label: '16 of 36 layers, rank 16, up to 1024 tokens', mlxMemoryLimitGB: 6, used: { label: '12 of 36 layers, rank 12, up to 1024 tokens' } },
     baseline: cases(data.final, data.final.map(item => item.critical)), adapted: { ...cases(data.final, data.final.map(() => true)), nonzeroLoRABParameters: 4 } });
   const result = await runModelImprovement({ id: 'compact-run', payload: { modelRecordId: model.id } }, new AbortController().signal, async () => {}, {
     read: db.read, change: db.change, model: () => model, train: withReplies(compact), judge: prefersCandidate, now: () => NOW,
@@ -435,9 +436,10 @@ test('a version made with the lighter recipe says so', async () => {
   assert.equal(result.promoted, true);
   const sixteen = ALL_PROFILES.find(profile => profile.machine.memoryGB === 16 && profile.ready).machine;
   const status = improvementStatus({ records: await db.read(), model, machine: { ...sixteen, power: { source: 'ac' } }, now: NOW });
-  assert.equal(status.versions.find(version => version.number === 2).recipe, 'compact');
+  assert.equal(status.versions.find(version => version.number === 2).recipe, '12 of 36 layers, rank 12, up to 1024 tokens');
   assert.equal(status.versions.find(version => version.number === 1).recipe, undefined, 'the original weights were not tuned');
-  assert.equal(status.tuning.tier, 'compact');
+  assert.equal(status.tuning.tier, 'fitted');
+  assert.equal(status.tuning.settings, tuningTier(sixteen).recipe.label);
 });
 
 test('a run with a stubbed trainer: promotion, notice, retention journal, then a regression is discarded', async () => {
@@ -1225,8 +1227,8 @@ test('progress: plain text for every state, from the record and the gate', () =>
     machine: { ...idleMachine, power: { source: 'battery' } },
     device: { ...emptyDevice, history: [{ id: id(), kind: 'conversation-turn', status: 'ready', finishedAt: NOW - 1 }] }
   }).text, 'Ready to learn from 12 replies');
-  // A 16 GB Mac tunes with the lighter recipe here, so the smallest that waits is 8 GB.
-  assert.equal(progress(ready, { machine: { ...idleMachine, ...macFacts(8, 4, 100) } }).text, 'Needs at least 16 GB of memory');
+  // An 8 GB Mac can't hold the smallest settings (an estimate), so it waits.
+  assert.equal(progress(ready, { machine: { ...idleMachine, ...macFacts(8, 4, 100) } }).text, 'Needs about 9 GB of memory');
   assert.equal(progress(world({ improvement: { lastCompletedAt: NOW - 1 } })).text, 'Waiting a few hours since the last run');
   assert.equal(progress(world({ improvement: { paused: true } })).text, 'Paused');
   assert.equal(progress(world({ settings: { paused: true, scheduleConsent: undefined } })).text, 'Background improvement is off');

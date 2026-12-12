@@ -4,7 +4,7 @@ import realOs from 'node:os';
 import * as fs from 'node:fs/promises';
 import * as child from 'node:child_process';
 import path from 'node:path';
-import { tuningTier } from '../../lib/tuning-tiers.mjs';
+import { MINIMUM_PEAK_BYTES, IDLE_SYSTEM_GIB, headroomBytes, planTuning, smallestPeakBytes, tuningTier } from '../../lib/tuning-tiers.mjs';
 
 const GiB = 2 ** 30, GB = 1e9, page = 16_384;
 let total, available, disk, haveRuntime = true;
@@ -96,13 +96,15 @@ async function probe(bytes, tier, ready) {
   } else {
     assert.equal(improvementTuningTier(facts).tier, tier);
     const result = await tune(environment.machine);
-    assert.equal(result.prepared.tuning.tier, tier, 'the saved chat retains the selected recipe');
+    assert.equal(result.prepared.tuning.tier, tier, 'the saved chat retains the fitted settings');
     const { config, manifest } = invocations.at(-1);
     assert.equal(invocations.length, before + 1);
-    assert.equal(manifest.tuning.tier, tier);
+    const plan = tuningTier(facts).recipe;
+    assert.equal(manifest.tuning.label, plan.label);
+    assert.equal(manifest.tuning.budgetBytes, plan.budgetBytes);
     assert.deepEqual(manifest.exampleSources.final.map(item => item.source), ['user-written', 'user-written']);
     assert.deepEqual([config.num_layers, config.lora_parameters.rank, config.max_seq_length, config.iters],
-      tier === 'compact' ? [4, 4, 768, 30] : [8, 8, 1024, 40]);
+      [plan.numLayers, plan.rank, plan.maxSeqLength, 40]);
   }
 }
 
@@ -112,35 +114,63 @@ try {
   process.chdir(scratch);
   await fs.mkdir('.local-lab/finetune', { recursive: true });
   await fs.writeFile('.local-lab/finetune/model.json', JSON.stringify({ repository: model.id, revision: model.revision, path: 'base' }));
+  // The boundaries come from the estimate, not from a Mac size: the least
+  // total memory that can tune when idle, the least free memory on a 32 GB
+  // Mac, and the free disk.
+  const idleBoundary = Math.ceil(MINIMUM_PEAK_BYTES + IDLE_SYSTEM_GIB * GiB + headroomBytes(10 * GiB));
+  const freeBoundary = Math.ceil(MINIMUM_PEAK_BYTES + headroomBytes(32 * GiB));
   for (const offset of [-1, 0, 1]) {
-    await probe([16 * GiB + offset, 8 * GiB, 8 * GB], offset < 0 ? 'none' : 'compact', offset >= 0);
-    await probe([24 * GiB + offset, 8 * GiB, 8 * GB], offset < 0 ? 'compact' : 'standard', true);
-    for (const [memory, free, tier] of [[16, 6, 'compact'], [24, 8, 'standard']]) {
-      await probe([memory * GiB, free * GiB + offset, 8 * GB], tier, offset >= 0);
-      await probe([memory * GiB, free * GiB, 8 * GB + offset], tier, offset >= 0);
-    }
+    await probe([idleBoundary + offset, 8 * GiB, 8 * GB], offset < 0 ? 'none' : 'fitted', offset >= 0);
+    await probe([32 * GiB, freeBoundary + offset, 8 * GB], 'fitted', offset >= 0);
+    await probe([32 * GiB, 16 * GiB, 8 * GB + offset], 'fitted', offset >= 0);
   }
   useVM = true;
-  await probe([16 * GiB, 6 * GiB - page, 8 * GB], 'compact', false);
+  // vm_stat counts whole pages: the last page below the boundary, then the first at or above it.
+  const firstPage = Math.ceil(freeBoundary / page) * page;
+  await probe([32 * GiB, firstPage - page, 8 * GB], 'fitted', false);
+  await probe([32 * GiB, firstPage, 8 * GB], 'fitted', true);
   useVM = false;
   const legacy = { platform: 'darwin', arch: 'arm64', memoryGB: 24, availableMemoryGB: 8, freeDiskGB: 8 };
   assert.equal(tuningTier(legacy).ready, false);
   for (const field of ['memoryBytes', 'availableMemoryBytes', 'freeDiskBytes']) {
     assert.equal(tuningTier({ ...legacy, memoryBytes: 24 * GiB, availableMemoryBytes: 8 * GiB, freeDiskBytes: 8 * GB, [field]: undefined }).ready, false);
   }
+  // The answer names the settings the run trained with: the worker's
+  // step-down when it took one.
   measured = { selected: 'baseline', baseline: { score: 1 }, adapted: { score: 1, nonzeroLoRABParameters: 4 } };
   const finished = { ...legacy, availableMemoryBytes: 8 * GiB, freeDiskBytes: 8 * GB };
-  const compactResult = await tune({ ...finished, memoryBytes: 16 * GiB });
-  assert.equal(compactResult.prepared.tuning.tier, 'compact');
-  assert.match(compactResult.answer.text, /used the lighter tuning recipe/);
-  const standardResult = await tune({ ...finished, memoryBytes: 24 * GiB });
-  assert.equal(standardResult.prepared.tuning.tier, 'standard');
-  assert.doesNotMatch(standardResult.answer.text, /lighter tuning recipe/);
+  const planned = await tune({ ...finished, memoryBytes: 16 * GiB });
+  const plan = tuningTier({ ...finished, memoryBytes: 16 * GiB }).recipe;
+  assert.equal(planned.prepared.tuning.settings, plan.label);
+  assert.match(planned.answer.text, new RegExp('Training used ' + plan.label + ', fitted to this Mac’s free memory'));
+  measured = { ...measured, tuning: { used: { label: plan.fallbacks[0].label } } };
+  const steppedDown = await tune({ ...finished, memoryBytes: 16 * GiB });
+  assert.equal(steppedDown.prepared.tuning.settings, plan.fallbacks[0].label);
+  measured = { selected: 'baseline', baseline: { score: 1 }, adapted: { score: 1, nonzeroLoRABParameters: 4 } };
   haveRuntime = false;
   const before = invocations.length;
   await assert.rejects(tune({ ...legacy, memoryBytes: 24 * GiB, availableMemoryBytes: 8 * GiB, freeDiskBytes: 8 * GB }), /Download the local learning setup/);
   assert.equal(invocations.length, before);
   console.log('raw tuning boundaries passed');
+
+  // The launch check (PR 44) reads this Mac again with the same budget rule.
+  // It keeps the planned settings, and refuses only when the memory free now
+  // can't hold even the smallest settings the worker could step down to.
+  {
+    const { checkWeightTuningResources } = await import('../../lib/health.mjs?launch=' + serial++);
+    [total, available, disk] = [32 * GiB, 20 * GiB, 100 * GB];
+    const first = await checkWeightTuningResources('changed');
+    const recipe = first.recipe;
+    const smallest = Math.ceil(smallestPeakBytes(recipe) + headroomBytes(total));
+    available = smallest;
+    const later = await checkWeightTuningResources('changed', recipe);
+    assert.ok(later.budget.budgetBytes < recipe.estimatedPeakBytes, 'less is free than planned, but the worker can step down');
+    available = smallest - 1;
+    await assert.rejects(checkWeightTuningResources('Less memory is free than planned', recipe), /Less memory is free than planned/);
+    available = freeBoundary - 1;
+    await assert.rejects(checkWeightTuningResources('changed', recipe), /Tuning needs about .* GB of free memory/);
+    console.log('launch check uses the same budget');
+  }
 
   // The failed chat retains the original setup brief and exact model. An
   // ordinary continuation needs chat resources, even when the brief says tune.
@@ -149,7 +179,8 @@ try {
   const id = crypto.randomUUID(), parent = crypto.randomUUID();
   records['task:' + id] = { id, kind: 'conversation', recipeKind: 'general', request: trainingRequest, modelRequest: trainingRequest,
     model, status: 'failed', taskPlan: { key: 'old' }, prepared, turns: [{ id: parent, request: 'Write a reminder.' }] };
-  [total, available, disk] = [16 * GiB, 6 * GiB - 1, 8 * GB];
+  // Enough free memory to chat, not enough to tune (an estimate).
+  [total, available, disk] = [32 * GiB, 6 * GiB - 1, 8 * GB];
   const turn = { kind: 'general', mode: 'respond', allowSetup: false, turnId: crypto.randomUUID(), parent, request: ordinaryRequest };
   const queued = [];
   const enqueue = async (kind, taskId, payload) => {

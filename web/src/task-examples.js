@@ -1,6 +1,6 @@
 import { element as el } from './dashboard.js';
 
-const GENERAL_NOTE = 'Training runs on this Mac and needs at least 16 GB of memory and 8 GB of free disk. Macs with 24 GB or more use the full recipe; 16 GB Macs use a lighter one.';
+const GENERAL_NOTE = 'Training runs on this Mac and needs 8 GB of free disk. Its settings are sized to the memory free when it starts, and a short trial run checks them first.';
 const MIN = 6, MAX = 12;
 const key = text => text.trim().toLowerCase().replace(/\s+/g, ' ');
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));

@@ -1,7 +1,7 @@
 import { macFacts } from './mac-profiles.mjs';
 import assert from 'node:assert/strict';
 import { mock } from 'node:test';
-import { tuningTier } from '../../lib/tuning-tiers.mjs';
+import { smallestPeakBytes, tuningTier } from '../../lib/tuning-tiers.mjs';
 
 const modelId = crypto.randomUUID(), chatId = crypto.randomUUID();
 const model = { id: 'fixture', runtime: 'mlx', revision: 'fixture' };
@@ -34,11 +34,11 @@ mock.module('../../lib/health.mjs', { namedExports: {
   machineFacts: async () => { probes++; return machine; },
   health: async () => { launched++; return { machine }; },
   // The precheck's fresh reading, judged by the same tuning rule.
-  checkWeightTuningResources: async (message, tier = null) => {
+  checkWeightTuningResources: async (message, recipe = null) => {
     launched++;
     const now = tuningTier(machine);
     if (!now.ready) throw Error(now.reason);
-    if (tier && now.tier !== tier) throw Error(message);
+    if (recipe && now.budget.budgetBytes < smallestPeakBytes(recipe)) throw Error(message);
     return now;
   },
 }});
@@ -103,10 +103,10 @@ assert.equal(scheduledGuide.payload.mode, 'preferences');
 assert.equal(scheduledImprovementAllowed(records(), scheduledGuide), true);
 scheduledGuide.status = 'cancelled';
 machine = { ...machine, ...macFacts(16, 6, 8) };
-const compact = await improveNow(modelId, enqueue);
-assert.equal(records()['job:' + compact.jobId].payload.mode, undefined, 'known eligible MLX uses weights');
-const compactJob = records()['job:' + compact.jobId];
-await assert.rejects(improvementJob(compactJob, new AbortController().signal, assert.fail),
+const fitted = await improveNow(modelId, enqueue);
+assert.equal(records()['job:' + fitted.jobId].payload.mode, undefined, 'known eligible MLX uses weights');
+const fittedJob = records()['job:' + fitted.jobId];
+await assert.rejects(improvementJob(fittedJob, new AbortController().signal, assert.fail),
   /The local MLX model and runtime must already be installed. Nothing was downloaded/);
 assert.equal(launched, 1);
 assert.equal(cacheChecks, 1, 'missing runtime fails at the existing worker prerequisite');

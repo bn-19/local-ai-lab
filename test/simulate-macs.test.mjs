@@ -52,17 +52,28 @@ test('simulator outputs current setup and tuning decisions for declared inputs',
   ]) {
     assert.deepEqual(byName[name].welcome, { action: 'ready', runtime, modelId: model, downloadGB: 0 });
   }
-  // 16–23 GB Macs use the lighter recipe; 24 GB and more use the full one.
-  for (const name of ['16 GB, half available', '23 GB, just below tuning total']) {
-    assert.deepEqual(byName[name].weightTuning, {
-      action: 'review-examples', requirements: { memoryGB: 16, availableGB: 6, diskGB: 8 },
-    }, name);
+  // Settings come from each Mac's own budget, not a size bracket. Every
+  // settings estimate fits that Mac's budget, from 16 GB to the 512 GB Studio.
+  const minimum = byName['16 GB, half available'].weightTuning.requirements.memoryGB;
+  for (const row of rows.filter(row => row.weightTuning.action === 'review-examples')) {
+    const { settings, requirements } = row.weightTuning;
+    assert.ok(settings.estimatedPeakGB <= settings.budgetGB, row.name + ' fits its budget');
+    assert.equal(requirements.memoryGB, minimum, row.name + ' the least memory to tune is the same derived number');
+    assert.equal(requirements.diskGB, 8);
   }
-  assert.deepEqual(byName['24 GB, exact tuning minimum'].weightTuning, {
-    action: 'review-examples', requirements: { memoryGB: 24, availableGB: 8, diskGB: 8 },
-  });
-  assert.equal(byName['24 GB, available below minimum'].weightTuning.action, 'unavailable');
-  assert.match(byName['24 GB, available below minimum'].weightTuning.reason, /about 8 GB of free memory/);
+  // One base model is verified for tuning, so Macs with room to spare all get
+  // its strongest settings; a busier Mac gets smaller ones.
+  const roomy = [16, 18, 24, 32, 36, 48, 64, 96, 128, 192, 256, 512].map(size => byName[size + ' GB, half available'].weightTuning.settings.label);
+  assert.equal(new Set(roomy).size, 1);
+  assert.match(roomy[0], /^16 of 36 layers, rank 16, up to 1024 tokens$/);
+  for (const name of ['16 GB, 6 GB free', '32 GB, 8 GB free']) {
+    assert.equal(byName[name].weightTuning.action, 'review-examples', name);
+    assert.notEqual(byName[name].weightTuning.settings.label, roomy[0], name + ' gets smaller settings');
+  }
+  assert.equal(byName['24 GB, little memory free'].weightTuning.action, 'unavailable');
+  assert.match(byName['24 GB, little memory free'].weightTuning.reason, /about 6\.6 GB of free memory; about 6 GB is free now/);
+  assert.equal(byName['24 GB, little memory free'].weightTuning.settings, null, 'no settings until memory frees up');
+  assert.equal(byName['8 GB, fresh setup'].weightTuning.settings, null, 'an 8 GB Mac gets no settings');
   assert.equal(byName['24 GB, disk below minimum'].weightTuning.action, 'unavailable');
   assert.match(byName['24 GB, disk below minimum'].weightTuning.reason, /8 GB of free disk/);
   const uncached = byName['24 GB, MLX download needed'];

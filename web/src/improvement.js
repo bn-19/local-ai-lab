@@ -10,6 +10,10 @@ import { loadingState, errorState } from './states.js';
 
 const dateLabel = at => Number.isFinite(at) ? new Date(at).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) : '';
 const plural = (count, one, many = one + 's') => `${count} ${count === 1 ? one : many}`;
+// The settings a version trained with. Versions made before settings were
+// fitted to each Mac recorded only a recipe name.
+const recipeText = recipe => recipe === 'compact' ? 'Lighter recipe'
+  : typeof recipe === 'string' && recipe && recipe !== 'standard' ? 'Trained with ' + recipe : null;
 // A local judge's held-out verdicts when it decided, otherwise checks passed.
 const judged = value => value && Number.isInteger(value.wins) && Number.isInteger(value.losses) && Number.isInteger(value.judged) && value.judged > 0;
 const scoreText = (score, previous) => {
@@ -94,7 +98,7 @@ export function improvementSection(api, { onChanged = () => {}, onReviewSettings
   const lastRun = el('p', { class: 'improvement-last-run muted', hidden: true });
   const offerSlot = el('div', { class: 'improvement-offer-slot', hidden: true });
   const learned = el('p', { class: 'improvement-examples muted' });
-  // A 16 GB Mac improves with a lighter recipe; say so where runs are shown.
+  // Training settings are fitted to this Mac's free memory; say which where runs are shown.
   const recipe = el('p', { class: 'improvement-recipe muted', hidden: true });
   const weightProgress = el('p', { class: 'improvement-weight-progress muted', hidden: true });
   const improveNow = el('button', { type: 'button', class: 'secondary' }, 'Improve now');
@@ -145,7 +149,8 @@ export function improvementSection(api, { onChanged = () => {}, onReviewSettings
     reviewSettings.hidden = !supported || asking || current.offer === undefined || current.settings?.scheduleEnabled !== false;
     const dualPath = current.weightsSupported && current.preferences?.supported;
     learned.textContent = (dualPath ? 'Weight tuning · ' : '') + examplesText(current);
-    recipe.hidden = current.weightsSupported !== true || current.tuning?.tier !== 'compact';
+    // The settings fitted to this Mac's memory (lib/tuning-tiers.mjs).
+    recipe.hidden = current.weightsSupported !== true || current.tuning?.tier !== 'fitted' || !current.tuning.summary;
     recipe.textContent = recipe.hidden ? '' : current.tuning.summary;
     weightProgress.textContent = current.weightProgress?.text ? 'Weight tuning · ' + current.weightProgress.text : '';
     weightProgress.hidden = !weightProgress.textContent;
@@ -161,7 +166,7 @@ export function improvementSection(api, { onChanged = () => {}, onReviewSettings
       const facts = [version.original ? 'Original' : dateLabel(version.createdAt),
         version.exampleCount ? plural(version.exampleCount, 'example') : null,
         scoreText(version.score, version.previousNumber),
-        version.recipe === 'compact' ? 'Lighter recipe' : null,
+        recipeText(version.recipe),
         version.status === 'removed' ? (Number.isFinite(version.freedBytes) && version.freedBytes > 0 ? 'Removed · freed ' + formatBytes(version.freedBytes) : 'Removed to save space') : null,
         version.status === 'removing' ? 'Removing to save space…' : null,
       ].filter(Boolean).join(' · ');
