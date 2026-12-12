@@ -11,9 +11,14 @@ const shimmed = source.replace(/^import \{ Actor, Persisted \} from "terse-sdk\/
 assert.notEqual(shimmed, source, 'the actor imports its base class from terse-sdk/actor');
 const { outputText } = ts.transpileModule(shimmed, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } });
 const { Project } = await import('data:text/javascript;base64,' + Buffer.from(outputText).toString('base64'));
-const actor = new Project();
+let actor = new Project();
+let memoryAllowed = true;
+const accounts = await import('../../lib/personal-accounts.mjs');
+mock.module('../../lib/personal-accounts.mjs', { namedExports: { ...accounts,
+  accountMemoryPolicy: () => ({ personal: true, allowed: memoryAllowed, revision: Number(memoryAllowed) }),
+} });
 mock.module('../../lib/actors.mjs', { namedExports: {
-  project: { turnFeedback: (...args) => actor.turnFeedback(...args), put: (...args) => actor.put(...args), read: () => actor.read() },
+  project: { turnFeedback: (...args) => actor.turnFeedback(...args), put: (...args) => actor.put(...args), read: () => actor.read(), chatPins: (...args) => actor.chatPins(...args) },
   state: async () => JSON.parse(await actor.read()),
   save: (key, value) => actor.put(key, JSON.stringify(value)),
 } });
@@ -222,3 +227,72 @@ console.log('turn feedback route ok');
   assert.deepEqual(answer.body.edited, { text: '<b>Plain</b> text is stored as text.', at: 1000 });
 }
 console.log('edited replies ok');
+
+// Saving, consent, and encrypted transfer use the actual edit/Project and
+// archive paths. Models and all replies are synthetic.
+{
+  const { collectExamples, saveImprovementSettings, publicImprovementSettings, settingsOf } = await import('../../lib/model-improvement.mjs');
+  const { sealWorkspace, openWorkspace } = await import('../../lib/workspace-archive.mjs');
+  const { workspaceExportRecords, workspaceRecords } = await import('../../lib/workspace-records.mjs');
+  const read = async () => JSON.parse(await actor.read());
+  const save = (key, value) => actor.put(key, JSON.stringify(value));
+  const change = input => saveImprovementSettings(input, { read, save });
+  const examples = async id => collectExamples(await read(), [id], { personal: true, allowed: memoryAllowed });
+  const cid = crypto.randomUUID(), tid = crypto.randomUUID(), offId = crypto.randomUUID();
+  await save('task:' + cid, { id:cid, kind:'conversation', recipeKind:'general', request:'Plan a meeting',
+    model:{ id:'qwen3:4b', runtime:'ollama', digest:'a'.repeat(64) }, personalChat:true, useModelMemory:true,
+    turns:[
+      { id:tid, request:'Plan a meeting', answer:{ kind:'text', text:'Use the side room.' } },
+      { id:offId, request:'Plan a reading group', answer:{ kind:'text', text:'Start at noon.' } },
+    ] });
+  await setTurnFeedback(cid, tid, { rating:'good' }, 2);
+  await setTurnEdit(cid, tid, { text:'Use the front room.' }, 3);
+  const { addPin } = await import('../../lib/chat-pins.mjs');
+  const pin = await addPin(cid, { turnId:tid, role:'assistant', text:'Use the front room.' }, 4);
+  assert.equal(pin.pin.source,'user', 'an older client cannot pin an edited reply into the assistant-example pool');
+  // The exact old Settings request cannot enroll either earlier or new edits.
+  await change({ scheduleEnabled:true });
+  assert.equal(publicImprovementSettings(settingsOf(await read())).includeEdits, false);
+  assert.deepEqual((await examples(cid)).map(item => item.response), ['Use the side room.']);
+  await change({ includeEdits:true });
+  const same = await setTurnEdit(cid, tid, { text:'Use the front room.' }, 5);
+  assert.deepEqual(same.edited, { text:'Use the front room.', at:3 });
+  assert.deepEqual((await examples(cid)).map(item => item.response), ['Use the side room.']);
+  memoryAllowed=false;
+  await setTurnEdit(cid, offId, { text:'Start at seven.' }, 8);
+  assert.equal((await examples(cid)).length,0);
+  memoryAllowed=true;
+  assert.deepEqual((await examples(cid)).map(item => item.response), ['Use the side room.']);
+  const edited = await setTurnEdit(cid, tid, { text:'Use the courtyard.' }, 10);
+  assert.equal(edited.edited.at,10);
+  assert.deepEqual((await examples(cid)).map(item => [item.source,item.response]), [['edited','Use the courtyard.']]);
+  const source = await read();
+  const { records } = workspaceExportRecords({ ['task:' + cid]:source['task:' + cid] }, 'test-source');
+  assert.equal(records['task:'+cid].turns[0].feedback.edited.consent, undefined);
+  assert.equal(source['task:'+cid].turns[0].feedback.edited.consent, settingsOf(source).editConsent);
+  const archived = await sealWorkspace({ records: workspaceRecords(records, { owner:'test-source' }).records }, new Map(), 'synthetic test passphrase');
+  try {
+    const opened = await openWorkspace(archived.handle, 'synthetic test passphrase');
+    try {
+      const ids = new Map();
+      const map = old => { if (!ids.has(old)) ids.set(old, crypto.randomUUID()); return ids.get(old); };
+      const { records: imported } = workspaceRecords(opened.manifest.records, { map, importing:true, owner:'test-destination' });
+      const original = actor, ticket = crypto.randomUUID();
+      actor = new Project();
+      await change({ scheduleEnabled:true });
+      await change({ includeEdits:true });
+      await actor.workspaceRestore('begin', ticket, opened.receipt, '{}');
+      await actor.workspaceRestore('commit', ticket, opened.receipt, JSON.stringify(imported));
+      const restored = (await read())['task:'+map(cid)].turns[0].feedback.edited;
+      assert.deepEqual(restored, { text:'Use the courtyard.', at:10 });
+      assert.deepEqual((await examples(map(cid))).map(item => [item.source,item.response]), [['good','Use the side room.']]);
+      actor = original;
+    } finally { await opened.plain.close(); }
+  } finally { await archived.handle.close(); }
+  await change({ includeEdits:false });
+  assert.equal((await read())['task:'+cid].turns[0].feedback.edited.text, 'Use the courtyard.');
+  assert.deepEqual((await examples(cid)).map(item => item.response), ['Use the side room.']);
+  await change({ includeEdits:true });
+  assert.deepEqual((await examples(cid)).map(item => item.response), ['Use the side room.']);
+  console.log('Edit eligibility, encrypted cross-account transfer and opt-out passed.');
+}

@@ -280,6 +280,48 @@ test('Edit reply: the person rewrites a reply, sees their version marked Edited 
   assert.equal(root.querySelector('.chat-edit'), null);
 });
 
+test('state refresh updates a saved edit in place and leaves a dirty editor, focus and scroll alone', t => {
+  const { document, window } = dom(t);
+  const chat = conversationWorkspace({get:async()=>({})}, {canChat:()=>true, canEditReplies:()=>true});
+  const scroll = document.createElement('div');
+  scroll.className = 'body';
+  scroll.append(chat.element);
+  document.body.append(scroll);
+  const original = {id:TURN, request:'Choose a venue', answer:{kind:'text',text:'Birch'}};
+  const record = turn => ({ id:CHAT, kind:'conversation', recipeKind:'general', request:'Choose a venue',
+    model:{id:'local'}, turns:[turn] });
+  const saved = (text, at) => ({ ...original, feedback:{ edited:{text,at} }, replyRevision:at });
+  const refresh = turn => chat.observe({tasks:[record(turn)],jobs:[]});
+  chat.open(record(original));
+  const answer = chat.element.querySelector('.chat-answer');
+  scroll.scrollTop = 170;
+  refresh(saved('Cedar', 1));
+  assert.equal(chat.element.querySelector('.chat-answer'), answer);
+  assert.equal(answer.textContent, 'Cedar');
+  const edit = chat.element.querySelector('.chat-edit');
+  edit.click();
+  const form = chat.element.querySelector('.chat-edit-form');
+  const field = form.querySelector('textarea');
+  assert.equal(field.value, 'Cedar');
+  field.value = 'My unsaved sentence';
+  Object.defineProperty(document,'activeElement',{configurable:true,value:field});
+  refresh(saved('Maple', 2));
+  assert.equal(chat.element.querySelector('.chat-edit-form'), form);
+  assert.equal(form.querySelector('textarea'), field);
+  assert.equal(field.value, 'My unsaved sentence');
+  assert.equal(document.activeElement, field);
+  assert.equal(scroll.scrollTop, 170);
+  button(form, 'Cancel').click();
+  assert.equal(answer.textContent, 'Maple');
+  refresh(saved('Cedar', 1));
+  assert.equal(answer.textContent, 'Maple', 'an older poll cannot put the earlier edit back');
+  assert.equal(answer.hidden, false);
+  refresh({...original,replyRevision:3});
+  assert.equal(answer.textContent, 'Birch');
+  assert.equal(chat.element.querySelector('.chat-edited'), null);
+  assert.equal(scroll.scrollTop, 170);
+});
+
 test('copyToClipboard prefers the async clipboard and reports when neither path works', async t => {
   const { document } = dom(t);
   const original = Object.getOwnPropertyDescriptor(globalThis, 'navigator');

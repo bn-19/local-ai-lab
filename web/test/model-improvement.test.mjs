@@ -206,26 +206,29 @@ test('Settings › Improvement: pause all, power, unknown power, idle and versio
   assert.deepEqual(api.calls.at(-1), ['PATCH', '/api/improvement/settings', { keepVersions: 4 }]);
 });
 
-test('Settings › Improvement: an opt-in from before edits asks once before edited replies count', async t => {
+test('Settings › Improvement: future edits use a separate, reversible switch', async t => {
   dom(t);
   const api = fakeApi(status({ settings: { ...status().settings, paused: false, scheduleEnabled: true, includeEdits: false } }));
   const panel = improvementSettingsPanel(api);
   document.body.append(panel.element);
   await panel.load();
-  const prompt = panel.element.querySelector('.improvement-edits-prompt');
-  assert.equal(prompt.hidden, false);
-  assert.match(prompt.textContent, /Learn from replies you edit too\?/);
-  assert.match(prompt.textContent, /Until you say yes, it keeps using only Good replies, approved corrections and pins/);
-  prompt.querySelector('button').click();
+  const edits = panel.element.querySelector('#improvement-edits');
+  assert.equal(edits.closest('label').hidden, false);
+  assert.equal(edits.checked, false);
+  assert.match(edits.closest('label').textContent, /Older and restored edits stay visible/);
+  edits.checked = true;
+  edits.dispatchEvent(new window.Event('change'));
   await flush();
   assert.deepEqual(api.calls.at(-1), ['PATCH', '/api/improvement/settings', { includeEdits: true }]);
-  assert.equal(prompt.hidden, true, 'asked once: gone after Yes');
-  // Not shown while improvement is off, or once edits are included.
-  for (const settings of [{ scheduleEnabled: false, includeEdits: false }, { scheduleEnabled: true, includeEdits: true }]) {
-    const other = improvementSettingsPanel(fakeApi(status({ settings: { ...status().settings, ...settings } })));
-    await other.load();
-    assert.equal(other.element.querySelector('.improvement-edits-prompt').hidden, true);
-  }
+  assert.equal(edits.checked, true);
+  edits.checked = false;
+  edits.dispatchEvent(new window.Event('change'));
+  await flush();
+  assert.deepEqual(api.calls.at(-1), ['PATCH', '/api/improvement/settings', { includeEdits: false }]);
+  assert.equal(edits.checked, false);
+  const older = improvementSettingsPanel(fakeApi(status()));
+  await older.load();
+  assert.equal(older.element.querySelector('#improvement-edits').closest('label').hidden, true);
 });
 
 test('Mac status: a background improvement is named, marked low priority and can be stopped', async t => {
@@ -275,7 +278,7 @@ test('settings consent distinguishes local guides from weights before opt-in', a
   await panel.load();
   assert.equal(panel.element.querySelector('#improvement-on').checked, false);
   assert.match(panel.element.textContent, /Learned preferences make a style guide from replies you mark Good/);
-  assert.match(panel.element.textContent, /Weight tuning uses replies you edit, Good replies, approved corrections and pins/);
+  assert.match(panel.element.textContent, /Weight tuning uses Good replies, approved corrections and pins/);
   assert.equal(api.calls.some(([method]) => method === 'PATCH'), false);
   const section = improvementSection(api);
   await section.show(model);

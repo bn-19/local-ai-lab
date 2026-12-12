@@ -312,14 +312,8 @@ export function improvementSettingsPanel(api, { available = () => true } = {}) {
     const small = el('small', {}, note);
     return { input, small, row: el('label', { class: 'memory-switch', for: id }, input, el('span', {}, el('strong', {}, title), small)) };
   };
-  const on = make('improvement-on', 'Improve models in the background', 'Schedule improvement for eligible models in this account on this Mac. Learned preferences make a style guide from replies you mark Good. Weight tuning uses replies you edit, Good replies, approved corrections and pins. Runs stop when your work needs the model.');
-  // Shown once to anyone who turned improvement on before edited replies
-  // were a source: their edits count only after they say yes here.
-  const editsYes = el('button', { type: 'button', class: 'secondary' }, 'Include edited replies');
-  const editsPrompt = el('div', { class: 'settings-row improvement-edits-prompt', hidden: true },
-    el('p', {}, el('strong', {}, 'Learn from replies you edit too?'),
-      el('small', {}, ' Weight tuning can now use your rewritten version of a reply. Until you say yes, it keeps using only Good replies, approved corrections and pins.')),
-    editsYes);
+  const on = make('improvement-on', 'Improve models in the background', 'Schedule improvement for eligible models in this account on this Mac. Learned preferences make a style guide from replies you mark Good. Weight tuning uses Good replies, approved corrections and pins. Runs stop when your work needs the model.');
+  const edits = make('improvement-edits', 'Learn from future reply edits', 'Allow weight tuning to use new edits saved while this is on and chat memory is allowed. Older and restored edits stay visible without being used. Turning this off keeps your edits but excludes them from future runs.');
   const power = make('improvement-power', 'Only when on power', '');
   const unknown = make('improvement-power-unknown', 'Also when the power source is unknown', 'Some Macs and setups can’t report it. Off means it waits.');
   const idle = make('improvement-idle', 'Only when this Mac is idle', 'Waits 10 minutes after your last chat or task.');
@@ -328,7 +322,7 @@ export function improvementSettingsPanel(api, { available = () => true } = {}) {
   const keepRow = el('div', { class: 'settings-row' }, el('label', { for: keep.id }, el('strong', {}, 'Earlier versions to keep per model')), keep, keepNote);
   const status = el('p', { class: 'settings-note', role: 'status' });
   const unavailable = el('p', { class: 'settings-note', hidden: true }, 'Connect your Mac to change improvement settings.');
-  const fields = el('div', { class: 'improvement-settings-fields' }, on.row, editsPrompt, power.row, unknown.row, idle.row, keepRow);
+  const fields = el('div', { class: 'improvement-settings-fields' }, on.row, edits.row, power.row, unknown.row, idle.row, keepRow);
   const stateSlot = el('div', { class: 'improvement-settings-state', hidden: true });
   const element = el('div', { class: 'improvement-settings' }, unavailable, stateSlot, fields, status);
   let settings = null, busy = false, loading = false, loadError = null;
@@ -339,7 +333,8 @@ export function improvementSettingsPanel(api, { available = () => true } = {}) {
     stateSlot.hidden = ready || !available() || !(loading || loadError);
     if (!ready) return;
     on.input.checked = settings.scheduleEnabled === true;
-    editsPrompt.hidden = !(settings.scheduleEnabled === true && settings.includeEdits === false);
+    edits.row.hidden = typeof settings.includeEdits !== 'boolean' || !settings.scheduleEnabled;
+    edits.input.checked = settings.includeEdits === true;
     power.input.checked = settings.onlyOnPower;
     power.small.textContent = powerText(settings.power);
     unknown.input.checked = settings.runWhenPowerUnknown;
@@ -349,7 +344,7 @@ export function improvementSettingsPanel(api, { available = () => true } = {}) {
     keepNote.textContent = settings.earlierVersions
       ? `${plural(settings.earlierVersions, 'earlier version')} on this Mac` + (settings.earlierBytes > 0 ? ' · ' + formatBytes(settings.earlierBytes) : '') + '. Older ones are removed to save space; the original is always kept.'
       : 'Older ones are removed to save space; the original is always kept.';
-    for (const input of [on.input, editsYes, power.input, unknown.input, idle.input, keep]) input.disabled = busy;
+    for (const input of [on.input, edits.input, power.input, unknown.input, idle.input, keep]) input.disabled = busy;
   }
   async function change(changes, message) {
     if (busy) return;
@@ -359,7 +354,8 @@ export function improvementSettingsPanel(api, { available = () => true } = {}) {
     finally { busy = false; render(); }
   }
   on.input.addEventListener('change', () => change({ scheduleEnabled: on.input.checked }, on.input.checked ? 'Background improvement is on for this account on this Mac.' : 'Background improvement is off. Scheduled runs were stopped.'));
-  editsYes.addEventListener('click', () => change({ includeEdits: true }, 'Edited replies will be used from the next improvement run.'));
+  edits.input.addEventListener('change', () => change({ includeEdits: edits.input.checked }, edits.input.checked
+    ? 'Eligible edits saved from now on can be used in weight tuning.' : 'Edits stay visible and won’t be used in future weight tuning.'));
   power.input.addEventListener('change', () => change({ onlyOnPower: power.input.checked }, 'Saved.'));
   unknown.input.addEventListener('change', () => change({ runWhenPowerUnknown: unknown.input.checked }, 'Saved.'));
   idle.input.addEventListener('change', () => change({ onlyWhenIdle: idle.input.checked }, 'Saved.'));

@@ -1441,9 +1441,6 @@ main:has(> #conversation-view:not([hidden])) { display: flex; flex-direction: co
 .improvement-settings .memory-switch { margin: 10px 0; }
 .improvement-settings .settings-row { display: grid; gap: 4px; margin-top: 12px; }
 .improvement-settings select { justify-self: start; }
-.improvement-edits-prompt p { margin: 0; }
-.improvement-edits-prompt small { color: var(--muted, inherit); }
-.improvement-edits-prompt button { justify-self: start; }
 .state-pill[data-state="background"] { opacity: 0.75; }
 
 /* Shared states (states.js): one small set used by the landing, chat, models

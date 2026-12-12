@@ -4,6 +4,7 @@
 // downloads or runs a model.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readFile, mkdtemp, mkdir, writeFile, rm, stat } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -96,9 +97,12 @@ test('examples: Good replies, corrections and pins; never private chats, private
   for (const example of examples) assert.ok(example.chatId && example.turnId && example.id.length === 32, 'provenance kept');
 });
 
+const EDIT_CONSENT = id();
+const enableEdits = records => { records.improvementSettings.editConsent = EDIT_CONSENT; };
+
 test('examples: an edited reply teaches the rewrite, takes precedence for its turn and counts as its own source', () => {
   const edited = chat(0);
-  const edit = (text, at = 50) => ({ edited: { text, at } });
+  const edit = (text, at = 50) => ({ edited: { text, at, consent: EDIT_CONSENT } });
   edited.turns = [
     // Edited and marked Good: one example, the rewrite.
     { id: id(), at: 1, request: 'Draft the agenda', answer: { kind: 'text', text: 'Model agenda' }, feedback: { rating: 'good', at: 5, ...edit('My agenda', 60) } },
@@ -120,6 +124,7 @@ test('examples: an edited reply teaches the rewrite, takes precedence for its tu
   const privateChat = chat(0, { useModelMemory: false });
   privateChat.turns = [{ id: id(), at: 1, request: 'Hidden', answer: { kind: 'text', text: 'x' }, feedback: edit('Hidden edit') }];
   const { records, model } = world({ good: 0, extraChats: [edited, privateChat] });
+  enableEdits(records);
   const examples = collectExamples(records, model.chatIds);
   const pairs = examples.map(example => [example.source, example.request, example.response]);
   assert.deepEqual(pairs.filter(([source]) => source === 'edited').map(([, request, response]) => [request, response]).sort(),
@@ -135,12 +140,12 @@ test('examples: an edited reply teaches the rewrite, takes precedence for its tu
   assert.deepEqual(counts, { edited: 4, good: 2, corrected: 1, pinned: 0 });
   // A changed rewrite is a new example (so a finished run's examples are not reused).
   const before = new Set(examples.map(example => example.id));
-  edited.turns[0].feedback.edited = { text: 'My agenda, revised', at: 70 };
+  edited.turns[0].feedback.edited = { text: 'My agenda, revised', at: 70, consent: EDIT_CONSENT };
   assert.equal(collectExamples(records, model.chatIds).filter(example => !before.has(example.id)).length, 1);
 });
 
 test('the edit box promises learning only where an edit can become an example', () => {
-  const edit = { edited: { text: 'Mine', at: 50 } };
+  const edit = { edited: { text: 'Mine', at: 50, consent: EDIT_CONSENT } };
   const turnOf = (extra = {}) => ({ id: id(), at: 1, request: 'Draft it', answer: { kind: 'text', text: 'Model text' }, feedback: edit, ...extra });
   const cases = [
     ['ordinary', chat(0), {}, true],
@@ -154,8 +159,9 @@ test('the edit box promises learning only where an edit can become an example', 
     const turn = turnOf(extra);
     record.turns = [turn];
     const { records, model } = world({ good: 0, extraChats: [record] });
+    enableEdits(records);
     assert.equal(collectExamples(records, model.chatIds).some(example => example.response === 'Mine'), usable, name + ': examples');
-    assert.equal(/can learn from your version/.test(editHint(record, turn)), usable, name + ': hint');
+    assert.equal(/only if learning from future reply edits is on/.test(editHint(record, turn)), usable, name + ': hint');
     if (!usable) assert.match(editHint(record, turn), /never used to improve a model/, name);
   }
   // A chat with an attached file on any turn is excluded chat-wide.
@@ -164,43 +170,66 @@ test('the edit box promises learning only where an edit can become an example', 
   assert.match(editHint(withFile, plain), /never used/);
 });
 
-test('edited replies count only once the account opt-in includes them', () => {
+test('edit consent is separate and renews without enrolling earlier edits', () => {
   const record = chat(0);
-  record.turns = [{ id: id(), at: 1, request: 'Draft it', answer: { kind: 'text', text: 'Model text' },
-    feedback: { rating: 'good', at: 20, edited: { text: 'Mine', at: 50 } } }];
-  const { records, model } = world({ good: 0, extraChats: [record] });
-  const used = records => collectExamples(records, model.chatIds).filter(example => example.chatId === record.id)
+  const turn = { id: id(), at: 1, request: 'Draft it', answer: { kind: 'text', text: 'Model text' },
+    feedback: { rating: 'good', at: 20, edited: { text: 'Mine', at: 50 } } };
+  record.turns = [turn];
+  const { records, model } = world({ good: 0, extraChats: [record], settings: { paused: true } });
+  const change = input => { records.improvementSettings = checkedSettings(input, settingsOf(records)); };
+  const used = () => collectExamples(records, model.chatIds).filter(example => example.chatId === record.id)
     .map(example => example.source + ':' + example.response);
-  // Turning improvement on from Settings names edited replies, so they count.
-  assert.equal(settingsOf(records).includeEdits, true);
-  assert.equal(publicImprovementSettings(settingsOf(records)).includeEdits, true);
-  assert.deepEqual(used(records), ['edited:Mine']);
-  // An opt-in made before edits were a source: the edit is ignored and the
-  // turn counts as it did before (its Good rating), until the person says yes.
-  const before = { ...records, improvementSettings: { ...records.improvementSettings } };
-  delete before.improvementSettings.includeEdits;
-  assert.equal(settingsOf(before).includeEdits, false);
-  assert.equal(publicImprovementSettings(settingsOf(before)).includeEdits, false);
-  assert.deepEqual(used(before), ['good:Model text']);
-  assert.equal(improvementStatus({ records: before, model, machine: idleMachine, now: NOW }).sources.edited, 0);
-  // Turning it on again while it is already on does not include them.
-  assert.equal(checkedSettings({ scheduleEnabled: true }, settingsOf(before)).includeEdits, false);
-  // The Settings prompt's Yes includes them.
-  const yes = { ...before, improvementSettings: checkedSettings({ includeEdits: true }, settingsOf(before)) };
-  assert.deepEqual(used(yes), ['edited:Mine']);
-  // The Yes needs improvement on, comes alone and is a boolean.
+  change({ scheduleEnabled: true });
+  assert.equal(publicImprovementSettings(settingsOf(records)).includeEdits, false);
+  assert.deepEqual(used(), ['good:Model text']);
+  change({ includeEdits: true });
+  const { editConsent } = settingsOf(records);
+  assert.ok(editConsent);
+  assert.equal(publicImprovementSettings(settingsOf(records)).editConsent, undefined);
+  assert.deepEqual(used(), ['good:Model text']);
+  turn.feedback.edited = { text: 'New revision', at: 60, consent: editConsent };
+  assert.deepEqual(used(), ['edited:New revision']);
+  assert.deepEqual(collectExamples(records, [record.id], undefined, { sources: ['good'] }).map(item => item.response), ['Model text']);
+  change({ includeEdits: true });
+  assert.equal(settingsOf(records).editConsent, editConsent);
+  change({ includeEdits: false });
+  assert.equal(turn.feedback.edited.text, 'New revision');
+  assert.deepEqual(used(), ['good:Model text']);
+  change({ includeEdits: true });
+  assert.notEqual(settingsOf(records).editConsent, editConsent);
+  assert.deepEqual(used(), ['good:Model text']);
+  change({ scheduleEnabled: false });
+  change({ scheduleEnabled: true });
+  assert.equal(publicImprovementSettings(settingsOf(records)).includeEdits, false);
+  assert.equal(settingsOf({ improvementSettings: { ...records.improvementSettings, includeEdits: true } }).editConsent, undefined);
   assert.throws(() => checkedSettings({ includeEdits: true }, defaultImprovementSettings()), /Turn on background improvement first/);
-  assert.throws(() => checkedSettings({ includeEdits: true, scheduleEnabled: true }, settingsOf(before)), /Choose one/);
-  assert.throws(() => checkedSettings({ includeEdits: 'yes' }, settingsOf(before)), /Choose on or off/);
-  // Turning improvement off clears it; a leftover flag without consent never counts.
-  const off = checkedSettings({ scheduleEnabled: false }, settingsOf(yes));
-  assert.equal(off.includeEdits, undefined);
-  assert.equal(settingsOf({ improvementSettings: { paused: true, includeEdits: true } }).includeEdits, false);
-  assert.equal(settingsOf({ improvementSettings: { ...off, includeEdits: true } }).includeEdits, false);
-  // Turning it back on from Settings includes them again.
-  assert.equal(checkedSettings({ scheduleEnabled: true }, settingsOf({ improvementSettings: off })).includeEdits, true);
-  // includeEdits:false takes them out again.
-  assert.equal(settingsOf({ improvementSettings: checkedSettings({ includeEdits: false }, settingsOf(yes)) }).includeEdits, false);
+  assert.throws(() => change({ includeEdits: true, scheduleEnabled: true }), /Choose one/);
+});
+
+test('split normalization does not rename an existing Good example', () => {
+  const record = chat(0);
+  const request = 'Draft the cafe\u0301 note', response = 'Start with the opening date.';
+  record.turns = [{ id:id(), at:1, request, answer:{kind:'text',text:response}, feedback:{rating:'good',at:1} }];
+  const { records, model } = world({ good:0, extraChats:[record] });
+  const existing = createHash('sha256').update(request.toLowerCase() + '\0' + response).digest('hex').slice(0,32);
+  assert.equal(collectExamples(records, model.chatIds)[0].id, existing);
+});
+
+test('repeated normalized requests and related source turns stay in one split', () => {
+  const example = (id, turnId, request, source='good') => ({ id, chatId:'chat', turnId, request, response:id, source });
+  const group = [
+    example('a', 't1', 'Order the Bowls'),
+    example('b', 't2', ' order   the ＢＯＷＬＳ ', 'edited'),
+    example('c', 't2', 'Shorter, please', 'corrected'),
+    example('d', 't3', 'shorter, please'),
+  ];
+  const more = Array.from({length:10}, (_, i) => example('n'+i, 'other'+i, 'Request '+i));
+  const split = splitExamples([...group, ...more]);
+  const counts = [split.train, split.valid, split.final].map(items => items.filter(item => group.some(({id}) => item.id.endsWith('-'+id))).length);
+  assert.deepEqual(counts.filter(Boolean), [group.length]);
+  assert.ok(split.train.length && split.valid.length && split.heldOut >= 2);
+  const onlyOne = splitExamples(Array.from({length:10}, (_, i) => example('id'+i, 't'+i, 'The same request')));
+  assert.equal(onlyOne.heldOut, 0);
 });
 
 test('split keeps held-out examples apart from training and always adds the fixed checks', () => {
@@ -486,12 +515,14 @@ test('a chat deleted while a run trains: the candidate is discarded and its exam
   assert.equal((await db2.read())[recordKey(again.model.id)].attempts.at(-1).outcome, 'discarded');
   assert.match(answer.reason, /were changed, deleted or made private/, 'the reason names every kind of change the check catches');
   // A Good reply the person rewrote while it trained: its example changed, so the candidate is not kept.
-  const rewritten = world({ good: 12 }), db3 = await store(rewritten.records);
+  const rewritten = world({ good: 12 });
+  enableEdits(rewritten.records);
+  const db3 = await store(rewritten.records);
   const edited = await runModelImprovement({ id: 'edited', payload: { modelRecordId: rewritten.model.id } }, new AbortController().signal, async () => {}, {
     ...deps, read: db3.read, change: db3.change, model: () => rewritten.model,
     train: async (job, signal, progress, { data }) => {
       const main = (await db3.read())['task:' + rewritten.main.id];
-      await db3.put('task:' + rewritten.main.id, { ...main, turns: main.turns.map((turn, index) => index ? turn : { ...turn, feedback: { ...turn.feedback, edited: { text: 'My own answer', at: NOW } } }) });
+      await db3.put('task:' + rewritten.main.id, { ...main, turns: main.turns.map((turn, index) => index ? turn : { ...turn, feedback: { ...turn.feedback, edited: { text: 'My own answer', at: NOW, consent: EDIT_CONSENT } } }) });
       return { baseline: cases(data.final, data.final.map(() => false)), adapted: { ...cases(data.final, data.final.map(() => true)), nonzeroLoRABParameters: 4 } };
     } });
   assert.equal(edited.promoted, false);

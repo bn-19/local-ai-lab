@@ -7,8 +7,8 @@ import { Actor, Persisted } from "terse-sdk/actor";
 function withoutFeedback(record: any): any {
   if (record?.kind !== 'conversation' || !Array.isArray(record.turns)) return record;
   return { ...record, turns: record.turns.map((turn: any) => {
-    if (!turn || typeof turn !== 'object' || !('feedback' in turn)) return turn;
-    const { feedback: _dropped, ...rest } = turn;
+    if (!turn || typeof turn !== 'object') return turn;
+    const { feedback: _dropped, replyRevision: _revision, ...rest } = turn;
     return rest;
   }) };
 }
@@ -21,7 +21,8 @@ function hasAttachmentHistory(record: any): boolean {
 }
 
 // A restored rating keeps only its rating and time, and a restored edited
-// reply only its text and time (validated like a new edit). The tuning
+// reply only its text and time (validated like a new edit). Edit consent
+// never crosses a restore. The tuning
 // exclusion is worked out again from the restored chat; an archived exclusion
 // is kept too, since it can only make a reply less eligible for tuning.
 // Malformed ratings and edits are dropped.
@@ -61,7 +62,7 @@ function validEdit(value: any, original: string): { text: string, at: number } |
 function settledFeedback(task: any, turn: any, feedback: any): any {
   const { excludedFromTuning: _old, ...rest } = feedback ?? {};
   if (!rest.rating && !rest.edited) return null;
-  const excluded = task.useModelMemory === false || turn.privateTurn === true || Boolean(task.personalProfile) ||
+  const excluded = turn.feedback?.excludedFromTuning === true || task.useModelMemory === false || turn.privateTurn === true || Boolean(task.personalProfile) ||
     hasAttachmentHistory(task);
   return { ...rest, ...(excluded ? { excludedFromTuning: true } : {}) };
 }
@@ -69,6 +70,12 @@ function settledFeedback(task: any, turn: any, feedback: any): any {
 // gained an attachment and the stored mark does not yet exclude it from tuning.
 function settled(task: any, turn: any): boolean {
   return !hasAttachmentHistory(task) || turn.feedback?.excludedFromTuning === true;
+}
+
+// Revision receipts identify only edited turns in the summary's source range.
+function summarySourceEdits(turns: any[], first: number, last: number): string {
+  return JSON.stringify(turns.slice(first, last + 1).flatMap(turn =>
+    turn.replyRevision || turn.feedback?.edited ? [[turn.id, turn.replyRevision ?? 0]] : []));
 }
 
 // Pins and summaries belong to chatPins and chatSummary alone (redesign
@@ -123,8 +130,12 @@ export class Project extends Actor {
     const previous = key.startsWith('task:') ? state[key] : null;
     let record = key.startsWith('task:') ? withChatContext(previous, withoutFeedback(next)) : next;
     if (previous?.kind === 'conversation' && record?.kind === 'conversation' && Array.isArray(record.turns)) {
-      const ratings = new Map((previous.turns ?? []).filter((turn: any) => turn?.feedback).map((turn: any) => [turn.id, turn.feedback]));
-      record = { ...record, turns: record.turns.map((turn: any) => ratings.has(turn?.id) ? { ...turn, feedback: ratings.get(turn.id) } : turn) };
+      const earlier = new Map<string, any>((previous.turns ?? []).map((turn: any) => [turn.id, turn]));
+      record = { ...record, turns: record.turns.map((turn: any) => {
+        const saved = earlier.get(turn?.id);
+        return { ...turn, ...(saved?.feedback ? { feedback: saved.feedback } : {}),
+          ...(saved?.replyRevision ? { replyRevision: saved.replyRevision } : {}) };
+      }) };
     }
     if (record?.kind === 'conversation' && (hasAttachmentHistory(previous) || hasAttachmentHistory(record)))
       record = { ...record, attachmentHistory: true };
@@ -162,7 +173,12 @@ export class Project extends Actor {
         if (!edited) throw Error('Invalid edited reply.');
         // The same text again keeps its first time.
         if (turn.feedback?.edited?.text === edited.text && settled(task, turn)) return JSON.stringify(turn.feedback);
-        next = { ...rest, edited: turn.feedback?.edited?.text === edited.text ? turn.feedback.edited : edited };
+        const settings = records.improvementSettings;
+        const consent = settings?.paused === false && typeof settings.scheduleConsent === 'string' && typeof settings.editConsent === 'string' &&
+          parsed.edited.consent === settings.editConsent && task.useModelMemory !== false && turn.privateTurn !== true &&
+          !task.personalProfile && !hasAttachmentHistory(task) && turn.feedback?.excludedFromTuning !== true ? settings.editConsent : null;
+        next = { ...rest, edited: turn.feedback?.edited?.text === edited.text ? turn.feedback.edited :
+          { ...edited, ...(consent ? { consent } : {}) } };
       }
     } else if (rating === null) {
       if (!turn.feedback?.rating) return JSON.stringify(turn.feedback ?? null);
@@ -176,8 +192,17 @@ export class Project extends Actor {
       next = { ...turn.feedback, rating, at: turn.feedback?.rating === rating ? turn.feedback.at : at };
     }
     const feedback = settledFeedback(task, turn, next);
-    if (feedback) task.turns[index] = { ...turn, feedback };
-    else { const { feedback: _cleared, ...rest } = turn; task.turns[index] = rest; }
+    const { feedback: _cleared, ...rest } = turn;
+    const replyChanged = editing && (turn.feedback?.edited?.text ?? null) !== (feedback?.edited?.text ?? null);
+    task.turns[index] = { ...rest, ...(feedback ? { feedback } : {}),
+      ...(replyChanged ? { replyRevision: (turn.replyRevision ?? 0) + 1 } : {}) };
+    if (replyChanged && Array.isArray(task.summaries)) {
+      const positions = new Map(task.turns.map((item: any, i: number) => [item.id, i]));
+      task.summaries = task.summaries.filter((item: any) => {
+        const first = positions.get(item.fromTurnId), last = positions.get(item.toTurnId);
+        return typeof first === 'number' && typeof last === 'number' && (index < first || index > last);
+      });
+    }
     this.state = JSON.stringify(records);
     return JSON.stringify(feedback);
   }
@@ -255,11 +280,14 @@ export class Project extends Actor {
     // must still be in this chat, in order.
     const ids = (task.turns ?? []).map((turn: any) => turn.id);
     const first = ids.indexOf(summary.fromTurnId), last = ids.indexOf(summary.toTurnId);
-    if (first < 0 || last < first) throw Error('This chat changed before the summary finished.');
+    const stamp = summarySourceEdits(task.turns ?? [], first, last);
+    if (first < 0 || last < first || (summary.sourceEdits ?? '[]') !== stamp)
+      throw Error('This chat changed before the summary finished.');
     const summaries = Array.isArray(task.summaries) ? task.summaries : [];
-    const same = summaries.find((item: any) => item.fromTurnId === summary.fromTurnId && item.toTurnId === summary.toTurnId);
+    const isRange = (item: any) => item.fromTurnId === summary.fromTurnId && item.toTurnId === summary.toTurnId;
+    const same = summaries.find((item: any) => isRange(item) && (item.sourceEdits ?? '[]') === stamp);
     if (same) return JSON.stringify(same);
-    task.summaries = [...summaries, summary].sort((a: any, b: any) => a.from - b.from).slice(-MAX_SUMMARIES);
+    task.summaries = [...summaries.filter((item: any) => !isRange(item)), summary].sort((a: any, b: any) => a.from - b.from).slice(-MAX_SUMMARIES);
     this.state = JSON.stringify(records);
     return JSON.stringify(summary);
   }
