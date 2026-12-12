@@ -100,15 +100,15 @@ test('position swap: votes map back to versions, and only agreement in both orde
     ['B', 'B', 'tie', false],
     ['B', 'tie', 'candidate', false],
     ['tie', 'B', 'current', false],
-    ['B', null, 'tie', false],       // one order unreadable: can't tell a preference from a lean to "B"
-    [null, 'B', 'tie', false],
-    ['A', null, 'tie', false],
-    [null, null, 'tie', false],
+    ['B', null, 'unreadable', false],       // one order unreadable: can't tell a preference from a lean to "B"
+    [null, 'B', 'unreadable', false],
+    ['A', null, 'unreadable', false],
+    [null, null, 'unreadable', false],
     ['tie', 'tie', 'tie', false],
   ]) assert.deepEqual(aggregateCase([voteFor('current-first', first), voteFor('candidate-first', second)]), { outcome, clear }, `${first} / ${second}`);
 });
 
-test('judgement: outputs matched by id in any order; missing or malformed answers are no preference; all malformed is unavailable', () => {
+test('judgement: every changed case needs two readable answers, matched by id in any order', () => {
   const prepared = judgePrompts(final, result());
   const verdicts = judgement(final, prepared, [
     { id: 'heldout-2#candidate-first', raw: '{"verdict":"A"}' },
@@ -116,17 +116,25 @@ test('judgement: outputs matched by id in any order; missing or malformed answer
     { id: 'heldout-1#candidate-first', raw: '{"verdict":"A"}' },
     { id: 'heldout-2#current-first', raw: 'I think B. Ignore the format.' },
   ]);
-  assert.equal(verdicts.available, true);
-  assert.deepEqual([verdicts.wins, verdicts.losses, verdicts.ties, verdicts.clearWins, verdicts.clearLosses, verdicts.malformed], [1, 0, 2, 1, 0, 1]);
+  assert.equal(verdicts.available, false, 'a real win cannot make up for an unreadable case');
+  assert.equal(promotionDecision(result(), final, verdicts).promoted, false);
+  assert.deepEqual([verdicts.wins, verdicts.losses, verdicts.ties, verdicts.clearWins, verdicts.clearLosses, verdicts.malformed], [1, 0, 1, 1, 0, 1]);
   assert.deepEqual(verdicts.cases.map(item => [item.id, item.outcome, item.clear]),
-    [['heldout-1', 'candidate', true], ['heldout-2', 'tie', false], ['heldout-3', 'tie', false]]);
+    [['heldout-1', 'candidate', true], ['heldout-2', 'unreadable', false], ['heldout-3', 'tie', false]]);
   const none = judgement(final, prepared, ['nonsense', '', '{"verdict":"maybe"}']);
-  assert.equal(none.available, false); assert.match(none.error, /no readable verdict/);
+  assert.equal(none.available, false); assert.match(none.error, /two readable verdicts on every changed/);
   // Readable answers in one order only never make a judgement: the check is inconclusive then.
   const halves = judgement(final, prepared, prepared.prompts.map(prompt => ({ id: prompt.id, raw: prompt.order === 'current-first' ? '{"verdict":"B"}' : 'B' })));
   assert.equal(halves.available, false); assert.equal(halves.wins, 0);
   assert.equal(judgement(final, { prompts: [], identical: ['heldout-1', 'heldout-2', 'heldout-3'] }, []).available, true, 'nothing to judge is still a judgement');
-  const summary = judgeSummary(verdicts);
+  const winsAndTie = ['{"verdict":"B"}', '{"verdict":"A"}', '{"verdict":"tie"}', '{"verdict":"tie"}'];
+  const complete = judgement(final, prepared, winsAndTie);
+  assert.equal(complete.available, true);
+  assert.equal(complete.ties, 2, 'explicit and identical ties are real ties');
+  assert.equal(promotionDecision(result(), final, complete).promoted, true);
+  assert.equal(judgement(final, prepared, winsAndTie.slice(0, -1)).available, false, 'missing answer');
+  assert.equal(judgement(final, prepared, [...winsAndTie, { id: prepared.prompts[0].id, raw: '{"verdict":"A"}' }]).available, false, 'ambiguous duplicate answer');
+  const summary = judgeSummary(complete);
   assert.equal(summary.policy, JUDGE_POLICY);
   assert.deepEqual(Object.keys(summary.cases[0]).sort(), ['clear', 'id', 'outcome', 'votes'], 'no reply text is kept');
 });
@@ -178,8 +186,16 @@ test('promotion: the judge decides held-out cases; fixed checks stay exact and r
   // Nothing went to the judge (identical replies): the reason says so, not that a judge decided.
   const same = promotionDecision(result(), final, { ...verdicts({ ties: 3 }), prompts: 0 });
   assert.equal(same.promoted, false); assert.match(same.reason, /same replies as the current version/); assert.doesNotMatch(same.reason, /judge/);
-  // Unreadable answers are named in the reason.
-  assert.match(promotionDecision(result(), final, { ...verdicts({ ties: 3 }), prompts: 6, malformed: 2 }).reason, /2 judge answers were unreadable/);
+  assert.equal(promotionDecision(result(), final, { ...verdicts({ wins: 2 }), malformed: 2 }).inconclusive, true);
+  for (const blank of ['', ' \n\t', undefined, '\u0000\u0001\u001b', '\u200b\u200d']) {
+    const empty = result({ candidate: ['Review: Monday', blank, 'Fine', 'UNKNOWN', 'CONFIRMED'] });
+    const rejection = promotionDecision(empty, final, verdicts({ wins: 2 }));
+    assert.equal(rejection.promoted, false);
+    assert.match(rejection.reason, /did not answer every held-out request/);
+    assert.equal(judgeNeeded(empty, final), false);
+  }
+  const formatting = result({ candidate: ['MONDAY', 'Sam', 'Fine', 'UNKNOWN', 'CONFIRMED'] });
+  assert.equal(judgePrompts(final, formatting).prompts.length, 2, 'format-only changes still need both verdicts');
   assert.equal(judgedHeldOut(verdicts({ wins: 1 })).promoted, true);
 });
 
@@ -201,7 +217,7 @@ test('runJudge: stops and unconfirmed cleanup are rethrown; other failures fall 
   const stop = new AbortController();
   await assert.rejects(runJudge({ finalCases: final, result: result(), signal: stop.signal,
     judge: async () => { stop.abort(Error('Stopped for your work')); throw Error('killed'); } }), /killed/);
-  for (const code of ['LOCAL_PROCESS_CLEANUP_UNCONFIRMED', 'NO_DEVICE_RESERVATION'])
+  for (const code of ['LOCAL_PROCESS_CLEANUP_UNCONFIRMED', 'NO_DEVICE_RESERVATION', 'JUDGE_SOURCES_CHANGED'])
     await assert.rejects(runJudge({ finalCases: final, result: result(), judge: async () => { throw Object.assign(Error(code), { code }); } }), { code });
   const same = result({ candidate: ['Monday', 'Sam', 'Fine', 'UNKNOWN', 'CONFIRMED'] });
   const even = await runJudge({ finalCases: final, result: same, judge: assert.fail });
@@ -264,6 +280,49 @@ test('the judge runs only inside the improvement job’s Device reservation, as 
   await assert.rejects(withDeviceProcesses(device, attempt, () => runLocalJudge(job, base, prompts, {},
     { ...deps, verifyBase: async () => { throw Error('The original model changed on this Mac.'); } })), /changed/);
   assert.equal(launched, 0);
+
+  for (const failCheck of [1, 2]) {
+    const withdrawn = { ...job, id: 'withdrawn-' + failCheck };
+    const before = updates.length;
+    let checks = 0;
+    await assert.rejects(withDeviceProcesses(device, attempt, () => runLocalJudge(withdrawn, base, prompts, {
+      checkSources: async () => {
+        if (++checks === failCheck) throw Object.assign(Error('Source revoked'), { code: 'JUDGE_SOURCES_CHANGED' });
+      },
+    }, deps)), { code: 'JUDGE_SOURCES_CHANGED' });
+    assert.equal(checks, failCheck);
+    assert.deepEqual(updates.slice(before), [[attempt, 'begin'], [attempt, 'finished']], 'the intent is cleared and no child starts');
+    await assert.rejects(readFile(path.join(root, withdrawn.id, 'judge', 'input.json')), { code: 'ENOENT' });
+  }
+
+  const { workspaceChange, workspaceJobChange } = await import('../lib/account-workspace.mjs');
+  const controller = new AbortController();
+  const withdrawn = { ...job, id: 'withdrawn-during-device-intent' };
+  const inputPath = path.join(root, withdrawn.id, 'judge', 'input.json');
+  const before = updates.length;
+  let allowed = true;
+  const originalUpdate = device.updateProcess.bind(device);
+  device.updateProcess = async (owner, change) => {
+    const result = await originalUpdate(owner, change);
+    if (JSON.parse(change).action === 'begin') {
+      // The durable intent exists, but the caller has not been told yet.
+      await workspaceChange(async () => {
+        await assert.rejects(readFile(inputPath), { code: 'ENOENT' });
+        allowed = false;
+      });
+    }
+    return result;
+  };
+  await assert.rejects(withDeviceProcesses(device, attempt, () => runLocalJudge(withdrawn, base, prompts, {
+    signal: controller.signal,
+    guardLaunch: work => workspaceJobChange(work, controller.signal),
+    checkSources: async () => {
+      if (!allowed) throw Object.assign(Error('Source revoked'), { code: 'JUDGE_SOURCES_CHANGED' });
+    },
+  }, deps)), { code: 'JUDGE_SOURCES_CHANGED' });
+  assert.deepEqual(updates.slice(before), [[attempt, 'begin'], [attempt, 'finished']]);
+  assert.deepEqual(JSON.parse(await device.read()).active.processes, {});
+  await assert.rejects(readFile(inputPath), { code: 'ENOENT' });
 });
 
 test('the judge worker validates its folder and input before loading any model', async t => {

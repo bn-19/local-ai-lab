@@ -158,8 +158,9 @@ test('chat notice: once per version, What changed shows the measured checks, Go 
   assert.match(body.textContent, /v3 got 7 of 9 right; v2 got 5/);
   assert.match(body.textContent, /Replies it learned from: 2 edited by you and 5 marked Good\./, 'only the recorded sources');
   const judgedNotice = improvementNotice(api, { ...model, improvement: { notice: { number: 5, previousNumber: 4, right: 7, previousRight: 5, total: 9, at: NOW,
-    method: 'judge', judge: { wins: 3, losses: 1, ties: 1, judged: 5 } } } }, { storage });
+    sources: { edited: 2, good: 5 }, method: 'judge', judge: { wins: 3, losses: 1, ties: 1, judged: 5 } } } }, { storage });
   assert.match(judgedNotice.textContent, /On 5 replies it never trained on, a local judge on this Mac preferred v5 for 3 and v4 for 1\. It passed every fixed check\./);
+  assert.match(judgedNotice.textContent, /Replies it learned from: 2 edited by you and 5 marked Good\./);
   button(notice, 'Model page').click();
   assert.equal(opened, MODEL);
   button(notice, 'Go back to v2').click();

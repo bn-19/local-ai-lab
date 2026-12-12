@@ -4,8 +4,8 @@ Invoked only by the improvement job while it holds its Device reservation
 (lib/improvement-runtime.mjs runLocalJudge). Loads the original MLX base model
 without any adapter, generates a short answer for each prompt at temperature
 0, and writes the raw text to output.json. It runs no model-written code: the
-answers are parsed strictly in Node, and anything malformed counts as no
-preference.
+answers are parsed strictly in Node. Missing or malformed verdicts make the
+comparison inconclusive.
 """
 import json
 import pathlib

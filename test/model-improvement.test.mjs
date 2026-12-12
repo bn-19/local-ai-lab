@@ -20,7 +20,9 @@ import { powerSource, reclaimableMemoryGB } from '../lib/health.mjs';
 import { deriveModels } from '../lib/model-records.mjs';
 import { recordArtifacts, releaseStorage, storageReferenceUpdates } from '../lib/personal-storage.mjs';
 import { memoryKey } from '../lib/chat-settings.mjs';
-import { modelIdsForChat, improvementLock } from '../lib/improvement-runtime.mjs';
+import { modelIdsForChat, improvementLock, runLocalJudge } from '../lib/improvement-runtime.mjs';
+import { withDeviceProcesses } from '../lib/device-processes.mjs';
+import { workspaceChange, workspaceJobChange } from '../lib/account-workspace.mjs';
 import { reportSlotJob } from '../lib/jobs.mjs';
 import { learnedFromText } from '../web/src/improvement.js';
 import { editHint } from '../web/src/conversation.js';
@@ -255,7 +257,11 @@ test('split keeps held-out examples apart from training and always adds the fixe
 test('evaluation gate: changed weights and every fixed check first; word overlap alone never promotes', () => {
   const final = [{ id: 'heldout-1', critical: false }, { id: 'heldout-2', critical: false },
     { id: 'heldout-3', critical: false }, { id: 'fixed-isolation', critical: true }];
-  const run = (before, after, weights = 10) => promotionDecision({ baseline: cases(final, before), adapted: { ...cases(final, after), nonzeroLoRABParameters: weights } }, final);
+  const run = (before, after, weights = 10) => {
+    const original = cases(final, before), changed = cases(final, after);
+    changed.cases.forEach(item => { item.raw = 'A synthetic candidate reply'; });
+    return promotionDecision({ baseline: original, adapted: { ...changed, nonzeroLoRABParameters: weights } }, final);
+  };
   // An overlap gain with nothing lost used to promote: without a judge verdict it is inconclusive.
   const gain = run([1, 0, 0, 1], [1, 1, 0, 1]);
   assert.equal(gain.promoted, false); assert.equal(gain.inconclusive, true);
@@ -540,13 +546,14 @@ test('a run with a local judge: verdicts decide held-out replies, are kept in th
   assert.deepEqual(record.notice.judge, { wins: held, losses: 0, ties: 0, judged: held });
   const status = improvementStatus({ records: saved, model, machine: idleMachine, now: clock });
   assert.equal(status.label, `Up to date · v2 (judged better than v1 on ${held} of ${held} held-out replies)`);
-  // A judge that cannot run, or whose answers are all unreadable: the check
-  // is inconclusive and v2 stays, although word overlap improved. The run
+  // A process failure or any unreadable verdict keeps v2, although word
+  // overlap improved. The run
   // folder is released like any other run that was not kept.
   const inconclusive = 'The local judge couldn’t decide which replies were better, so the current version was kept.';
   for (const [name, judge] of [
     ['judge-failed', () => { throw Error('Local process exceeded time limit'); }],
     ['judge-unreadable', prompts => prompts.map(prompt => ({ id: prompt.id, raw: 'Reply B is better.' }))],
+    ['judge-incomplete', async prompts => (await prefersCandidate(prompts)).slice(0, -1)],
   ]) {
     clock += MIN_INTERVAL_MS;
     const kept = await runModelImprovement({ id: name, payload: { modelRecordId: model.id } }, signal, progress, deps(judge));
@@ -656,7 +663,7 @@ test('a chat deleted after the last check but before promote: the actor refuses 
   await assert.rejects(db.change(model.id, { action: 'promote', startVersion: 1, version: { number: 2, jobId: 'y' }, attempt: { at: NOW, jobId: 'y', outcome: 'promoted' } }), /Invalid improvement sources/);
 });
 
-test('account memory turned off while a run trains: the policy is read again and the run is discarded', async () => {
+test('account memory turned off while a run trains: neither the judge nor binding run, and the attempt is discarded', async () => {
   const personal = chat(12, { personalChat: true });
   const { records, model } = world({ good: 0, extraChats: [personal] });
   const db = await store(records);
@@ -665,10 +672,11 @@ test('account memory turned off while a run trains: the policy is read again and
     read: db.read, change: db.change, model: () => model, now: () => NOW, runArtifact: async jobId => 'adapter:' + jobId,
     policy, currentPolicy: async () => policy,
     bind: async () => { throw Error('never bound'); },
-    train: async (job, signal, progress, { data }) => {
+    judge: () => assert.fail('the judge must not receive revoked source text'),
+    train: withReplies(async (job, signal, progress, { data }) => {
       policy = { personal: true, allowed: false };
       return { baseline: cases(data.final, data.final.map(item => item.critical)), adapted: { ...cases(data.final, data.final.map(() => true)), nonzeroLoRABParameters: 4 } };
-    } });
+    }) });
   assert.equal(answer.promoted, false);
   const record = (await db.read())[recordKey(model.id)];
   assert.equal(record.current, 1);
@@ -676,6 +684,136 @@ test('account memory turned off while a run trains: the policy is read again and
   // The companion wires the live account policy into each run.
   const runtime = await readFile(new URL('../lib/improvement-runtime.mjs', import.meta.url), 'utf8');
   assert.match(runtime, /currentPolicy: memoryPolicy/);
+});
+
+test('scheduled consent or a source changing at the judge boundaries discards the attempt', async () => {
+  for (const cause of ['scheduled opt-out', 'source feedback removed', 'policy revoked after the judge']) {
+    const { records, model, main } = world({ good: 12 });
+    const db = await store(records);
+    let policy = { personal: true, allowed: true, revision: 1 }, judged = false;
+    const job = { id: 'guarded', payload: { modelRecordId: model.id, trigger: 'scheduled', scheduleConsent: records.improvementSettings.scheduleConsent } };
+    const answer = await runModelImprovement(job, new AbortController().signal, async () => {}, {
+      read: db.read, change: db.change, model: () => model, currentPolicy: async () => policy, policy,
+      train: withReplies(async (_job, _signal, _progress, { data }) => {
+        if (cause === 'scheduled opt-out') await db.put('improvementSettings', { paused: true });
+        return { baseline: cases(data.final, data.final.map(item => item.critical)), adapted: { ...cases(data.final, data.final.map(() => true)), nonzeroLoRABParameters: 4 } };
+      }),
+      judge: async (prompts, { checkSources }) => {
+        judged = true;
+        if (cause === 'source feedback removed')
+          await db.put('task:' + main.id, { ...main, turns: main.turns.map(turn => ({ ...turn, feedback: undefined })) });
+        await checkSources();
+        if (cause === 'policy revoked after the judge') policy = { ...policy, allowed: false, revision: 2 };
+        return prefersCandidate(prompts);
+      },
+      bind: () => assert.fail(cause + ': should never bind'),
+    });
+    assert.equal(judged, cause !== 'scheduled opt-out', cause);
+    assert.equal(answer.promoted, false, cause);
+    assert.equal((await db.read())[recordKey(model.id)].attempts.at(-1).outcome, 'discarded', cause);
+  }
+});
+
+test('mixed edit and Good feedback through a reserved judge launch', async t => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'mixed-improvement-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const { Device } = await actors();
+  for (const outcome of ['complete', 'partial', 'invalid', 'edits withdrawn', 'edits renewed']) {
+    await t.test(outcome, async () => {
+      const correction = chat(2), repeat = chat(1), privateChat = chat(1, { useModelMemory: false }), restored = chat(1);
+      correction.turns[0].request = 'Write the agenda';
+      correction.turns[0].feedback.rating = 'needs-work';
+      correction.turns[1].request = 'Keep it short';
+      correction.turns[1].feedback.edited = { text: 'Agenda: dates and owners.', at: 2005, consent: EDIT_CONSENT };
+      repeat.turns[0].request = ' KEEP it ＳＨＯＲＴ ';
+      privateChat.turns[0].feedback.edited = { text: 'Private rewrite', at: 2005, consent: EDIT_CONSENT };
+      restored.turns[0].feedback.edited = { text: 'Restored rewrite without consent', at: 2005 };
+      const { records, model } = world({ good: 9, extraChats: [correction, repeat, privateChat, restored] });
+      enableEdits(records);
+      const db = await store(records);
+      const device = new Device();
+      device.alarm = { set: async () => {} };
+      const job = { id: id(), accountId: 'fixture', taskId: null, kind: 'model-improve', status: 'queued', createdAt: 1, notBefore: 0,
+        payload: { modelRecordId: model.id, trigger: 'scheduled', scheduleConsent: records.improvementSettings.scheduleConsent } };
+      await device.enqueue(JSON.stringify(job));
+      const attempt = id();
+      assert.equal(JSON.parse(await device.reserve('executor', attempt)).id, job.id);
+      const inputPath = path.join(root, job.id, 'judge', 'input.json');
+      const revoke = outcome.startsWith('edits ');
+      const actions = [];
+      const update = device.updateProcess.bind(device);
+      device.updateProcess = async (owner, change) => {
+        const { action } = JSON.parse(change);
+        const saved = await update(owner, change);
+        actions.push(action);
+        if (action === 'begin' && revoke) {
+          await workspaceChange(async () => {
+            await assert.rejects(readFile(inputPath), { code: 'ENOENT' });
+            const disabled = checkedSettings({ includeEdits: false }, settingsOf(await db.read()));
+            await db.put('improvementSettings', outcome === 'edits renewed' ? checkedSettings({ includeEdits: true }, disabled) : disabled);
+          });
+        }
+        return saved;
+      };
+      const worker = `
+const { readFileSync, writeFileSync } = require('node:fs');
+const path = require('node:path');
+const [run, outcome] = process.argv.slice(1);
+const input = JSON.parse(readFileSync(path.join(run, 'input.json'), 'utf8'));
+const outputs = input.prompts.map(({ id }) => ({ id, raw: JSON.stringify({ verdict: id.endsWith('#current-first') ? 'B' : 'A' }) }));
+if (outcome === 'partial') outputs.pop();
+if (outcome === 'invalid') outputs.at(-1).raw = 'No verdict';
+writeFileSync(path.join(run, 'output.json'), JSON.stringify({ loadedModelPath: input.model, adapter: null, outputs }));
+`;
+      const signal = new AbortController().signal;
+      let heldIds;
+      const answer = await withDeviceProcesses(device, attempt, () => runModelImprovement(job, signal, async () => {}, {
+        read: db.read, change: db.change, model: () => model, now: () => NOW,
+        train: withReplies(async (_job, _signal, _progress, { data }) => {
+          const linked = collectExamples(records, model.chatIds)
+            .filter(item => [correction.id, repeat.id].includes(item.chatId));
+          assert.deepEqual(linked.map(item => item.source).sort(), ['corrected', 'edited', 'good']);
+          const splits = [data.train, data.valid, data.final];
+          assert.deepEqual(splits.map(items => items.filter(item => linked.some(example => item.id.endsWith(example.id))).length)
+            .filter(Boolean), [3], 'edit, correction and repeated Good request are in one partition');
+          const corpus = splits.flat().map(item => item.expected.text);
+          assert.equal(corpus.filter(text => text === 'Agenda: dates and owners.').length, 2, 'edit replaces the model text and supplies the correction');
+          assert.equal(corpus.some(text => /Private rewrite|Restored rewrite/.test(text)), false);
+          heldIds = data.final.filter(item => !item.critical).map(item => item.id);
+          return { baseline: cases(data.final, data.final.map(item => item.critical)),
+            adapted: { ...cases(data.final, data.final.map(() => true)), nonzeroLoRABParameters: 4 } };
+        }),
+        judge: (prompts, { base, signal, progress, checkSources }) => {
+          assert.deepEqual(prompts.map(item => item.id), heldIds.flatMap(id => [id + '#current-first', id + '#candidate-first']));
+          return runLocalJudge(job, base, prompts, { signal, progress, checkSources, guardLaunch: work => workspaceJobChange(work, signal) }, {
+            root, verifyBase: async () => {},
+            command: async run => ({ command: process.execPath, args: ['-e', worker, run, outcome] }),
+          });
+        },
+        bind: async () => {
+          assert.equal(outcome, 'complete', 'only complete evidence may bind weights');
+          return { base, adapter: { path: '/x/judged/mixed' } };
+        },
+      }));
+      const record = (await db.read())[recordKey(model.id)];
+      assert.equal(answer.promoted, outcome === 'complete');
+      assert.equal(record.current, outcome === 'complete' ? 2 : 1);
+      assert.deepEqual(JSON.parse(await device.read()).active.processes, {});
+      if (outcome === 'complete') {
+        assert.equal(record.notice.method, 'judge');
+        assert.equal(record.notice.judge.wins, heldIds.length);
+        assert.deepEqual(record.notice.sources, { edited: 1, good: 11, corrected: 1, pinned: 0 });
+        assert.deepEqual(record.versions[0].sources, record.notice.sources);
+      } else if (revoke) {
+        assert.equal(record.attempts.at(-1).outcome, 'discarded');
+        assert.deepEqual(actions, ['begin', 'finished']);
+        await assert.rejects(readFile(inputPath), { code: 'ENOENT' });
+      } else {
+        assert.equal(record.attempts.at(-1).inconclusive, true);
+        assert.equal(record.attempts.at(-1).outcome, 'kept-current');
+      }
+    });
+  }
 });
 
 test('a stop that lands after bind, right before promote, keeps the current version', async () => {
@@ -845,6 +983,23 @@ test('held-out examples are split by source turn, and use a tolerant match; fixe
     assert.equal(item.match, 'similar');
   }
   for (const check of split.final.filter(item => item.critical)) assert.equal(check.match, undefined);
+});
+
+test('request and correction groups are disjoint across train, validation and two independent holdouts', () => {
+  const data = Array.from({ length: 12 }, (_, index) => ({ id: 'x' + index, chatId: 'chat' + index, turnId: 'turn' + index,
+    request: index < 3 ? ['Ａsk again', 'ask  again ', 'Ask again'][index] : 'Request ' + index, response: 'Answer ' + index, source: 'good' }));
+  data.push({ ...data[3], id: 'linked', request: data[0].request, source: 'corrected' });
+  const split = splitExamples(data);
+  assert.ok(split.heldOutGroups >= 2);
+  const byId = new Map([...split.train, ...split.valid, ...split.final].filter(item => !item.critical)
+    .map(item => item.id.split('-').reverse()));
+  assert.equal(new Set(['x0', 'x1', 'x2', 'x3', 'linked'].map(id => byId.get(id))).size, 1, 'same prompt and correction-linked source stay together');
+  assert.ok(split.train.length && split.valid.length);
+  assert.ok(split.final.filter(case_ => !case_.critical).length >= 2);
+  const { records, model, main } = world({ good: 12 });
+  records['task:' + main.id] = { ...main, turns: main.turns.map(turn => ({ ...turn, request: 'Same request' })) };
+  assert.equal(improvementGate({ records, model, device: emptyDevice, machine: idleMachine, now: NOW }).code, 'distinct-examples');
+  assert.equal(splitExamples(collectExamples(records, model.chatIds)).heldOutGroups, 0);
 });
 
 test('the tolerant scorer: normalised text and token overlap pass, an unrelated reply and a near-miss fixed check fail', () => {
