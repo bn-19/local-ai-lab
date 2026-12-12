@@ -103,10 +103,19 @@ const ARCHIVE_DIGEST_CHARS = 12000;
 const ARCHIVE_SOURCES = ['edited', 'good', 'corrected', 'pinned'];
 // The same string as lib/memory-archive.mjs chatSignature: a chat that changed
 // since it was read is never compacted from that reading.
-function chatSignature(task: any): string {
-  const list = (value: any) => Array.isArray(value) ? value : [];
-  return JSON.stringify([list(task?.turns).map((turn: any) => [turn?.id ?? null, turn?.replyRevision ?? 0, turn?.feedback?.rating ?? null,
-    turn?.feedback?.edited?.at ?? null, turn?.privateTurn === true]), list(task?.pins).length, list(task?.summaries).length]);
+function chatSignature(task: any, records: any): string {
+  const relevant = Object.entries(records).filter(([key]) => key.startsWith('model:') || key.startsWith('modelMemory:'));
+  return JSON.stringify([task, records.memory?.settings, records.improvementSettings, relevant]);
+}
+function removeConversation(records: any, id: string) {
+  if (records['task:' + id]?.kind !== 'conversation') throw Error('Conversation not found');
+  for (const [key, record] of Object.entries<any>(records)) {
+    if (!key.startsWith('job:') || record.taskId !== id) continue;
+    if (['queued', 'running'].includes(record.status)) throw Error('Wait for this conversation’s job to finish.');
+    delete records[key];
+  }
+  delete records['task:' + id];
+  records['forgottenChat:' + id] = true;
 }
 function archivedExampleOf(value: any, chatId: string): any {
   if (!value || typeof value !== 'object' || typeof value.id !== 'string' || !/^[0-9a-f]{32}$/.test(value.id)) return null;
@@ -114,7 +123,9 @@ function archivedExampleOf(value: any, chatId: string): any {
   if (typeof value.request !== 'string' || !value.request.trim() || value.request.length > ARCHIVE_REQUEST_CHARS) return null;
   if (typeof value.response !== 'string' || !value.response.trim() || value.response.length > ARCHIVE_RESPONSE_CHARS) return null;
   return { id: value.id, request: value.request, response: value.response, source: value.source, chatId,
-    turnId: typeof value.turnId === 'string' ? value.turnId : null, at: Number.isFinite(value.at) ? value.at : 0, scoped: value.scoped === true,
+    turnId: typeof value.turnId === 'string' ? value.turnId : null, at: Number.isFinite(value.at) ? value.at : 0,
+    ...(value.scopeVerified === true ? { scopeVerified: true } : {}),
+    ...(value.editDerived === true || value.source === 'edited' ? { editDerived: true } : {}),
     ...(typeof value.consent === 'string' ? { consent: value.consent } : {}) };
 }
 function archivedChatOf(value: any): any {
@@ -409,6 +420,7 @@ export class Project extends Actor {
     } else if (change.action === 'clear') {
       memory.items = [];
       memory.recentlyForgotten = [];
+      if (records.memoryArchive) records.memoryArchive = { ...records.memoryArchive, chats: [], examples: [] };
       result = { deleted: true };
     } else if (change.action === 'settings') {
       const previousConsent = memory.settings?.learnAcrossModels === true ? memory.settings.learnAcrossModelsConsent : null;
@@ -440,8 +452,8 @@ export class Project extends Actor {
   }
   // Compacted older chats (memory layer 2, lib/memory-archive.mjs): one
   // record per account, one assignment per change. archive-chat keeps a
-  // chat's good exchanges and summary only if the chat is unchanged since it
-  // was read; the chat itself is then deleted through forgetConversation.
+  // chat's eligible exchanges and digest, and deletes the unchanged chat
+  // in the same persisted Project update.
   async archiveChange(input: string): Promise<string> {
     const records = JSON.parse(this.state), change = JSON.parse(input);
     const saved = records.memoryArchive && typeof records.memoryArchive === 'object' ? records.memoryArchive : {};
@@ -453,12 +465,22 @@ export class Project extends Actor {
       const task = records['task:' + chat.chatId];
       if (task?.kind !== 'conversation' || records['forgottenChat:' + chat.chatId]) return JSON.stringify({ archived: false, reason: 'gone' });
       if (task.useModelMemory === false || task.personalProfile) return JSON.stringify({ archived: false, reason: 'private' });
-      if (chatSignature(task) !== change.signature) return JSON.stringify({ archived: false, reason: 'changed' });
+      const protection = JSON.stringify(Object.entries<any>(records).filter(([key]) => key.startsWith('task:')).map(([key, item]) =>
+        [key, item.modelId, item.formerModel?.id, item.createdAt, item.turns?.map((turn: any) => turn.at)]));
+      if (records.accountDeletion || protection !== change.protection ||
+          chat.schemaVersion !== 3 || !records.memory?.settings?.compactOlderChats ||
+          !uuidPattern.test(String(records.memory.settings.compactConsent)) ||
+          !Number.isFinite(change.cutoff) || !Number.isFinite(task.createdAt) ||
+          Math.max(task.createdAt, ...((task.turns ?? []).map((turn: any) => Number(turn.at) || 0))) >= change.cutoff ||
+          records[chat.memoryScope]?.enabled === false || task.attachmentHistory ||
+          task.turns?.some((turn: any) => turn.attachment) || !['general', 'email'].includes(task.recipeKind) ||
+          chatSignature(task, records) !== change.signature) return JSON.stringify({ archived: false, reason: 'changed' });
       if (Object.entries<any>(records).some(([key, job]) => key.startsWith('job:') && job?.taskId === chat.chatId && ['queued', 'running'].includes(job.status)))
         return JSON.stringify({ archived: false, reason: 'busy' });
       const input = Array.isArray(change.examples) ? change.examples : [];
       const examples = input.map((example: any) => archivedExampleOf(example, chat.chatId));
       if (examples.some((example: any) => !example)) throw Error('Invalid kept exchange.');
+      archive.examples = archive.examples.filter((example: any) => example.chatId !== chat.chatId);
       const ids = new Set(archive.examples.map((example: any) => example?.id));
       const added = examples.filter((example: any) => !ids.has(example.id));
       const others = archive.chats.filter((item: any) => item?.chatId !== chat.chatId);
@@ -467,7 +489,12 @@ export class Project extends Actor {
         return JSON.stringify({ archived: false, reason: 'full' });
       archive.chats = [...others, chat];
       archive.examples = [...archive.examples, ...added];
+      removeConversation(records, chat.chatId);
+      archive.cleanupChatIds = [...new Set([...(archive.cleanupChatIds ?? []), chat.chatId])];
       result = { archived: true, examples: added.length };
+    } else if (change.action === 'cleaned-chat') {
+      archive.cleanupChatIds = (archive.cleanupChatIds ?? []).filter((id: string) => id !== change.chatId);
+      result = { cleaned: true };
     } else if (change.action === 'delete-example') {
       archive.examples = archive.examples.filter((example: any) => example?.id !== change.id);
       result = { deleted: true };
@@ -476,10 +503,6 @@ export class Project extends Actor {
       // when a chat is deleted by hand, so nothing of it stays behind.
       archive.chats = archive.chats.filter((chat: any) => chat?.chatId !== change.chatId);
       archive.examples = archive.examples.filter((example: any) => example?.chatId !== change.chatId);
-      result = { deleted: true };
-    } else if (change.action === 'clear') {
-      archive.chats = [];
-      archive.examples = [];
       result = { deleted: true };
     } else if (change.action === 'pass') {
       if (!Number.isFinite(change.at)) throw Error('Invalid pass time.');
@@ -510,6 +533,16 @@ export class Project extends Actor {
     let result: any = null;
     const versionAllowed = (version: any) => !version?.crossModelConsent ||
       (records.memory?.settings?.learnAcrossModels === true && records.memory.settings.learnAcrossModelsConsent === version.crossModelConsent);
+    const archiveSourcesValid = () => !list(change.sourceChatIds).includes('memory-archive') ||
+      (Array.isArray(change.archiveSources) && change.archiveSources.length > 0 && change.archiveSources.every((source: any) => {
+        const example = list(records.memoryArchive?.examples).find((entry: any) => entry.id === source.id && entry.chatId === source.chatId);
+        const chat = list(records.memoryArchive?.chats).find((entry: any) => entry.chatId === source.chatId);
+        return example && chat?.schemaVersion === 3 && !chat.imported && records['forgottenChat:' + source.chatId] &&
+          records[chat.memoryScope]?.enabled !== false &&
+          (!(example.editDerived || example.source === 'edited') ||
+           (source.editConsent && source.editConsent === example.consent && records.improvementSettings?.paused === false &&
+            uuidPattern.test(records.improvementSettings?.scheduleConsent ?? '') && records.improvementSettings.editConsent === source.editConsent));
+      }));
     if (['promote', 'preferences-add'].includes(change.action) && change.memoryGuard &&
         (records.accountDeletion || !matchesMemorySources(records, change.memoryGuard))) return JSON.stringify({ conflict: 'sources' });
     if (change.action === 'attempt') {
@@ -529,7 +562,7 @@ export class Project extends Actor {
       // The chats the candidate learned from: a chat deleted (or gone) since
       // the run's last check means the candidate is never kept.
       if (!Array.isArray(change.sourceChatIds) || !change.sourceChatIds.length || change.sourceChatIds.length > 1000) throw Error('Invalid improvement sources.');
-      if (change.sourceChatIds.some((chatId: any) => typeof chatId !== 'string' || !chatId || (chatId === 'memory-archive' ? !records.memoryArchive?.examples?.length : (records['forgottenChat:' + chatId] || records['task:' + chatId]?.kind !== 'conversation'))))
+      if (!archiveSourcesValid() || change.sourceChatIds.some((chatId: any) => typeof chatId !== 'string' || !chatId || (chatId === 'memory-archive' ? !records.memoryArchive?.examples?.length : (records['forgottenChat:' + chatId] || records['task:' + chatId]?.kind !== 'conversation'))))
         return JSON.stringify({ conflict: 'sources', record: { ...record, release: { items, done } } });
       if (record.current !== change.startVersion) return JSON.stringify({ conflict: true, record: { ...record, release: { items, done } } });
       if (record.versions.some((item: any) => item?.number === version.number || (item?.jobId && item.jobId === version.jobId)))
@@ -594,7 +627,7 @@ export class Project extends Actor {
             !Number.isInteger(version.exampleCount) || version.exampleCount < 1 || !Number.isFinite(version.createdAt))
           throw Error('Invalid learned preferences.');
         if (!Array.isArray(change.sourceChatIds) || !change.sourceChatIds.length || change.sourceChatIds.length > 1000) throw Error('Invalid improvement sources.');
-        if (change.sourceChatIds.some((chatId: any) => typeof chatId !== 'string' || !chatId || (chatId === 'memory-archive' ? !records.memoryArchive?.examples?.length : (records['forgottenChat:' + chatId] || records['task:' + chatId]?.kind !== 'conversation'))))
+        if (!archiveSourcesValid() || change.sourceChatIds.some((chatId: any) => typeof chatId !== 'string' || !chatId || (chatId === 'memory-archive' ? !records.memoryArchive?.examples?.length : (records['forgottenChat:' + chatId] || records['task:' + chatId]?.kind !== 'conversation'))))
           return JSON.stringify({ conflict: 'sources', record: { ...record, release: { items, done } } });
         if (preferences.versions.some((item: any) => item?.jobId && item.jobId === version.jobId)) return unchanged();
         if (version.crossModelConsent && (records.memory?.settings?.learnAcrossModels !== true ||
@@ -635,14 +668,12 @@ export class Project extends Actor {
   }
   async forgetConversation(id: string): Promise<string> {
     const records = JSON.parse(this.state);
-    if (records['task:' + id]?.kind !== 'conversation') throw Error('Conversation not found');
-    for (const [key, record] of Object.entries<any>(records)) {
-      if (!key.startsWith('job:') || record.taskId !== id) continue;
-      if (['queued', 'running'].includes(record.status)) throw Error('Wait for this conversation’s job to finish.');
-      delete records[key];
+    removeConversation(records, id);
+    const archive = records.memoryArchive;
+    if (archive) {
+      archive.chats = archive.chats.filter((chat: any) => chat.chatId !== id);
+      archive.examples = archive.examples.filter((example: any) => example.chatId !== id);
     }
-    delete records['task:' + id];
-    records['forgottenChat:' + id] = true;
     this.state = JSON.stringify(records);
     return 'ok';
   }

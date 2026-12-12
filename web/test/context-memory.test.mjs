@@ -7,7 +7,7 @@ import { parseHTML } from 'linkedom';
 import { conversationWorkspace } from '../src/conversation.js';
 import { chatContextPanel } from '../src/chat-context.js';
 import { modelPage } from '../src/model-page.js';
-import { personalisationPanel, memoryChip, modelSuggestion, suggestionCard, personalStarters } from '../src/memory.js';
+import { personalisationPanel, olderChatsPanel, memoryChip, modelSuggestion, suggestionCard, personalStarters } from '../src/memory.js';
 
 function dom(t) {
   const { window, document } = parseHTML('<html><body></body></html>');
@@ -320,4 +320,45 @@ test('personalised starters come first on the landing and start a chat in that m
   first.click();
   assert.equal(chat.chosenModel().id, MODEL);
   assert.equal(chat.element.querySelector('[aria-label="Your question"]').placeholder, 'Message Weekly update writer');
+});
+
+test('Older chats confirms the exact visible preview and clears it on workspace change', async t => {
+  dom(t);
+  const snapshot = (token, chats) => ({ settings: { compactOlderChats: true, keepChatsDays: 30 },
+    preview: { token, days: 30, chats, examples: chats }, chats: [], examples: [] });
+  let next = snapshot('first', 1), onWorkspaceChange;
+  const api = recorder({
+    'GET /api/memory/archive': () => next,
+    'POST /api/memory/archive/compact': () => { throw Error('The compaction preview changed. Review the updated preview and confirm again.'); },
+  });
+  api.workspaceGeneration = 1;
+  api.onWorkspaceChange = listener => { onWorkspaceChange = listener; };
+  const panel = olderChatsPanel(api);
+  document.body.append(panel.element);
+  await panel.load();
+  button(panel.element, 'Compact now').click();
+  const confirm = panel.element.querySelector('[aria-label="Confirm compacting older chats"]');
+  assert.match(confirm.textContent, /1 chat.*original chat is deleted.*Existing adapters are unchanged/);
+  assert.equal(document.activeElement, button(confirm, 'Cancel'));
+  next = snapshot('second', 2);
+  await panel.load();
+  button(confirm, 'Compact').click();
+  await flush();
+  assert.deepEqual(api.calls.at(-1), ['POST', '/api/memory/archive/compact', { previewToken: 'first' }]);
+  assert.match(panel.element.querySelector('[role="status"]').textContent, /preview changed/);
+
+  button(panel.element, 'Compact now').click();
+  let late;
+  next = new Promise(resolve => { late = resolve; });
+  const pendingLoad = panel.load();
+  api.workspaceGeneration++;
+  onWorkspaceChange();
+  late(snapshot('older-workspace', 3));
+  await pendingLoad;
+  assert.equal(confirm.hidden, true);
+  assert.equal(panel.current().preview.token, undefined);
+  const count = api.calls.length;
+  button(confirm, 'Compact').click();
+  await flush();
+  assert.equal(api.calls.length, count);
 });

@@ -277,11 +277,11 @@ const server = createServer(async (req, res) => {
         if (pathname.startsWith('/api/memory/archive')) {
           const archive = await import('./lib/memory-archive.mjs');
           const kept = pathname.match(/^\/api\/memory\/archive\/(examples|chats)\/([a-f0-9-]{32,36})$/);
-          if (pathname === '/api/memory/archive' && req.method === 'GET') return send(200, await archive.listArchive());
+          if (pathname === '/api/memory/archive' && req.method === 'GET') return send(200, await archive.listArchive(url.searchParams.has('days') ? Number(url.searchParams.get('days')) : undefined));
           if (pathname === '/api/memory/archive/compact' && req.method === 'POST') {
-            if ((await jsonBody(req)).confirm !== true) throw Error('Confirm compacting older chats now.');
+            const { previewToken } = await jsonBody(req);
             // Already inside this request's workspace change.
-            return send(200, await archive.compactChats({ manual: true }));
+            return send(200, await archive.compactChats({ manual: true, previewToken }));
           }
           if (kept && req.method === 'DELETE')
             return send(200, kept[1] === 'examples' ? await archive.deleteArchivedExample(kept[2]) : await archive.deleteArchivedChat(kept[2]));

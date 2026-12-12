@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Compact older chats, if you turn it on in Settings › Personalisation › Older chats. A chat you have not used for 30 days (you can pick 7 to 365) is replaced by a short summary and the replies you rated Good, edited or pinned, which keep teaching that chat's model (and other models of the same kind, if you share chats across models); the rest of that chat is deleted from this Mac. Off by default and confirmed before it starts. Private chats, chats with memory off, chats with an attached file and each model's newest chat are never compacted. Everything kept can be read and deleted there, and Delete all removes it.
+- Add opt-in compaction for eligible older chats with a reviewed preview. Keep the listed exchanges and a short digest, and delete the original chat.
 - Add an opt-in to share eligible chats across models of the same kind. Older ambiguous turns stay in their original model scope. Turning off sharing stops using guides and weight versions made from shared examples.
 - Edit a text reply to keep your own version in the conversation and restore the original at any time. A separate Settings switch lets eligible future edits contribute to weight tuning.
 - Decide background improvement on independent held-out requests with the local pairwise judge. Keep the current version if any changed held-out reply is empty or lacks two readable verdicts, and keep the exact fixed checks required.
