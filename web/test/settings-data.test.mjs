@@ -22,7 +22,7 @@ test('Settings tabs: every panel is labelled by its tab, General has About and Y
     assert.equal(panel.getAttribute('role'), 'tabpanel');
     assert.equal(panel.getAttribute('aria-labelledby'), tab.id);
     assert.equal(tab.getAttribute('type'), 'button');
-    assert.match(tab.textContent, /^[A-Z][a-z ]+$|^This Mac$/, 'sentence case');
+    assert.match(tab.textContent, /^(?:[A-Z][a-z ]+|This Mac|Cloud API cost)$/, 'sentence case');
   }
   const general = document.getElementById('settings-panel-general');
   assert.ok(general.querySelector('#settings-data'), 'Your data mounts in General');

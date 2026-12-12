@@ -11,7 +11,7 @@ import {
   cloudCost, formatUsd, usageTotals, usageRoute, savingsEstimate,
 } from '../lib/usage-meter.mjs';
 import { CLOUD_PRICE_BASES, DEFAULT_PRICE_BASIS, COMPARED_PRODUCTS, priceBases, priceBasis } from '../lib/cloud-price-basis.mjs';
-import { savingsView, savedLine, priceLine, usageLine } from '../web/src/usage-panel.js';
+import { costView, costLine, priceLine, usageLine } from '../web/src/usage-panel.js';
 
 const basis = (inputPerMillion, outputPerMillion) => ({ inputPerMillion, outputPerMillion });
 
@@ -109,7 +109,7 @@ test('price table: every offered basis has a list price, an https source and the
   }
   const fallback = priceBasis(DEFAULT_PRICE_BASIS);
   assert.equal(fallback.id, DEFAULT_PRICE_BASIS);
-  assert.equal(fallback.tier, 'mid-tier general model');
+  assert.equal(fallback.tier, 'general-purpose model');
   assert.equal(priceBasis('unknown').id, DEFAULT_PRICE_BASIS);
   for (const entry of placeholders) assert.equal(priceBasis(entry.id).id, DEFAULT_PRICE_BASIS);
   assert.equal(priceBasis('gpt-6-1-terra').id, 'gpt-6-1-terra');
@@ -133,7 +133,7 @@ test('totals for today, this month and all time come from saved chat turns in lo
   assert.deepEqual(result.periods.month, { inputTokens: 3500, outputTokens: 300, replies: 3, estimatedReplies: 1, usd: 0.01 });
   assert.equal(result.periods.allTime.replies, 4);
   assert.equal(result.periods.allTime.usd, 12.01);
-  assert.match(result.note, /excludes the cost of the Mac and its electricity/);
+  assert.match(result.note, /Mac and electricity costs are excluded/);
   const cheaper = usageTotals(records(), { now, basisId: 'claude-haiku-5-5' });
   assert.equal(cheaper.periods.allTime.usd, Math.round((1003500 * 0.1 + 1000300 * 0.5)) / 1e6);
   const empty = usageTotals({}, { now });
@@ -200,7 +200,7 @@ test('saving per provider: the API price of the recorded tokens, with no local c
   assert.equal(savings.pricing, 'pay-as-you-go API');
   assert.deepEqual(savings.localCost.measured, false);
   assert.equal(savings.localCost.usd, null);
-  assert.match(savings.localCost.note, /electricity this Mac uses is not measured, so it is not subtracted/);
+  assert.match(savings.localCost.note, /Mac and electricity costs are excluded/);
   const byId = Object.fromEntries(savings.comparisons.map(item => [item.basis.id, item]));
   assert.deepEqual(Object.keys(byId).sort(), ['claude-haiku-5-5', 'claude-sonnet-5-5', 'gpt-6-1-terra', 'gpt-6-2-sol'], 'only Claude and ChatGPT are compared');
   const expected = (period, inPrice, outPrice) => Math.round((period.inputTokens * inPrice + period.outputTokens * outPrice)) / 1e6;
@@ -222,12 +222,12 @@ test('empty state: with no recorded usage there is no saving to show, and the ta
   const { savings } = usageTotals({ 'task:a': { kind: 'conversation', turns: [{ id: 'x', at: now - 1, answer: {} }] } }, { now });
   assert.equal(savings.hasUsage, false);
   for (const item of savings.comparisons) assert.deepEqual(item.saved, { today: null, month: null, allTime: null }, item.basis.id);
-  const view = savingsView({ savings, periods: {} });
+  const view = costView({ savings, periods: {} });
   assert.equal(view.empty, true);
-  assert.equal(view.usage, 'No replies recorded on this Mac yet.');
+  assert.equal(view.usage, 'No local replies with recorded usage yet.');
   assert.ok(view.cards.every(card => !/\$0\.00/.test(card.month + card.total)), 'no $0 dressed as a saving');
-  assert.equal(savingsView(null).empty, true, 'no data at all is empty too');
-  assert.equal(savedLine(null, 'month'), 'No recorded usage this month yet');
+  assert.equal(costView(null).empty, true, 'no data at all is empty too');
+  assert.equal(costLine(null, 'month'), 'This month: no recorded usage');
 });
 
 test('unverified prices stay offered but are flagged in the data and in the text shown', () => {
@@ -244,43 +244,43 @@ test('unverified prices stay offered but are flagged in the data and in the text
   const now = at(2026, 12, 11, 15);
   const totals = usageTotals(records(), { now, table });
   assert.equal(totals.savings.comparisons.find(item => item.basis.id === 'gpt-old').basis.verified, false);
-  const view = savingsView(totals, 'mid');
+  const view = costView(totals, 'mid');
   const chatgpt = view.cards.find(card => card.product === 'ChatGPT');
   assert.equal(chatgpt.verified, false);
   assert.match(view.prices.find(item => /GPT Old/.test(item.text)).text, /Unverified: this price could not be confirmed on the provider’s page\./);
   assert.doesNotMatch(view.prices.find(item => /Claude Sonnet/.test(item.text)).text, /Unverified/);
-  assert.match(priceLine({ ...table[1] }), /^GPT Old \(OpenAI\): \$3\.00 per million tokens in, \$12\.00 per million tokens out, pay-as-you-go API price checked Nov 1, 2026\. Unverified/);
+  assert.match(priceLine({ ...table[1] }), /^GPT Old \(OpenAI\): \$3\.00 per million tokens in, \$12\.00 per million tokens out, pay-as-you-go API price checked Nov 1, 2026\. Could not be re-read\. Unverified/);
 });
 
 test('estimate labels: headlines, breakdown and side-by-side cards say estimate, name the model, price and day checked', async () => {
   const now = at(2026, 12, 11, 15);
   const totals = usageTotals(records(), { now });
-  const mid = savingsView(totals, 'mid');
+  const mid = costView(totals, 'mid');
   assert.equal(mid.empty, false);
   assert.deepEqual(mid.cards.map(card => [card.product, card.basis.model]), [['Claude', 'Claude Sonnet 5.5'], ['ChatGPT', 'GPT-6.2 Sol']]);
-  assert.equal(mid.cards[0].month, 'About $0.01 saved this month');
-  assert.equal(mid.cards[0].total, 'About $12.01 saved in total');
-  assert.equal(mid.cards[0].compared, 'Compared with Claude Sonnet 5.5 API prices');
+  assert.equal(mid.cards[0].month, 'This month: About $0.01');
+  assert.equal(mid.cards[0].total, 'All time: About $12.01');
+  assert.equal(mid.cards[0].compared, 'Claude Sonnet 5.5 standard text API');
   assert.deepEqual(mid.prices.map(item => item.text), [
-    'Claude Sonnet 5.5 (Anthropic): $2.00 per million tokens in, $10.00 per million tokens out, pay-as-you-go API price checked Dec 12, 2026.',
-    'GPT-6.2 Sol (OpenAI): $2.00 per million tokens in, $10.00 per million tokens out, pay-as-you-go API price checked Dec 12, 2026.',
+    'Claude Sonnet 5.5 (Anthropic): $2.00 per million tokens in, $10.00 per million tokens out, pay-as-you-go API price checked Dec 12, 2026. Base input and output prices; prompt caching and batch discounts not applied.',
+    'GPT-6.2 Sol (OpenAI): $2.00 per million tokens in, $10.00 per million tokens out, pay-as-you-go API price checked Dec 12, 2026. Uses the standard short-context rate. Prompts over 272,000 input tokens can cost more.',
   ]);
   assert.equal(mid.usage, usageLine(totals.periods));
-  assert.match(mid.usage, /^This month: 3 replies, 3,500 tokens in and 300 tokens out\. In total: 4 replies, 1,003,500 tokens in and 1,000,300 tokens out\. Counted from replies a local model gave on this Mac\.$/);
-  assert.match(mid.localCost, /not measured, so it is not subtracted/);
-  assert.match(mid.pricing, /pay-as-you-go API prices for similar usage, not subscription plans/);
+  assert.match(mid.usage, /^This month: 3 replies, 3,500 tokens in and 300 tokens out\. In total: 4 replies, 1,003,500 tokens in and 1,000,300 tokens out\. Counted from local replies still in this workspace\. Restored replies are excluded\.$/);
+  assert.match(mid.localCost, /Mac and electricity costs are excluded/);
+  assert.match(mid.pricing, /standard, uncached text API list prices/);
   assert.equal(mid.estimatedCounts, true);
-  const small = savingsView(totals, 'small');
+  const small = costView(totals, 'small');
   assert.deepEqual(small.cards.map(card => card.basis.model), ['Claude Haiku 5.5', 'GPT-6.1 Terra']);
-  assert.equal(savingsView(totals, 'huge').size, 'mid', 'an unknown choice falls back to mid-tier');
-  assert.equal(savedLine(0.003, 'month'), 'Less than $0.01 saved this month');
+  assert.equal(costView(totals, 'huge').size, 'mid', 'an unknown choice falls back to mid-tier');
+  assert.equal(costLine(0.003, 'month'), 'This month: Less than $0.01');
   const source = await readFile(new URL('../web/src/usage-panel.js', import.meta.url), 'utf8');
   assert.match(source, /'Estimate'\)/, 'each card carries a visible Estimate label');
   assert.match(source, /'Estimate: how it was worked out'/, 'the breakdown heading says estimate');
   const html = await readFile(new URL('../web/index.html', import.meta.url), 'utf8');
-  assert.match(html, /role="tab" id="settings-tab-savings" data-tab="savings" aria-controls="settings-panel-savings"[^>]*hidden>Savings</);
-  assert.match(html, /role="tabpanel" id="settings-panel-savings" aria-labelledby="settings-tab-savings" hidden>\s*<h3>Savings<\/h3>\s*<div id="settings-usage">/);
+  assert.match(html, /role="tab" id="settings-tab-savings" data-tab="savings" aria-controls="settings-panel-savings"[^>]*hidden>Cloud API cost</);
+  assert.match(html, /role="tabpanel" id="settings-panel-savings" aria-labelledby="settings-tab-savings" hidden>\s*<h3>Cloud API cost<\/h3>\s*<div id="settings-usage">/);
   const app = await readFile(new URL('../web/src/app.js', import.meta.url), 'utf8');
-  assert.match(app, /\$\('settings-tab-savings'\)\.hidden = !savingsAvailable\(\)/, 'the tab shows only when the companion reports the meter');
+  assert.match(app, /\$\('settings-tab-savings'\)\.hidden = !cloudCostAvailable\(\)/, 'the tab shows only when the companion reports the meter');
   assert.match(app, /if \(tab === 'savings'\) void usageSettings\.load\(\)/);
 });

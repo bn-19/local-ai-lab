@@ -68,9 +68,9 @@ const dataSettings = dataPanel({
   onOpenModels: () => { settings.close({returnFocus:false}); view('models'); },
 });
 $('settings-data').append(dataSettings.element);
-// Settings › Savings: estimated savings against Claude and ChatGPT API prices (features.cloudCostMeter). Local totals only.
-const savingsAvailable = () => api.connected && !api.needsSignIn && supports('cloudCostMeter');
-const usageSettings = usagePanel(api, {available: savingsAvailable});
+// Settings › Cloud API cost displays local token counts at published standard rates.
+const cloudCostAvailable = () => api.connected && !api.needsSignIn && supports('cloudCostMeter');
+const usageSettings = usagePanel(api, {available: cloudCostAvailable});
 $('settings-usage').append(usageSettings.element);
 const settings = settingsDialog($('settings-dialog'), {onSelect: tab => { if (tab === 'savings') void usageSettings.load(); if (tab === 'account') renderAccountSettings(); if (tab === 'personalisation') void memoryPanel.load(); if (tab === 'improvement') void improvementSettings.load(); },
   fallbackFocus: () => [$('sidebar-toggle'), $('main')]});
@@ -476,7 +476,7 @@ function updateConnection() {
   $('account-link').setAttribute('aria-label', accountName ? accountName + ' · Settings' : accountLabel === 'Sign in' ? 'Sign in to your local account' : 'Settings');
   mac.update({connected:api.connected, machine:health?.machine?.chip || ''});
   $('settings-tab-improvement').hidden = !improving();
-  $('settings-tab-savings').hidden = !savingsAvailable();
+  $('settings-tab-savings').hidden = !cloudCostAvailable();
   $('settings-mac-connection').textContent = api.connected ? (api.sameOrigin ? 'Connected on this Mac' : 'Paired with your Mac') : 'Not connected';
   $('settings-mac-machine').textContent = api.connected ? [health?.machine?.chip, Number.isFinite(health?.machine?.memoryGB) ? number(health.machine.memoryGB) + ' GB memory' : null].filter(Boolean).join(' · ') || 'Not reported' : 'Not connected';
   $('settings-connect').hidden = api.connected;
