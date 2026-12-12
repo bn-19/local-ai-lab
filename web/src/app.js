@@ -220,7 +220,7 @@ const conversation=conversationWorkspace(api,{
   canResearch:()=>supports('researchConversations'), canFactCheck:()=>supports('chatFactChecks'), canMakeImage:()=>supports('imageConversations'),
   canAttachDocuments:()=>supports('chatAttachments') && supports('generalConversations'),
   chatDocumentReaders:()=>health?.chatDocumentReaders || {},
-  canDraftEmail:()=>supports('emailConversations'), canGiveFeedback:()=>supports('turnFeedback'),
+  canDraftEmail:()=>supports('emailConversations'), canGiveFeedback:()=>supports('turnFeedback'), canEditReplies:()=>supports('editedReplies'),
   onModelsChanged:()=>modelsChanged(), onOpenModel:model=>showModelPage(model.id), onHistory:history=>{sidebar.update(history);renderModels();},
   // Files in chat: a monthly question reviews the report in a chat card; a
   // repeatable one offers Make this a reusable model. Both return the card.

@@ -29,5 +29,10 @@ assert.equal(calls[0].writingStyle,'Saved rules');
 calls.length=0;
 await run('respond','Revise only the new draft');
 assert.deepEqual(calls[0].history,[{request:'New project facts',response:'New draft'}]);
+// A reply the person rewrote is history as their version, like the chat shows it.
+task.turns[1]={...task.turns[1],feedback:{rating:'good',at:1,edited:{text:'My own draft',at:2}}};
+calls.length=0;
+await run('respond','Revise only the new draft');
+assert.deepEqual(calls[0].history,[{request:'New project facts',response:'My own draft'}]);
 const aborted=new AbortController();aborted.abort();
 await assert.rejects(generalTurn({payload:{mode:'fresh',request:'notes'}},task,aborted.signal,async()=>{}));

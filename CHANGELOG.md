@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Edit a text reply to keep your own version in the conversation and restore the original at any time. A separate Settings switch lets eligible future edits contribute to weight tuning.
 - Add Settings › Cloud API cost. See what the tokens recorded in this workspace could cost at standard text API list rates for selected Claude and OpenAI models, with sources, check dates and rate assumptions. The estimate is calculated locally and excludes Mac and electricity costs.
 - Stream plain-text chat replies from the MLX model too, so words appear while it writes; the worker that produces the reply is unchanged, so tuned chat adapters need no retest, and structured steps still arrive whole.
 - Draft tuning examples from a chat's task description with its local model. Drafts can be edited, approved or removed, and only approved examples are used to tune.

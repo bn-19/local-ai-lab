@@ -71,7 +71,7 @@ export function improvementOfferCard(api, model, { onAnswered = () => {}, onRevi
 /** What the person taught it, counted. */
 export function examplesText(status) {
   const sources = status?.sources || {};
-  const parts = [[sources.good, 'marked Good'], [sources.corrected, 'corrected'], [sources.pinned, 'pinned']]
+  const parts = [[sources.edited, 'edited by you'], [sources.good, 'marked Good'], [sources.corrected, 'corrected'], [sources.pinned, 'pinned']]
     .filter(([count]) => count > 0).map(([count, label]) => `${count} ${label}`);
   return `Learning from ${plural(status?.examples || 0, 'example')}` + (parts.length ? ' · ' + parts.join(' · ') : '');
 }
@@ -253,6 +253,18 @@ export function improvementSection(api, { onChanged = () => {}, onReviewSettings
 }
 
 // ── Notice in a model's chats ───────────────────────────────────────────────
+/**
+ * What a promoted version learned from, from the counts recorded with it.
+ * A notice saved before counts were recorded names the sources that existed
+ * then (edits came later); a recorded count of zero is never named.
+ */
+export function learnedFromText(sources) {
+  if (!sources || typeof sources !== 'object') return 'It learned from replies you marked Good, corrected or pinned.';
+  const parts = [[sources.edited, 'edited by you'], [sources.good, 'marked Good'], [sources.corrected, 'corrected'], [sources.pinned, 'pinned']]
+    .filter(([count]) => Number.isInteger(count) && count > 0).map(([count, label]) => `${count} ${label}`);
+  if (!parts.length) return '';
+  return 'Replies it learned from: ' + (parts.length === 1 ? parts[0] : parts.slice(0, -1).join(', ') + ' and ' + parts.at(-1)) + '.';
+}
 export const NOTICE_KEY = 'local-lab-improvement-seen';
 const seenList = storage => { try { const value = JSON.parse(storage?.getItem(NOTICE_KEY) || '[]'); return Array.isArray(value) ? value : []; } catch { return []; } };
 export const noticeSeen = (modelId, number, storage = globalThis.localStorage) => seenList(storage).includes(modelId + ':' + number);
@@ -277,7 +289,7 @@ export function improvementNotice(api, model, { storage = globalThis.localStorag
   const measured = Number.isFinite(notice.right) && Number.isFinite(notice.total)
     ? `On checks it never trained on, v${notice.number} got ${notice.right} of ${notice.total} right; v${notice.previousNumber} got ${notice.previousRight}.`
     : `v${notice.number} did better on checks it never trained on.`;
-  body.append(el('p', {}, measured + ' It learned from replies you marked Good, corrected or pinned.'), el('div', { class: 'improvement-notice-actions' }, back, open, status));
+  body.append(el('p', {}, [measured, learnedFromText(notice.sources)].filter(Boolean).join(' ')), el('div', { class: 'improvement-notice-actions' }, back, open, status));
   const element = el('aside', { class: 'chat-improvement-notice', 'aria-label': 'Model update', 'data-version': String(notice.number) },
     el('p', { class: 'improvement-notice-line' }, el('span', {}, 'This model improved · v' + notice.number + ' · '), what, dismiss), body);
   what.addEventListener('click', () => { body.hidden = !body.hidden; what.setAttribute('aria-expanded', String(!body.hidden)); });
@@ -306,6 +318,7 @@ export function improvementSettingsPanel(api, { available = () => true } = {}) {
     return { input, small, row: el('label', { class: 'memory-switch', for: id }, input, el('span', {}, el('strong', {}, title), small)) };
   };
   const on = make('improvement-on', 'Improve models in the background', 'Schedule improvement for eligible models in this account on this Mac. Learned preferences make a style guide from replies you mark Good. Weight tuning uses Good replies, approved corrections and pins. Runs stop when your work needs the model.');
+  const edits = make('improvement-edits', 'Learn from future reply edits', 'Allow weight tuning to use new edits saved while this is on and chat memory is allowed. Older and restored edits stay visible without being used. Turning this off keeps your edits but excludes them from future runs.');
   const power = make('improvement-power', 'Only when on power', '');
   const unknown = make('improvement-power-unknown', 'Also when the power source is unknown', 'Some Macs and setups can’t report it. Off means it waits.');
   const idle = make('improvement-idle', 'Only when this Mac is idle', 'Waits 10 minutes after your last chat or task.');
@@ -314,7 +327,7 @@ export function improvementSettingsPanel(api, { available = () => true } = {}) {
   const keepRow = el('div', { class: 'settings-row' }, el('label', { for: keep.id }, el('strong', {}, 'Earlier versions to keep per model')), keep, keepNote);
   const status = el('p', { class: 'settings-note', role: 'status' });
   const unavailable = el('p', { class: 'settings-note', hidden: true }, 'Connect your Mac to change improvement settings.');
-  const fields = el('div', { class: 'improvement-settings-fields' }, on.row, power.row, unknown.row, idle.row, keepRow);
+  const fields = el('div', { class: 'improvement-settings-fields' }, on.row, edits.row, power.row, unknown.row, idle.row, keepRow);
   const stateSlot = el('div', { class: 'improvement-settings-state', hidden: true });
   const element = el('div', { class: 'improvement-settings' }, unavailable, stateSlot, fields, status);
   let settings = null, busy = false, loading = false, loadError = null;
@@ -325,6 +338,8 @@ export function improvementSettingsPanel(api, { available = () => true } = {}) {
     stateSlot.hidden = ready || !available() || !(loading || loadError);
     if (!ready) return;
     on.input.checked = settings.scheduleEnabled === true;
+    edits.row.hidden = typeof settings.includeEdits !== 'boolean' || !settings.scheduleEnabled;
+    edits.input.checked = settings.includeEdits === true;
     power.input.checked = settings.onlyOnPower;
     power.small.textContent = powerText(settings.power);
     unknown.input.checked = settings.runWhenPowerUnknown;
@@ -334,7 +349,7 @@ export function improvementSettingsPanel(api, { available = () => true } = {}) {
     keepNote.textContent = settings.earlierVersions
       ? `${plural(settings.earlierVersions, 'earlier version')} on this Mac` + (settings.earlierBytes > 0 ? ' · ' + formatBytes(settings.earlierBytes) : '') + '. Older ones are removed to save space; the original is always kept.'
       : 'Older ones are removed to save space; the original is always kept.';
-    for (const input of [on.input, power.input, unknown.input, idle.input, keep]) input.disabled = busy;
+    for (const input of [on.input, edits.input, power.input, unknown.input, idle.input, keep]) input.disabled = busy;
   }
   async function change(changes, message) {
     if (busy) return;
@@ -344,6 +359,8 @@ export function improvementSettingsPanel(api, { available = () => true } = {}) {
     finally { busy = false; render(); }
   }
   on.input.addEventListener('change', () => change({ scheduleEnabled: on.input.checked }, on.input.checked ? 'Background improvement is on for this account on this Mac.' : 'Background improvement is off. Scheduled runs were stopped.'));
+  edits.input.addEventListener('change', () => change({ includeEdits: edits.input.checked }, edits.input.checked
+    ? 'Eligible edits saved from now on can be used in weight tuning.' : 'Edits stay visible and won’t be used in future weight tuning.'));
   power.input.addEventListener('change', () => change({ onlyOnPower: power.input.checked }, 'Saved.'));
   unknown.input.addEventListener('change', () => change({ runWhenPowerUnknown: unknown.input.checked }, 'Saved.'));
   idle.input.addEventListener('change', () => change({ onlyWhenIdle: idle.input.checked }, 'Saved.'));

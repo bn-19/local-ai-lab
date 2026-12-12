@@ -272,6 +272,7 @@ const chatIcons = {
   more: () => icon(['M5 8.7a1.3 1.3 0 1 1 0 2.6a1.3 1.3 0 1 1 0-2.6z', 'M10 8.7a1.3 1.3 0 1 1 0 2.6a1.3 1.3 0 1 1 0-2.6z', 'M15 8.7a1.3 1.3 0 1 1 0 2.6a1.3 1.3 0 1 1 0-2.6z'], { fill: true }),
   close: () => icon(['M5.5 5.5l9 9M14.5 5.5l-9 9']),
   check: () => icon(['M4.5 10.5l3.5 3.5 7.5-8']),
+  edit: () => icon(['M12.8 4.2l3 3-8.3 8.3-3.6.6.6-3.6z', 'M11.2 5.8l3 3']),
   file: () => icon(['M11.5 3.5H6.3c-.7 0-1.3.6-1.3 1.3v10.4c0 .7.6 1.3 1.3 1.3h7.4c.7 0 1.3-.6 1.3-1.3V7z', 'M11.5 3.5V7H15', 'M7.5 10.5h5M7.5 13h3.5']),
 };
 // A repeatable reporting job: the request explicitly asks for something to
@@ -290,6 +291,18 @@ export const REPEATABLE_REPORT = new RegExp([
 ].join('|'), 'i');
 // The companion's CSV upload limit (server.mjs: 500 MB).
 export const CSV_LIMIT_BYTES = 500 * 1024 * 1024;
+// The line under the edit box. It promises learning only where the
+// companion can use the edit: private chats and messages, personal-profile
+// chats and chats that ever had an attached file are never used, and the
+// chat's memory must be on and the account's background improvement must
+// include edited replies.
+export function editHint(record, turn) {
+  const never = record?.useModelMemory === false || Boolean(record?.personalProfile) || record?.attachmentHistory === true ||
+    (Array.isArray(record?.turns) && record.turns.some(item => Boolean(item?.attachment))) ||
+    turn?.privateTurn === true || turn?.action === 'fresh' || turn?.feedback?.excludedFromTuning === true;
+  return never ? 'Saved on this Mac. This reply is never used to improve a model.'
+    : 'Saved on this Mac. Your version can be used for weight tuning only if learning from future reply edits is on and this chat can use memory when you save it.';
+}
 const ATTACH_NOTE = 'Processed on this Mac · Excluded from training';
 // The file a message was sent with, on that message. Text only (safe rendering).
 function attachmentChip(item) {
@@ -392,6 +405,9 @@ export function conversationWorkspace(
     canPlanTrip = () => false,
     canPlanTasks = () => false,
     canGiveFeedback = () => false,
+    // Edited replies (features.editedReplies): the person rewrites a reply,
+    // the chat shows their version and background improvement learns from it.
+    canEditReplies = () => false,
     chatSetupOffer = () => null,
     // This Mac's tuning tier ({ tier, ready, summary, reason }) from /api/health.
     tuningSupport = () => null,
@@ -755,7 +771,9 @@ export function conversationWorkspace(
   // first file input a script or assistive tool finds here (the drawer holds
   // others). Its change event, from a click or set in code, makes the chip.
   const element = el('section', {class:'conversation-workspace', 'data-new':'true'}, file, content, dock, starters, dropOverlay);
-  const drafts = new Map(), submissions = new Map(), ratings = new Map();
+  const drafts = new Map(), submissions = new Map(), ratings = new Map(), edits = new Map();
+  const replyViews = new Map();
+  let displayedTurns = new Map();
   let workspaceEpoch = 0;
   let id,
     task,
@@ -1072,6 +1090,8 @@ export function conversationWorkspace(
     send.setAttribute('aria-label', sendLabel.textContent);
     const feedback = canGiveFeedback();
     for (const node of turns.querySelectorAll('.chat-feedback')) if (node.hidden === feedback) node.hidden = !feedback;
+    const editing = canEditReplies();
+    for (const node of turns.querySelectorAll('.chat-edit')) if (node.hidden === editing) node.hidden = !editing;
     renderTail(working);
   }
   function reset() {
@@ -1101,6 +1121,8 @@ export function conversationWorkspace(
     originalLabel.textContent = 'Original email (optional)';
     source.hidden = true;
     turns.replaceChildren();
+    replyViews.clear();
+    displayedTurns.clear();
     pending.hidden = details.hidden = true;
     showLive(null);
     drawer.hidden = true;
@@ -1109,8 +1131,41 @@ export function conversationWorkspace(
     controls();
     fit();
   }
+  const savedEdit = turn => turn?.feedback?.edited?.text ?? null;
+  const editKey = (chatId, turnId) => chatId + ':' + turnId;
+  const editRevision = reply => Number.isSafeInteger(reply?.replyRevision) && reply.replyRevision >= 0
+    ? reply.replyRevision : null;
+  // A poll, reopen, or save receipt can arrive out of order. The committed
+  // revision applies equally to edited text and a restored original (null).
+  function rememberEdit(key, text, revision, previous) {
+    const current = edits.get(key);
+    if (current?.revision != null && (revision === null || revision < current.revision)) return false;
+    edits.set(key, { text, revision, previous });
+    return true;
+  }
+  function observeEdits(record) {
+    for (const turn of record.turns ?? []) {
+      const key = editKey(record.id, turn.id);
+      const revision = editRevision(turn), text = savedEdit(turn);
+      if (revision !== null) {
+        rememberEdit(key, text, revision);
+      } else {
+        // Older companions do not report revisions. Keep their original
+        // reconciliation behavior until a versioned snapshot is available.
+        const pending = edits.get(key);
+        if (pending?.revision === null && (text === pending.text || text !== pending.previous)) edits.delete(key);
+      }
+    }
+  }
+  const editedOf = turn => {
+    const known = edits.get(editKey(task?.id, turn.id));
+    const text = known ? known.text : savedEdit(displayedTurns.get(turn.id) ?? turn);
+    return typeof text === 'string' && text.trim() ? text : null;
+  };
+  const shownText = turn => editedOf(turn) ?? turn.answer?.text;
   function copyText(turn, body) {
     const answer = turn.answer || {};
+    if (editedOf(turn)) return editedOf(turn);
     if (answer.kind === 'research' && answer.claims?.length) return answer.claims.map(claim => claim.text).join('\n');
     if (typeof answer.text === 'string' && answer.text.trim()) return answer.text;
     return (body.innerText || body.textContent || '').trim();
@@ -1126,13 +1181,109 @@ export function conversationWorkspace(
       const selection = globalThis.getSelection?.();
       const picked = selection && !selection.isCollapsed && container.contains(selection.anchorNode) && container.contains(selection.focusNode)
         ? String(selection).trim() : '';
-      const text = picked || (role === 'user' ? turn.request : turn.answer?.text);
+      const text = picked || (role === 'user' ? turn.request : shownText(turn));
       button.disabled = true;
       try {
         if (task?.id !== record.id) return;
-        note.textContent = await contextPanel.pin(text, { turnId: turn.id, role });
+        // A person's rewrite is their own chat context, not a model reply.
+        const source = role === 'assistant' && editedOf(turn) ? {} : { turnId: turn.id, role };
+        note.textContent = await contextPanel.pin(text, source);
       } finally { button.disabled = false; }
     });
+    return button;
+  }
+  // Edit reply: the person rewrites a text reply in a chat. Their version is
+  // shown in place of the reply, marked "Edited by you", with the original
+  // a click away and a way to restore it. Saved on this Mac as plain text.
+  const EDIT_CHARS = 8000;
+  const editableReply = (record, turn) => record.recipeKind === 'general' && turn.answer?.kind === 'text' &&
+    typeof turn.answer.text === 'string' && !['save-style', 'tune', 'restore-base'].includes(turn.action) &&
+    uuidPattern.test(String(record.id)) && uuidPattern.test(String(turn.id));
+  function editControl(record, turn, answerElement, note) {
+    const button = el('button', { type: 'button', class: 'chat-action chat-edit', 'aria-label': 'Edit reply', hidden: !canEditReplies() }, chatIcons.edit(), el('span', {}, 'Edit'));
+    const original = el('p', { class: 'chat-original' }, turn.answer.text);
+    const restore = el('button', { type: 'button', class: 'text-button chat-edit-restore' }, 'Restore original');
+    // The note is in the reply only while it shows the person's version.
+    const marker = el('div', { class: 'chat-edited' }, el('small', { class: 'muted' }, 'Edited by you'),
+      el('details', { class: 'chat-original-details' }, el('summary', {}, 'Show original'), original, restore));
+    let editor = null, saving = false;
+    const render = () => {
+      const edited = editedOf(turn), text = edited ?? turn.answer.text;
+      if (answerElement.textContent !== text) answerElement.textContent = text;
+      if (!edited && marker.parentNode) {
+        if (marker.contains(document.activeElement)) button.focus({ preventScroll: true });
+        marker.remove();
+      } else if (edited && !marker.parentNode && !editor) {
+        answerElement.after(marker);
+      }
+      // A changed snapshot replaces only a clean field. A draft and its
+      // focused textarea stay mounted until the person saves or cancels.
+      if (editor && editor.field.value === editor.base && editor.base !== text) {
+        const { field } = editor;
+        const { selectionStart, selectionEnd, selectionDirection } = field;
+        field.value = editor.base = text;
+        field.setSelectionRange?.(selectionStart, selectionEnd, selectionDirection);
+      }
+    };
+    const close = () => {
+      editor?.form.remove();
+      editor = null;
+      answerElement.hidden = false;
+      button.disabled = false;
+      render();
+    };
+    const save = async (text, status) => {
+      if (saving) return false;
+      saving = true; note.textContent = '';
+      const scope = workspaceEpoch;
+      const previous = savedEdit(displayedTurns.get(turn.id) ?? turn);
+      const key = editKey(record.id, turn.id);
+      try {
+        const saved = await api.post('/api/conversations/' + record.id + '/turns/' + turn.id + '/edit', { text });
+        if (scope !== workspaceEpoch) return false;
+        const savedText = saved?.edited?.text ?? null;
+        const applied = rememberEdit(key, savedText, editRevision(saved), previous);
+        if (task?.id === record.id) replyViews.get(turn.id)?.();
+        if (applied) note.textContent = status(savedText);
+        return true;
+      } catch (error) {
+        note.textContent = error.message;
+        return false;
+      } finally { saving = false; }
+    };
+    button.addEventListener('click', () => {
+      if (editor || !canEditReplies()) { editor?.field.focus(); return; }
+      const field = el('textarea', { class: 'chat-edit-text', 'aria-label': 'Your version of this reply', maxlength: String(EDIT_CHARS), rows: '6' });
+      field.value = shownText(turn);
+      const saveButton = el('button', { type: 'submit' }, 'Save');
+      const cancel = el('button', { type: 'button', class: 'secondary' }, 'Cancel');
+      const form = el('form', { class: 'chat-edit-form', 'aria-label': 'Edit reply' }, field,
+        el('small', { class: 'muted chat-edit-hint' }, editHint(record, turn)),
+        el('div', { class: 'chat-edit-buttons' }, saveButton, cancel));
+      editor = { form, field, base: field.value };
+      form.addEventListener('submit', async event => {
+        event.preventDefault();
+        const text = field.value.replace(/\r\n?/g, '\n').trim();
+        if (!text) { note.textContent = 'Write your version, or choose Restore original.'; field.focus(); return; }
+        if (text.length > EDIT_CHARS) { note.textContent = `Keep your version under ${EDIT_CHARS} characters.`; field.focus(); return; }
+        saveButton.disabled = cancel.disabled = true;
+        const done = await save(text, edited => edited ? 'Saved your version on this Mac.' : 'Kept the original reply.');
+        saveButton.disabled = cancel.disabled = false;
+        if (done) { close(); if (button.isConnected) button.focus({ preventScroll: true }); }
+      });
+      cancel.addEventListener('click', () => { close(); button.focus({ preventScroll: true }); });
+      form.addEventListener('keydown', event => { if (event.key === 'Escape') { event.preventDefault(); close(); button.focus({ preventScroll: true }); } });
+      answerElement.hidden = true; marker.remove(); button.disabled = true;
+      answerElement.after(form);
+      field.focus();
+    });
+    restore.addEventListener('click', async () => {
+      restore.disabled = true;
+      if (await save(null, () => 'Restored the original reply.')) close();
+      restore.disabled = false;
+    });
+    render();
+    replyViews.set(turn.id, render);
     return button;
   }
   function actionRow(record, turn, body, answerElement, image) {
@@ -1160,6 +1311,7 @@ export function conversationWorkspace(
       // The plain copy fallback is already the Copy action.
       if (share && share.textContent !== 'Copy answer') { share.classList.add('chat-action'); row.append(share); }
     }
+    if (answerElement && editableReply(record, turn)) row.append(editControl(record, turn, answerElement, note));
     // Feedback controls are built for every saved reply and shown only while
     // the companion supports them: capabilities can arrive after the draw.
     if (uuidPattern.test(String(record.id)) && uuidPattern.test(String(turn.id))) {
@@ -1200,6 +1352,11 @@ export function conversationWorkspace(
     if (task?.id !== record.id) onChatSelected(record.id);
     if (record.writingStyle?.savedAt !== task?.writingStyle?.savedAt) guideDirty = false;
     task = record;
+    displayedTurns = new Map(record.turns.map(turn => [turn.id, turn]));
+    const scroll = element.closest('.body') ?? document.scrollingElement;
+    const top = scroll?.scrollTop;
+    for (const update of replyViews.values()) update();
+    if (scroll && Number.isFinite(top) && scroll.scrollTop !== top) scroll.scrollTop = top;
     profiles.update(snapshot,task);
     showPlan(record.taskPlan, record.prepared?.taskBrief);
     id = record.id;
@@ -1251,7 +1408,7 @@ export function conversationWorkspace(
           ] });
           body.append(card ? card.element : el('p', { class: 'chat-answer' }, turn.answer.text));
         } else {
-          answer = el('p', { class: 'chat-answer' }, turn.answer.text);
+          answer = el('p', { class: 'chat-answer' }, shownText(turn));
           body.append(answer);
         }
         if (turn.memorySources?.length) {
@@ -1278,7 +1435,7 @@ export function conversationWorkspace(
             for (const ref of sources) {
               const sourceTurn = record.turns.find(item => item.id === ref.turnId);
               if (!sourceTurn) continue;
-              for (const [label, text, range] of [['You', sourceTurn.request, ref.request], ['Local Lab', sourceTurn.answer.text, ref.response]]) {
+              for (const [label, text, range] of [['You', sourceTurn.request, ref.request], ['Local Lab', shownText(sourceTurn), ref.response]]) {
                 if (range?.[1]) contextDetails.append(el('strong', {}, label), el('p', { class: 'context-excerpt' }, excerptText(text, range)));
               }
             }
@@ -1366,6 +1523,7 @@ export function conversationWorkspace(
       const saved = state.tasks?.flatMap(t => t.turns || []).find(turn => turn.id === turnId);
       if (saved && (saved.feedback?.rating ?? null) === rating) ratings.delete(turnId);
     }
+    for (const record of state.tasks ?? []) observeEdits(record);
     controls();
     if (!id) return;
     const record = state.tasks?.find((t) => t.id === id);
@@ -1418,6 +1576,7 @@ export function conversationWorkspace(
     if (record.turns?.some(turn=>turn.id === submissions.get(record.id)?.payload.turnId)) submissions.delete(record.id);
     saveDraft();
     reset();
+    observeEdits(record);
     draw(record);
     const draft = drafts.get(record.id);
     if (draft) { prompt.value = draft.prompt; incoming.value = draft.incoming; }
@@ -1453,7 +1612,7 @@ export function conversationWorkspace(
   }
   function resetWorkspace() {
     workspaceEpoch++; profiles.reset(true); snapshot = undefined; backgroundSetup = undefined; parked = null;
-    drafts.clear(); submissions.clear(); ratings.clear();
+    drafts.clear(); submissions.clear(); ratings.clear(); edits.clear();
     onHistory({snapshot: undefined, current: null, submissions: [], reset: true});
     for (const button of guideButtons.values()) button.remove();
     guideButtons.clear(); reset();

@@ -7,8 +7,8 @@ import { Actor, Persisted } from "terse-sdk/actor";
 function withoutFeedback(record: any): any {
   if (record?.kind !== 'conversation' || !Array.isArray(record.turns)) return record;
   return { ...record, turns: record.turns.map((turn: any) => {
-    if (!turn || typeof turn !== 'object' || !('feedback' in turn)) return turn;
-    const { feedback: _dropped, ...rest } = turn;
+    if (!turn || typeof turn !== 'object') return turn;
+    const { feedback: _dropped, replyRevision: _revision, ...rest } = turn;
     return rest;
   }) };
 }
@@ -20,8 +20,12 @@ function hasAttachmentHistory(record: any): boolean {
     (Array.isArray(record?.turns) && record.turns.some((turn: any) => Boolean(turn?.attachment)));
 }
 
-// Recompute exclusions from restored chat state. Retaining any additional
-// archived exclusion can only make a reply less eligible for tuning.
+// A restored rating keeps only its rating and time, and a restored edited
+// reply only its text and time (validated like a new edit). Edit consent
+// never crosses a restore. The tuning
+// exclusion is worked out again from the restored chat; an archived exclusion
+// is kept too, since it can only make a reply less eligible for tuning.
+// Malformed ratings and edits are dropped.
 function archivedFeedback(record: any): any {
   if (record?.kind !== 'conversation' || !Array.isArray(record.turns)) return record;
   const attachmentHistory = hasAttachmentHistory(record);
@@ -29,10 +33,49 @@ function archivedFeedback(record: any): any {
   return { ...record, ...(attachmentHistory ? { attachmentHistory: true } : {}), turns: record.turns.map((turn: any) => {
     if (!turn || typeof turn !== 'object' || !('feedback' in turn)) return turn;
     const { feedback, ...rest } = turn;
-    if (!feedback || !['good', 'needs-work'].includes(feedback.rating) || !Number.isFinite(feedback.at)) return rest;
-    const excluded = chatExcluded || turn.privateTurn === true || feedback.excludedFromTuning === true;
-    return { ...rest, feedback: { rating: feedback.rating, at: feedback.at, ...(excluded ? { excludedFromTuning: true } : {}) } };
+    const rated = feedback && ['good', 'needs-work'].includes(feedback.rating) && Number.isFinite(feedback.at);
+    const edited = editableTurn(record, turn) ? validEdit(feedback?.edited, turn.answer.text) : null;
+    if (!rated && !edited) return rest;
+    const excluded = chatExcluded || turn.privateTurn === true || feedback?.excludedFromTuning === true;
+    return { ...rest, feedback: { ...(rated ? { rating: feedback.rating, at: feedback.at } : {}), ...(edited ? { edited } : {}),
+      ...(excluded ? { excludedFromTuning: true } : {}) } };
   }) };
+}
+
+// An edited reply (the person's own rewrite of a model reply). Plain text
+// only: no control characters but newlines and tabs, at most EDIT_CHARS.
+// Only text replies in general chats can be edited, not a saved style or
+// a tuning step.
+const EDIT_CHARS = 8000;
+function editableTurn(task: any, turn: any): boolean {
+  return task?.recipeKind === 'general' && turn?.answer?.kind === 'text' && typeof turn.answer.text === 'string' &&
+    typeof turn.request === 'string' && !['save-style', 'tune', 'restore-base'].includes(turn.action);
+}
+function validEdit(value: any, original: string): { text: string, at: number } | null {
+  if (!value || typeof value !== 'object' || typeof value.text !== 'string' || !Number.isFinite(value.at)) return null;
+  const text = value.text.replace(/\r\n?/g, '\n').trim();
+  if (!text || text.length > EDIT_CHARS || /[\u0000-\u0008\u000b-\u001f\u007f]/.test(text) || text === String(original).trim()) return null;
+  return { text, at: value.at };
+}
+// The feedback object after a change: rating and edit are independent; the
+// exclusion is recomputed; nothing left means no feedback at all.
+function settledFeedback(task: any, turn: any, feedback: any): any {
+  const { excludedFromTuning: _old, ...rest } = feedback ?? {};
+  if (!rest.rating && !rest.edited) return null;
+  const excluded = turn.feedback?.excludedFromTuning === true || task.useModelMemory === false || turn.privateTurn === true || Boolean(task.personalProfile) ||
+    hasAttachmentHistory(task);
+  return { ...rest, ...(excluded ? { excludedFromTuning: true } : {}) };
+}
+// A repeat of the same rating or edit is a no-op, unless the chat has since
+// gained an attachment and the stored mark does not yet exclude it from tuning.
+function settled(task: any, turn: any): boolean {
+  return !hasAttachmentHistory(task) || turn.feedback?.excludedFromTuning === true;
+}
+
+// Revision receipts identify only edited turns in the summary's source range.
+function summarySourceEdits(turns: any[], first: number, last: number): string {
+  return JSON.stringify(turns.slice(first, last + 1).flatMap(turn =>
+    turn.replyRevision || turn.feedback?.edited ? [[turn.id, turn.replyRevision ?? 0]] : []));
 }
 
 // Pins and summaries belong to chatPins and chatSummary alone (redesign
@@ -87,8 +130,12 @@ export class Project extends Actor {
     const previous = key.startsWith('task:') ? state[key] : null;
     let record = key.startsWith('task:') ? withChatContext(previous, withoutFeedback(next)) : next;
     if (previous?.kind === 'conversation' && record?.kind === 'conversation' && Array.isArray(record.turns)) {
-      const ratings = new Map((previous.turns ?? []).filter((turn: any) => turn?.feedback).map((turn: any) => [turn.id, turn.feedback]));
-      record = { ...record, turns: record.turns.map((turn: any) => ratings.has(turn?.id) ? { ...turn, feedback: ratings.get(turn.id) } : turn) };
+      const earlier = new Map<string, any>((previous.turns ?? []).map((turn: any) => [turn.id, turn]));
+      record = { ...record, turns: record.turns.map((turn: any) => {
+        const saved = earlier.get(turn?.id);
+        return { ...turn, ...(saved?.feedback ? { feedback: saved.feedback } : {}),
+          ...(saved?.replyRevision ? { replyRevision: saved.replyRevision } : {}) };
+      }) };
     }
     if (record?.kind === 'conversation' && (hasAttachmentHistory(previous) || hasAttachmentHistory(record)))
       record = { ...record, attachmentHistory: true };
@@ -97,33 +144,70 @@ export class Project extends Actor {
     return this.state;
   }
   // Good / Needs work on one saved reply, in one persisted assignment. The same
-  // rating again is a no-op (it keeps its first time); null clears it.
+  // rating again is a no-op (it keeps its first time); null clears it. An
+  // input with `edited` instead sets ({text, at}) or clears (null) the
+  // person's rewrite of the reply; a rating and an edit are kept apart, so
+  // changing one never drops the other. Saving the original text clears it.
   async turnFeedback(id: string, turnId: string, input: string): Promise<string> {
     const records = JSON.parse(this.state), key = 'task:' + id, task = records[key];
-    const { rating, at } = JSON.parse(input);
-    if (!['good', 'needs-work', null].includes(rating) || (rating !== null && !Number.isFinite(at)))
+    const parsed = JSON.parse(input);
+    const editing = parsed && typeof parsed === 'object' && Object.hasOwn(parsed, 'edited');
+    const { rating, at } = parsed ?? {};
+    if (!editing && (!['good', 'needs-work', null].includes(rating) || (rating !== null && !Number.isFinite(at))))
+      throw Error('Invalid feedback.');
+    if (editing && parsed.edited !== null && (typeof parsed.edited?.text !== 'string' || !Number.isFinite(parsed.edited?.at)))
       throw Error('Invalid feedback.');
     if (records['forgottenChat:' + id] || task?.kind !== 'conversation') throw Error('Conversation not found.');
     const index = (task.turns ?? []).findIndex((turn: any) => turn?.id === turnId);
     if (index < 0) throw Error('Message not found.');
     const turn = task.turns[index];
-    if (rating === null) {
-      if (!turn.feedback) return 'null';
-      const { feedback: _cleared, ...rest } = turn;
-      task.turns[index] = rest;
-    } else if (turn.feedback?.rating === rating &&
-      (!hasAttachmentHistory(task) || turn.feedback.excludedFromTuning === true)) {
+    let next: any;
+    const editReceipt = (saved: any) => JSON.stringify({
+      feedback: saved.feedback ?? null, replyRevision: saved.replyRevision ?? 0,
+    });
+    if (editing) {
+      if (!editableTurn(task, turn)) throw Error('Only a text reply in a chat can be edited.');
+      const { edited: _previous, ...rest } = turn.feedback ?? {};
+      if (parsed.edited === null || parsed.edited.text.replace(/\r\n?/g, '\n').trim() === turn.answer.text.trim()) {
+        if (!turn.feedback?.edited) return editReceipt(turn);
+        next = rest;
+      } else {
+        const edited = validEdit(parsed.edited, turn.answer.text);
+        if (!edited) throw Error('Invalid edited reply.');
+        // The same text again keeps its first time.
+        if (turn.feedback?.edited?.text === edited.text && settled(task, turn)) return editReceipt(turn);
+        const settings = records.improvementSettings;
+        const consent = settings?.paused === false && typeof settings.scheduleConsent === 'string' && typeof settings.editConsent === 'string' &&
+          parsed.edited.consent === settings.editConsent && task.useModelMemory !== false && turn.privateTurn !== true &&
+          !task.personalProfile && !hasAttachmentHistory(task) && turn.feedback?.excludedFromTuning !== true ? settings.editConsent : null;
+        next = { ...rest, edited: turn.feedback?.edited?.text === edited.text ? turn.feedback.edited :
+          { ...edited, ...(consent ? { consent } : {}) } };
+      }
+    } else if (rating === null) {
+      if (!turn.feedback?.rating) return JSON.stringify(turn.feedback ?? null);
+      const { rating: _rating, at: _at, ...rest } = turn.feedback;
+      next = rest;
+    } else if (turn.feedback?.rating === rating && settled(task, turn)) {
       return JSON.stringify(turn.feedback);
     } else {
       // Private chats and private turns never feed tuning (redesign phase 6);
       // the mark is stored with the rating so later readers need not re-derive it.
-      const excluded = task.useModelMemory === false || turn.privateTurn === true ||
-        Boolean(task.personalProfile) || hasAttachmentHistory(task);
-      const ratedAt = turn.feedback?.rating === rating ? turn.feedback.at : at;
-      task.turns[index] = { ...turn, feedback: { rating, at: ratedAt, ...(excluded ? { excludedFromTuning: true } : {}) } };
+      next = { ...turn.feedback, rating, at: turn.feedback?.rating === rating ? turn.feedback.at : at };
+    }
+    const feedback = settledFeedback(task, turn, next);
+    const { feedback: _cleared, ...rest } = turn;
+    const replyChanged = editing && (turn.feedback?.edited?.text ?? null) !== (feedback?.edited?.text ?? null);
+    task.turns[index] = { ...rest, ...(feedback ? { feedback } : {}),
+      ...(replyChanged ? { replyRevision: (turn.replyRevision ?? 0) + 1 } : {}) };
+    if (replyChanged && Array.isArray(task.summaries)) {
+      const positions = new Map(task.turns.map((item: any, i: number) => [item.id, i]));
+      task.summaries = task.summaries.filter((item: any) => {
+        const first = positions.get(item.fromTurnId), last = positions.get(item.toTurnId);
+        return typeof first === 'number' && typeof last === 'number' && (index < first || index > last);
+      });
     }
     this.state = JSON.stringify(records);
-    return JSON.stringify(task.turns[index].feedback ?? null);
+    return editing ? editReceipt(task.turns[index]) : JSON.stringify(feedback);
   }
   // A restore publishes every record and its receipt in one persisted assignment.
   // Clearing the ticket also fences a delayed commit after rollback or restart.
@@ -199,11 +283,14 @@ export class Project extends Actor {
     // must still be in this chat, in order.
     const ids = (task.turns ?? []).map((turn: any) => turn.id);
     const first = ids.indexOf(summary.fromTurnId), last = ids.indexOf(summary.toTurnId);
-    if (first < 0 || last < first) throw Error('This chat changed before the summary finished.');
+    const stamp = summarySourceEdits(task.turns ?? [], first, last);
+    if (first < 0 || last < first || (summary.sourceEdits ?? '[]') !== stamp)
+      throw Error('This chat changed before the summary finished.');
     const summaries = Array.isArray(task.summaries) ? task.summaries : [];
-    const same = summaries.find((item: any) => item.fromTurnId === summary.fromTurnId && item.toTurnId === summary.toTurnId);
+    const isRange = (item: any) => item.fromTurnId === summary.fromTurnId && item.toTurnId === summary.toTurnId;
+    const same = summaries.find((item: any) => isRange(item) && (item.sourceEdits ?? '[]') === stamp);
     if (same) return JSON.stringify(same);
-    task.summaries = [...summaries, summary].sort((a: any, b: any) => a.from - b.from).slice(-MAX_SUMMARIES);
+    task.summaries = [...summaries.filter((item: any) => !isRange(item)), summary].sort((a: any, b: any) => a.from - b.from).slice(-MAX_SUMMARIES);
     this.state = JSON.stringify(records);
     return JSON.stringify(summary);
   }
