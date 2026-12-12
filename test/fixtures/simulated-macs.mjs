@@ -1,0 +1,29 @@
+// Adapted from PR #38's declared Mac profiles. These are synthetic facts,
+// including the runtime and cache state. Names describe the inputs only.
+const profile = (name, memoryGB, {
+  availableMemoryGB = memoryGB / 2, freeDiskGB = 100, platform = 'darwin', arch = 'arm64',
+  ollamaReady = true, ollamaModelIds = [], modelCached = true, runtimeReady = true, setupError = null,
+} = {}) => ({
+  name,
+  machine: { platform, arch, memoryGB, availableMemoryGB, freeDiskGB },
+  ollama: { ready: ollamaReady, modelIds: ollamaModelIds },
+  mlx: { modelCached, runtimeReady, setupError },
+});
+
+export const simulatedMacs = [
+  profile('8 GB, fresh setup', 8, { freeDiskGB: 4, modelCached: false, runtimeReady: false }),
+  profile('8 GB, cached MLX', 8, { availableMemoryGB: 5, freeDiskGB: 0.5, ollamaReady: false }),
+  profile('8 GB, cached Ollama', 8, { freeDiskGB: 0.5, modelCached: false, runtimeReady: false,
+    ollamaModelIds: ['qwen2.5-coder:1.5b'] }),
+  ...[16, 18, 24, 32, 64, 128, 512].map(size => profile(size + ' GB, half available', size)),
+  profile('23 GB, just below tuning total', 23),
+  profile('24 GB, exact tuning minimum', 24, { availableMemoryGB: 8, freeDiskGB: 8 }),
+  profile('24 GB, available below minimum', 24, { availableMemoryGB: 7.9, freeDiskGB: 8 }),
+  profile('24 GB, disk below minimum', 24, { availableMemoryGB: 8, freeDiskGB: 7.9 }),
+  profile('24 GB, MLX download needed', 24, { modelCached: false, runtimeReady: false, ollamaReady: false }),
+  profile('24 GB, MLX runtime unavailable', 24, { runtimeReady: false, ollamaReady: false,
+    setupError: 'The local MLX runtime is unavailable in this fixture.' }),
+  profile('8 GB, neither runtime usable', 8, { availableMemoryGB: 2, modelCached: false, runtimeReady: false, ollamaReady: false }),
+  profile('32 GB, Intel Mac', 32, { arch: 'x64' }),
+  profile('32 GB, ARM64 Linux', 32, { platform: 'linux' }),
+];
