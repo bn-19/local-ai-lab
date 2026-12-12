@@ -101,6 +101,14 @@ const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{1
 const BACKGROUND_KINDS = ['model-check', 'profile-adapt', 'chat-summary', 'model-improve'];
 const emptyMemory = () => ({ items: [], settings: { useAcrossModels: true, learnFromUse: true, learnAcrossModels: false, modelsWithoutAboutYou: [], dismissedSuggestions: [] } });
 
+// Match the exact records that authorized derived memory before the same
+// Project assignment publishes a reply, guide, or weight version.
+function matchesMemorySources(records: any, guard: any): boolean {
+  const modelSettings = Object.keys(records).filter(key => key.startsWith('model:') || key.startsWith('modelMemory:')).sort();
+  return Array.isArray(guard?.values) && JSON.stringify(guard.modelSettings) === JSON.stringify(modelSettings) &&
+    guard.values.every(([key, expected]: [string, string | null]) => (JSON.stringify(records[key]) ?? null) === expected);
+}
+
 // Single persisted assignment makes every state transition atomic.
 export class Project extends Actor {
   @Persisted private state = "{}";
@@ -116,8 +124,10 @@ export class Project extends Actor {
       : '{}';
     return 'ok';
   }
-  async put(key: string, value: string): Promise<string> {
+  async put(key: string, value: string, memoryGuard?: string): Promise<string> {
     const state = JSON.parse(this.state);
+    if (memoryGuard != null && (state.accountDeletion || !matchesMemorySources(state, JSON.parse(memoryGuard))))
+      throw Error('Chat memory changed during this reply. Try again with the current memory settings.');
     const next = JSON.parse(value);
     const taskId = key.startsWith('task:') ? key.slice(5) : key.startsWith('job:') ? next?.taskId : null;
     if (taskId && state['forgottenChat:' + taskId]) throw Error('This conversation was deleted.');
@@ -134,7 +144,7 @@ export class Project extends Actor {
       record = { ...record, turns: record.turns.map((turn: any) => {
         const saved = earlier.get(turn?.id);
         return { ...turn, ...(saved?.feedback ? { feedback: saved.feedback } : {}),
-          ...(saved?.replyRevision ? { replyRevision: saved.replyRevision } : {}) };
+          ...(saved?.replyRevision ? { replyRevision: saved.replyRevision } : {}), ...(saved?.sharedMemory ? { sharedMemory: true } : {}) };
       }) };
     }
     if (record?.kind === 'conversation' && (hasAttachmentHistory(previous) || hasAttachmentHistory(record)))
@@ -406,6 +416,8 @@ export class Project extends Actor {
     let result: any = null;
     const versionAllowed = (version: any) => !version?.crossModelConsent ||
       (records.memory?.settings?.learnAcrossModels === true && records.memory.settings.learnAcrossModelsConsent === version.crossModelConsent);
+    if (['promote', 'preferences-add'].includes(change.action) && change.memoryGuard &&
+        (records.accountDeletion || !matchesMemorySources(records, change.memoryGuard))) return JSON.stringify({ conflict: 'sources' });
     if (change.action === 'attempt') {
       // A run that did not become a version: failed, stopped, kept the current
       // one or was discarded. counted runs wait the minimum interval.
