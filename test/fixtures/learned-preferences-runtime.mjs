@@ -6,6 +6,8 @@
 import assert from 'node:assert/strict';
 import { mock } from 'node:test';
 import { readFile } from 'node:fs/promises';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
 import { modelRoute } from '../../lib/model-routes.mjs';
 import ts from 'typescript';
 
@@ -18,7 +20,11 @@ const primary = actor;
 let account = 'analytics', memoryAllowed = true;
 let memoryGB = 8;
 const read = async () => JSON.parse(await actor.read());
-const save = (key, value) => actor.put(key, JSON.stringify(value));
+let beforeReplySave = null, duringVerify = null;
+const save = async (key, value, guard) => {
+  if (key.startsWith('task:') && value.turns?.at(-1)?.answer && beforeReplySave) await beforeReplySave();
+  return actor.put(key, JSON.stringify(value), guard ? JSON.stringify(guard) : undefined);
+};
 mock.module('../../lib/actors.mjs', { namedExports: {
   state: read, save,
   device: { read: async () => JSON.stringify({ queue: [], history: [] }) },
@@ -46,8 +52,34 @@ mock.module('../../lib/jobs.mjs', { namedExports: {
 const guide = 'Lead with the decision. Use at most three short bullets. Keep a calm, direct tone and skip greetings.';
 const generated = [];
 let answer = { text: guide };
+let realMLX = false, onRuntimeLookup = null;
+const stubLaunches = [];
+const managed = await import('../../lib/managed-python.mjs');
+mock.module('../../lib/managed-python.mjs', { namedExports: {
+  ...managed,
+  trainingPython: async () => { await onRuntimeLookup?.(); return '/synthetic/python'; },
+  localPythonCommand: (command, args) => ({ command, args }),
+} });
+mock.module('../../lib/local-process.mjs', { namedExports: {
+  runLocalProcess: async (_command, args, { guardLaunch }) => {
+    const run = args.at(-1);
+    const input = path.join(run, 'input.json');
+    const stagedBeforeGuard = existsSync(input);
+    const start = () => {
+      const data = JSON.parse(readFileSync(input, 'utf8'));
+      stubLaunches.push({ examples: data.brief.examples, stagedBeforeGuard, run });
+      writeFileSync(path.join(run, 'output.json'), JSON.stringify({ complete: true, raw: JSON.stringify(answer), elapsedMs: 3 }));
+      return { completion: Promise.resolve() };
+    };
+    const result = guardLaunch ? await guardLaunch(start) : start();
+    return result.completion;
+  },
+} });
+const { generateText: realGenerateText } = await import('../../lib/conversation-model.mjs');
 mock.module('../../lib/conversation-model.mjs', { namedExports: {
-  generateText: async (job, model, binding, brief, signal, instructions, format, tokens) => {
+  generateText: async (...args) => {
+    const [job, model, binding, brief, signal, instructions, format, tokens] = args;
+    if (realMLX && model.runtime === 'mlx') return realGenerateText(...args);
     signal.throwIfAborted();
     generated.push({ model, brief, instructions, tokens });
     return { value: answer, elapsedMs: 3 };
@@ -193,7 +225,7 @@ const base = { base: { fingerprint: 'fixture-base', path: '/synthetic/base' } };
 const toolArtifacts = await import('../../lib/tool-artifacts.mjs');
 mock.module('../../lib/tool-artifacts.mjs', { namedExports: {
   ...toolArtifacts,
-  verifyToolArtifacts: async binding => assert.deepEqual(binding, base),
+  verifyToolArtifacts: async binding => { assert.deepEqual(binding, base); await duringVerify?.(); },
 } });
 const weightedId = crypto.randomUUID(), fileOnlyModelId = crypto.randomUUID();
 const textId = crypto.randomUUID(), fileId = crypto.randomUUID(), fileOnlyId = crypto.randomUUID();
@@ -365,3 +397,140 @@ assert.equal(settingsOf(await read()).scheduleConsent, undefined);
 assert.equal(await runtime.improvementPassFor(enqueue), null, 'the other account remains off');
 
 console.log('Combined consent, guide, weight eligibility and attachment controls passed.');
+
+
+// Exercise current settings and queued work through the same actor and model route.
+{
+  actor = new Project();
+  memoryAllowed = true;
+  answer = { text: guide };
+  const { memorySettings, listMemory } = await import('../../lib/memory.mjs');
+  const { memoryKey } = await import('../../lib/chat-memory-scope.mjs');
+  const own = { id: chatId, kind: 'conversation', recipeKind: 'general', model: ollama, modelId,
+    personalChat: true, prepared: { binding: { id: ollama.id } }, taskPlan: { key: 'fixture' }, turns: [] };
+  const external = { ...own, id: crypto.randomUUID(), modelId: undefined, model: { ...ollama, id: 'fixture/other' },
+    turns: turns.map(turn => ({ ...turn, id: crypto.randomUUID() })) };
+  for (const turn of external.turns) turn.memoryScope = memoryKey(external);
+  actor.state = JSON.stringify({ memory: { items: [], settings: { learnAcrossModels: true } } });
+  await save('task:' + own.id, own);
+  await save('task:' + external.id, external);
+  for (const turn of external.turns) await actor.turnFeedback(external.id, turn.id, JSON.stringify({ rating: 'good', at: turn.at + 10 }));
+  await save('model:' + modelId, { id: modelId, name: 'Review summariser', kind: 'chat', baseModel: ollama, recipeKind: 'general', chatIds: [chatId], createdFromChat: chatId });
+  assert.equal((await listMemory()).settings.learnAcrossModels, false, 'an older true is not consent');
+  assert.equal((await runtime.modelImprovement(modelId)).preferences.examples, 0);
+  assert.equal((await memorySettings({ learnAcrossModels: true })).settings.learnAcrossModels, true);
+  const pending = await requestImprove(modelId);
+  assert.equal(pending.status, 202);
+  const job = (await read())['job:' + pending.body.jobId];
+  assert.ok(job.payload.crossModelConsent);
+  await memorySettings({ learnAcrossModels: false });
+  await memorySettings({ learnAcrossModels: true });
+  const before = generated.length;
+  await assert.rejects(runtime.improvementJob(job, new AbortController().signal, async () => {}), /Learning across models changed/);
+  assert.equal(generated.length, before);
+  assert.equal((await runtime.modelImprovement(modelId)).preferences.current, null);
+  await finish(job);
+}
+
+
+// Revoke in the asynchronous MLX verification window, after packing four
+// shared replies and before handing their text to any generator.
+{
+  actor = new Project();
+  memoryGB = 8;
+  const { memorySettings } = await import('../../lib/memory.mjs');
+  const { memoryKey } = await import('../../lib/chat-memory-scope.mjs');
+  const id = crypto.randomUUID(), own = crypto.randomUUID(), external = crypto.randomUUID();
+  await save('task:' + own, { id: own, kind: 'conversation', recipeKind: 'general', model: mlx, modelId: id, personalChat: true,
+    prepared: { binding: base }, taskPlan: { key: 'verification' }, turns: [] });
+  const other = { id: external, kind: 'conversation', recipeKind: 'general', model: { ...mlx, id: 'fixture/external-mlx' }, personalChat: true,
+    turns: turns.map(turn => ({ ...turn, id: crypto.randomUUID() })) };
+  for (const turn of other.turns) turn.memoryScope = memoryKey(other);
+  await save('task:' + external, other);
+  for (const turn of other.turns) await actor.turnFeedback(external, turn.id, JSON.stringify({ rating: 'good', at: turn.at }));
+  await save('model:' + id, modelRecord(id, own, [own]));
+  await memorySettings({ learnAcrossModels: true });
+  assert.equal((await runtime.modelImprovement(id)).preferences.examples, 4);
+  const receipt = await requestImprove(id);
+  assert.equal(receipt.status, 202);
+  const pending = (await read())['job:' + receipt.body.jobId];
+  let verified = false;
+  duringVerify = async () => { verified = true; await memorySettings({ learnAcrossModels: false }); };
+  const before = generated.length;
+  await assert.rejects(runtime.improvementJob(pending, new AbortController().signal, async () => {}), /replies for this guide changed/);
+  duringVerify = null;
+  assert.equal(verified, true);
+  assert.equal(generated.length, before, 'revoked examples never reach generation');
+
+  await finish(pending);
+  await memorySettings({ learnAcrossModels: true });
+  const runtimeAttempt = await requestImprove(id);
+  assert.equal(runtimeAttempt.status, 202);
+  const runtimeJob = (await read())['job:' + runtimeAttempt.body.jobId];
+  const { workspaceChange } = await import('../../lib/account-workspace.mjs');
+  let lookedUp = false;
+  realMLX = true;
+  onRuntimeLookup = async () => {
+    lookedUp = true;
+    // Same serialization boundary as HTTP settings mutations.
+    await workspaceChange(() => memorySettings({ learnAcrossModels: false }));
+  };
+  const rejected = await runtime.improvementJob(runtimeJob, new AbortController().signal, async () => {}).catch(error => error);
+  assert.equal(lookedUp, true, 'revocation happens after asynchronous runtime lookup begins');
+  assert.equal(stubLaunches.length, 0, 'rejected input never reaches the synchronous launch');
+  assert.match(rejected.message, /replies for this guide changed/);
+  onRuntimeLookup = null;
+  await finish(runtimeJob);
+
+  await memorySettings({ learnAcrossModels: true });
+  const allowed = await requestImprove(id);
+  assert.equal(allowed.status, 202);
+  const allowedJob = (await read())['job:' + allowed.body.jobId];
+  const result = await runtime.improvementJob(allowedJob, new AbortController().signal, async () => {});
+  assert.equal(result.kept, true);
+  assert.equal(stubLaunches.length, 1);
+  assert.equal(stubLaunches[0].examples.length, 4);
+  assert.equal(stubLaunches[0].stagedBeforeGuard, false);
+  assert.equal(existsSync(stubLaunches[0].run), false, 'the synthetic staging directory was removed');
+  realMLX = false;
+
+}
+
+// Change Project state after the worker's final read, within the call that
+// hands the reply to the real actor. Successful shared replies and their
+// dependent follow-ups are excluded even if the person subsequently clicks Good.
+{
+  actor = new Project();
+  const { memorySettings } = await import('../../lib/memory.mjs');
+  const { memoryKey } = await import('../../lib/chat-memory-scope.mjs');
+  const target = { id: crypto.randomUUID(), kind: 'conversation', recipeKind: 'general', model: ollama, personalChat: true,
+    prepared: { binding: { id: ollama.id } }, turns: [] };
+  const source = { ...target, id: crypto.randomUUID(), model: { ...ollama, id: 'fixture/earlier-source' },
+    turns: [{ id: crypto.randomUUID(), at: 10, request: 'Redwood turnout figures use kilograms.', answer: { kind: 'text', text: 'Noted.' } }] };
+  source.turns[0].memoryScope = memoryKey(source);
+  await save('task:' + source.id, source);
+  await save('task:' + target.id, target);
+  await memorySettings({ learnAcrossModels: true });
+  const request = 'Remind me of the Redwood turnout figures.';
+  const jobFor = (parent = null, body = request) => ({ id: crypto.randomUUID(), taskId: target.id, kind: 'conversation-turn',
+    payload: { request: body, parent, turnId: crypto.randomUUID(), mode: 'respond' } });
+  const run = job => runConversation(job, new AbortController().signal, async () => {});
+  beforeReplySave = async () => {
+    beforeReplySave = null;
+    await memorySettings({ learnAcrossModels: false });
+  };
+  await assert.rejects(run(jobFor()), /Chat memory changed during this reply/);
+  assert.ok(seen.at(-1).earlierMessages.some(item => item.chatId === source.id), 'the reply was prepared with shared recall');
+  assert.deepEqual((await read())['task:' + target.id].turns, []);
+  await memorySettings({ learnAcrossModels: true });
+  const approved = jobFor();
+  await run(approved);
+  await memorySettings({ learnAcrossModels: false });
+  const follow = jobFor(approved.payload.turnId, 'Rewrite that reply.');
+  await run(follow);
+  for (const item of [approved, follow])
+    await actor.turnFeedback(target.id, item.payload.turnId, JSON.stringify({ rating: 'good', at: Date.now() }));
+  const state = await read();
+  assert.ok(state['task:' + target.id].turns.every(turn => turn.sharedMemory === true));
+  assert.deepEqual(collectExamples(state, [target.id]), []);
+}

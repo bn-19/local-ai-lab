@@ -146,7 +146,7 @@ try {
   const after = await read();
   assert.deepEqual(collectExamples(after, [chat.id]), [], 'feedback and pins remain excluded after reread');
   const other = { ...chat, id: crypto.randomUUID(), personalChat: true };
-  const eligible = { ...after['task:' + chat.id], attachmentHistory: false, turns: after['task:' + chat.id].turns.slice(1) };
+  const eligible = { ...after['task:' + chat.id], personalChat: true, attachmentHistory: false, turns: after['task:' + chat.id].turns.slice(1) };
   const scope = { enabled: true, accountAllows: true, includeEarlierChats: true };
   assert.ok(recallCandidates({ ['task:' + chat.id]: eligible }, other, scope).length, 'positive recall control');
   assert.deepEqual(recallCandidates(after, other, scope), [], 'other chats cannot recall file-derived follow-ups');
