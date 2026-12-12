@@ -16,10 +16,11 @@ import { modelsPage } from './models-page.js';
 import { modelPage, formatBytes } from './model-page.js';
 import { personalisationPanel, modelSuggestion, suggestionCard, personalStarters, landingBanner } from './memory.js';
 import { improvementNotice, improvementOfferCard, improvementSettingsPanel } from './improvement.js';
-import { welcomePanel, shouldShowWelcome, welcomeDismissed, dismissWelcome, WELCOME_GREETING, fitBadge } from './welcome.js';
+import { welcomePanel, shouldShowWelcome, welcomeDismissed, dismissWelcome, WELCOME_GREETING } from './welcome.js';
 import { offlineBanner, reachabilityTracker } from './states.js';
 import { dataPanel } from './data-panel.js';
 import { usagePanel } from './usage-panel.js';
+import { setupDetails, setupStatus } from './setup-details.js';
 const $ = id => document.getElementById(id);
 // Non-secret: only whether this tab was paired (the token itself is never stored).
 const WAS_PAIRED='local-lab-was-paired';
@@ -39,7 +40,7 @@ const sidebar = chatSidebar({
 $('sidebar-slot').append(sidebar.element);
 const layout = sidebarLayout({shell:document.querySelector('.shell'), sidebar:$('sidebar'), toggle:$('sidebar-toggle'), backdrop:$('sidebar-backdrop'), content:$('main'),
   media: typeof window.matchMedia === 'function' ? window.matchMedia('(max-width: 800px)') : null});
-let selection=null,selectionKey='';
+let selection=null,selectionKey='',reviewVersion=0;
 const preferences=()=>({priority:$('model-priority').value,allowDownload:$('allow-download').checked,...($('download-budget').value!==''?{maxDownloadGB:Number($('download-budget').value)}:{})});
 const requestKey=()=>JSON.stringify([$ ('task').value.trim(),dataset?.id,preferences()]);
 let health=null, dataset=null, currentTask=null, activeJob=null, timer=null, busy=false, pairing=false, epoch=0, taskLoad=0;
@@ -563,33 +564,55 @@ function disconnect(force = false) {
 async function run(action) {
   try {await action();}catch(error){notify(error.message,true);}
 }
+let renderedReview = null;
 function renderRuntime() {
-  const panel=$('runtime-panel');panel.hidden=!selection;
-  if(!selection){panel.replaceChildren();return;}
-  const rec=selection.selected;
-  const installed=rec&&health?.models?.some(m=>m.id===rec.id&&m.digest?.replace(/^sha256:/,'')===rec.digest);
-  const fitOf=candidate=>fitBadge({fit:candidate?.fit,label:candidate?.fitLabel,reason:candidate?.fitReason});
-  panel.replaceChildren(el('div',{class:'runtime-row'},el('div',{},el('h2',{},rec?.id||'No compatible model'),rec?fitOf(rec):null),rec?el('button',{type:'button',class:'secondary',disabled:busy||installed||!selection.runtime.ready||!selection.approval,onClick:()=>run(install)},installed?'Ready':selection.runtime.ready?`Download · ${number(rec.downloadRequiredGB)} GB`:'Local engine setup required'):null));
-  if(rec && !installed)panel.append(el('p',{},selection.approval
-    ? 'Approve up to '+selection.approval.byteLimit.toLocaleString()+' model bytes across attempts. SHA-256 '+selection.approval.digest
+  const panel = $('runtime-panel');
+  const review = selection;
+  panel.hidden = !review;
+  if (!review) { renderedReview = null; panel.replaceChildren(); return; }
+
+  const model = review.selected;
+  const installed = model && Array.isArray(health?.models)
+    ? health.models.some(item => item.id === model.id && item.digest?.replace(/^sha256:/,'') === model.digest)
+    : model?.installed;
+  // A fresh review may see cached files before the paired inventory refreshes.
+  // In that case a zero-byte receipt should never appear as a download offer.
+  const reportedInstalled = model?.installed === true && installed === false ? null : installed;
+  const needsApproval = model && !installed && !model.installed && review.runtime?.ready === true;
+  const download = needsApproval && review.approval
+    ? el('button', { type:'button', class:'secondary', disabled:busy, onClick:event=>{
+      if (event.currentTarget.isConnected && !event.currentTarget.disabled) run(()=>install(review));
+    } }, Number.isFinite(model.downloadRequiredGB) ? `Download · ${number(model.downloadRequiredGB)} GB` : 'Download')
+    : null;
+  const open = renderedReview === review
+    ? panel.querySelector('.setup-details')?.hasAttribute('open') === true : !model;
+  renderedReview = review;
+  panel.replaceChildren(el('div', { class:'runtime-row' },
+    el('div', {}, el('h2', {}, model?.name || model?.id || 'No compatible model'),
+      model ? el('p', {}, setupStatus(model, review.machine ?? {}, review.runtime, reportedInstalled)) : null),
+    download));
+  if (needsApproval) panel.append(el('p', {}, review.approval
+    ? 'Approve up to ' + review.approval.byteLimit.toLocaleString() + ' model bytes across attempts. SHA-256 ' + review.approval.digest
     : 'Update your local companion to approve this download.'));
-  if(selection.runtimeSetup)panel.append(el('p',{},selection.runtimeSetup));
-  const details=el('details',{},el('summary',{},'Setup details'),el('dl',{},el('dt',{},'Task'),el('dd',{},selection.requirements.kind),el('dt',{},'Memory'),el('dd',{},`${number(selection.machine.memoryGB)} GB`),el('dt',{},'Free disk'),el('dd',{},`${number(selection.machine.freeDiskGB)} GB`)));
-  for(const candidate of selection.candidates)details.append(el('h3',{},candidate.id,' ',fitOf(candidate)),...(candidate.fitReason?[el('p',{},candidate.fitReason)]:[]),el('p',{},candidate.reasons.join('. ')),el('p',{},`${candidate.runtime} · ${candidate.memoryBudgetGB} GB memory budget · ${candidate.diskBudgetGB} GB disk budget`),el('p',{},candidate.tuning));
-  const source=selection.catalogSource;
-  details.append(el('p',{},source?.kind==='supabase'&&source.status==='synced'&&Number.isFinite(source.checkedAt)?'Shared catalog · successful read':'Built-in catalog'),el('p',{},selection.selectionBasis));panel.append(details,modelInventoryView(api));
+  if (review.runtimeSetup) panel.append(el('p', {}, review.runtimeSetup));
+  panel.append(setupDetails(review, { open, selectedInstalled:reportedInstalled }), modelInventoryView(api));
 }
 async function recommend() {
-  const key=requestKey(),generation=epoch;busy=true;updateConnection();notify('Checking your Mac and compatible models…');
-  try {const result=await api.post('/api/models/recommend',{request:$('task').value.trim(),...(dataset?{inputKind:dataset.kind==='document'?'document':'csv'}:{}),preferences:preferences()});if(generation!==epoch||key!==requestKey())return;selection=result;selectionKey=key;renderRuntime();hideNotice();}
-  finally{if(generation===epoch){busy=false;updateConnection();renderRuntime();}}
+  const key=requestKey(),generation=epoch,version=reviewVersion;busy=true;updateConnection();notify('Checking your Mac and compatible models…');
+  try {
+    const result=await api.post('/api/models/recommend',{request:$('task').value.trim(),...(dataset?{inputKind:dataset.kind==='document'?'document':'csv'}:{}),preferences:preferences()});
+    if(generation!==epoch || version!==reviewVersion || key!==requestKey())return;
+    selection=result;selectionKey=key;hideNotice();
+  } finally {
+    if(generation===epoch){busy=false;updateConnection();renderRuntime();}
+  }
 }
-async function install() {
+async function install(review) {
   if(busy)throw new Error('Wait for the current local job to finish.');
-  if(!selection?.selected||selectionKey!==requestKey())throw new Error('Review setup for this task first.');
+  if(!review.selected||selection!==review||selectionKey!==requestKey())throw new Error('Review setup for this task first.');
   busy=true;renderRuntime();
   try {
-    const result=await api.post('/api/models/install',selection.approval);
+    const result=await api.post('/api/models/install',review.approval);
     await watchJob(result.jobId,null);
   } catch(error){busy=false;renderRuntime();throw error;}
 }
@@ -620,7 +643,7 @@ function renderProfile() {
   $('operation').addEventListener('change',measureFields);measureFields();
 }
 async function importCSV() {
-  const file=$('csv').files[0];selection=null;selectionKey='';if(!file){dataset=null;toolBuilder.refreshDataset();$('profile').replaceChildren();$('profile').hidden=true;renderRuntime();updateConnection();return;}
+  const file=$('csv').files[0];reviewVersion++;selection=null;selectionKey='';if(!file){dataset=null;toolBuilder.refreshDataset();$('profile').replaceChildren();$('profile').hidden=true;renderRuntime();updateConnection();return;}
   dataset=null;$('profile').hidden=true;$('profile').replaceChildren();
   toolBuilder.refreshDataset();renderRuntime();updateConnection();
   if(file.size===0){$('csv').value='';throw new Error('The selected file is empty.');}
@@ -956,7 +979,7 @@ for(const input of document.querySelectorAll('input[name=appearance]')){
   input.checked=input.value===readAppearance();
   input.addEventListener('change',()=>{if(input.checked)applyAppearance(saveAppearance(input.value));});
 }
-for(const id of ['task','model-priority','allow-download','download-budget'])$(id).addEventListener('input',()=>{selection=null;selectionKey='';renderRuntime();updateConnection();});
+for(const id of ['task','model-priority','allow-download','download-budget'])$(id).addEventListener('input',()=>{reviewVersion++;selection=null;selectionKey='';renderRuntime();updateConnection();});
 $('task-form').addEventListener('submit',event=>run(()=>createTask(event)));
 $('csv').addEventListener('change',()=>run(importCSV));
 $('pair-form').addEventListener('submit',event=>{event.preventDefault();run(()=>pair($('pair-token').value));});
