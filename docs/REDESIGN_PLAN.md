@@ -95,7 +95,7 @@ What the engine has to do:
 
 Two layers:
 - **About you** (shared by all models): facts and preferences, such as name and role, preferred length and tone, formats they like (bullets, tables), languages and tools they use, and recurring projects.
-- **Model memory** (one model's chats): what that model has learned in its own work, such as recurring customers in "Email replies" or column meanings in "Sales reports". This is today's per-model memory, upgraded to meaning-based recall.
+- **Model memory** (one model's chats): what that model has learned in its own work, such as recurring customers in "Email replies" or column meanings in "Sales reports". This is today's per-model memory, upgraded to meaning-based recall. Update (December 2026): memory is one store per person. With **Every model learns from all my chats** on, recall and tuning examples come from all of the person's chats, so a new model inherits them; only weights, the exact examples each run used and scores stay per model.
 
 How memory is made:
 - After a reply, the local model may propose a memory ("Prefers replies under 150 words"). A small "Memory updated" chip appears under the reply with **Undo** and **View**. The person can also say "Remember that…" or "Forget that…".

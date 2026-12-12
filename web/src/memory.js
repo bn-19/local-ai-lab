@@ -21,9 +21,11 @@ export function personalisationPanel(api, { available = () => true, onChanged = 
   const intro = el('p', { class: 'settings-note' }, 'Notes Local Lab keeps about you on this Mac. It adds one when you say “Remember that…”, and you can add your own. Replies see them as quoted notes, never as instructions. Private chats never read or change them.');
   const across = el('input', { type: 'checkbox', role: 'switch', id: uid + '-across' });
   const learn = el('input', { type: 'checkbox', role: 'switch', id: uid + '-learn' });
+  const chats = el('input', { type: 'checkbox', role: 'switch', id: uid + '-chats' });
   const switches = el('div', { class: 'memory-switches' },
     el('label', { class: 'memory-switch', for: across.id }, across, el('span', {}, el('strong', {}, 'Use memory across models'), el('small', {}, 'About you is used by every model. Off: each model keeps only its own notes.'))),
-    el('label', { class: 'memory-switch', for: learn.id }, learn, el('span', {}, el('strong', {}, 'Learn from how I use Local Lab'), el('small', {}, 'Lets the chat’s model suggest notes, and suggests models for tasks you repeat.'))));
+    el('label', { class: 'memory-switch', for: learn.id }, learn, el('span', {}, el('strong', {}, 'Learn from how I use Local Lab'), el('small', {}, 'Lets the chat’s model suggest notes, and suggests models for tasks you repeat.'))),
+    el('label', { class: 'memory-switch', for: chats.id }, chats, el('span', {}, el('strong', {}, 'Every model learns from all my chats'), el('small', {}, 'When you switch models, the new one recalls your earlier chats and learns from the replies you rated, edited or pinned. Off: each model uses only its own chats.'))));
   const field = el('input', { type: 'text', id: uid + '-add', maxlength: MEMORY_CHARS, autocomplete: 'off', placeholder: 'Something Local Lab should remember about you' });
   const add = el('button', { type: 'submit', class: 'secondary' }, 'Add');
   const form = el('form', { class: 'memory-add' }, el('label', { for: field.id, class: 'sr-only' }, 'Add to About you'), field, add);
@@ -88,7 +90,8 @@ export function personalisationPanel(api, { available = () => true, onChanged = 
     stateSlot.hidden = !on || loaded === 'ready' || loaded === 'idle';
     across.checked = memory.settings?.useAcrossModels !== false;
     learn.checked = memory.settings?.learnFromUse !== false;
-    for (const node of [across, learn, field, add, clear, confirmYes]) node.disabled = busy || !on;
+    chats.checked = memory.settings?.learnAcrossModels !== false;
+    for (const node of [across, learn, chats, field, add, clear, confirmYes]) node.disabled = busy || !on;
     items.replaceChildren(...list(memory.items).slice().reverse().map(row));
     empty.hidden = memory.items.length > 0;
     clear.hidden = !memory.items.length || !confirm.hidden;
@@ -112,7 +115,7 @@ export function personalisationPanel(api, { available = () => true, onChanged = 
     node.dataset.highlight = 'true';
     return true;
   }
-  for (const [input, key] of [[across, 'useAcrossModels'], [learn, 'learnFromUse']]) {
+  for (const [input, key] of [[across, 'useAcrossModels'], [learn, 'learnFromUse'], [chats, 'learnAcrossModels']]) {
     input.addEventListener('change', async () => {
       const value = input.checked;
       const saved = await call(() => api.patch('/api/memory/settings', { [key]: value }), () => 'Saved.');

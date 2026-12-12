@@ -99,7 +99,7 @@ const PREFERENCE_CHARS = 1400, MAX_PREFERENCE_VERSIONS = 5, MAX_PREFERENCE_EXAMP
 const FORGOTTEN_UNDO_MS = 24 * 60 * 60 * 1000;
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const BACKGROUND_KINDS = ['model-check', 'profile-adapt', 'chat-summary', 'model-improve'];
-const emptyMemory = () => ({ items: [], settings: { useAcrossModels: true, learnFromUse: true, modelsWithoutAboutYou: [], dismissedSuggestions: [] } });
+const emptyMemory = () => ({ items: [], settings: { useAcrossModels: true, learnFromUse: true, learnAcrossModels: true, modelsWithoutAboutYou: [], dismissedSuggestions: [] } });
 
 // Single persisted assignment makes every state transition atomic.
 export class Project extends Actor {
