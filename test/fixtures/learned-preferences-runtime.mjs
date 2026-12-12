@@ -6,6 +6,8 @@
 import assert from 'node:assert/strict';
 import { mock } from 'node:test';
 import { readFile } from 'node:fs/promises';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
 import { modelRoute } from '../../lib/model-routes.mjs';
 import ts from 'typescript';
 
@@ -50,8 +52,34 @@ mock.module('../../lib/jobs.mjs', { namedExports: {
 const guide = 'Lead with the decision. Use at most three short bullets. Keep a calm, direct tone and skip greetings.';
 const generated = [];
 let answer = { text: guide };
+let realMLX = false, onRuntimeLookup = null;
+const stubLaunches = [];
+const managed = await import('../../lib/managed-python.mjs');
+mock.module('../../lib/managed-python.mjs', { namedExports: {
+  ...managed,
+  trainingPython: async () => { await onRuntimeLookup?.(); return '/synthetic/python'; },
+  localPythonCommand: (command, args) => ({ command, args }),
+} });
+mock.module('../../lib/local-process.mjs', { namedExports: {
+  runLocalProcess: async (_command, args, { guardLaunch }) => {
+    const run = args.at(-1);
+    const input = path.join(run, 'input.json');
+    const stagedBeforeGuard = existsSync(input);
+    const start = () => {
+      const data = JSON.parse(readFileSync(input, 'utf8'));
+      stubLaunches.push({ examples: data.brief.examples, stagedBeforeGuard, run });
+      writeFileSync(path.join(run, 'output.json'), JSON.stringify({ complete: true, raw: JSON.stringify(answer), elapsedMs: 3 }));
+      return { completion: Promise.resolve() };
+    };
+    const result = guardLaunch ? await guardLaunch(start) : start();
+    return result.completion;
+  },
+} });
+const { generateText: realGenerateText } = await import('../../lib/conversation-model.mjs');
 mock.module('../../lib/conversation-model.mjs', { namedExports: {
-  generateText: async (job, model, binding, brief, signal, instructions, format, tokens) => {
+  generateText: async (...args) => {
+    const [job, model, binding, brief, signal, instructions, format, tokens] = args;
+    if (realMLX && model.runtime === 'mlx') return realGenerateText(...args);
     signal.throwIfAborted();
     generated.push({ model, brief, instructions, tokens });
     return { value: answer, elapsedMs: 3 };
@@ -433,6 +461,39 @@ console.log('Combined consent, guide, weight eligibility and attachment controls
   duringVerify = null;
   assert.equal(verified, true);
   assert.equal(generated.length, before, 'revoked examples never reach generation');
+
+  await finish(pending);
+  await memorySettings({ learnAcrossModels: true });
+  const runtimeAttempt = await requestImprove(id);
+  assert.equal(runtimeAttempt.status, 202);
+  const runtimeJob = (await read())['job:' + runtimeAttempt.body.jobId];
+  const { workspaceChange } = await import('../../lib/account-workspace.mjs');
+  let lookedUp = false;
+  realMLX = true;
+  onRuntimeLookup = async () => {
+    lookedUp = true;
+    // Same serialization boundary as HTTP settings mutations.
+    await workspaceChange(() => memorySettings({ learnAcrossModels: false }));
+  };
+  const rejected = await runtime.improvementJob(runtimeJob, new AbortController().signal, async () => {}).catch(error => error);
+  assert.equal(lookedUp, true, 'revocation happens after asynchronous runtime lookup begins');
+  assert.equal(stubLaunches.length, 0, 'rejected input never reaches the synchronous launch');
+  assert.match(rejected.message, /replies for this guide changed/);
+  onRuntimeLookup = null;
+  await finish(runtimeJob);
+
+  await memorySettings({ learnAcrossModels: true });
+  const allowed = await requestImprove(id);
+  assert.equal(allowed.status, 202);
+  const allowedJob = (await read())['job:' + allowed.body.jobId];
+  const result = await runtime.improvementJob(allowedJob, new AbortController().signal, async () => {});
+  assert.equal(result.kept, true);
+  assert.equal(stubLaunches.length, 1);
+  assert.equal(stubLaunches[0].examples.length, 4);
+  assert.equal(stubLaunches[0].stagedBeforeGuard, false);
+  assert.equal(existsSync(stubLaunches[0].run), false, 'the synthetic staging directory was removed');
+  realMLX = false;
+
 }
 
 // Change Project state after the worker's final read, within the call that
