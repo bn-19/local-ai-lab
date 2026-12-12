@@ -15,7 +15,7 @@ const records = () => projects.get(accountId());
 mock.module('../../lib/actors.mjs', {namedExports:{
   state: async () => structuredClone(records()),
   save: async (key, value) => { records()[key] = structuredClone(value); },
-  device: { read:async () => '{"queue":[]}' },
+  device: { read:async () => '{"queue":[]}', forgetConversation:async () => {} },
   project: {
     async workspaceRestore(action, ticket, receipt, input) {
       const saved = records();
@@ -28,6 +28,11 @@ mock.module('../../lib/actors.mjs', {namedExports:{
       Object.assign(saved, JSON.parse(input), { ['workspaceImport:' + receipt]:true });
       delete saved.workspaceImportPending;
       return 'committed';
+    },
+    async forgetConversation(id) {
+      const snapshot = records();
+      delete snapshot['task:' + id];
+      snapshot['forgottenChat:' + id] = true;
     },
     async finishInstantConversation(id, input) {
       const { initialTask, job, turn } = JSON.parse(input);
@@ -48,7 +53,12 @@ mock.module('../../lib/general-conversation.mjs', {namedExports:{
     if (bound) assert.deepEqual(bound, model);
     return {model, modelCached:false, runtimeReady:false, downloadGB:1};
   },
-  generalTurn:assert.fail,
+  generalTurn:async (job, task) => {
+    assert.equal(job.payload.request, 'Write a synthetic model reply.');
+    const { recordUsage } = await import('../../lib/usage-meter.mjs');
+    recordUsage(job.id, { inputTokens:100000, outputTokens:10000 });
+    return { prepared:task.prepared, action:'respond', modelMs:1, answer:{ kind:'text', text:'Synthetic transcript.' } };
+  },
 }});
 
 try {
@@ -57,12 +67,25 @@ try {
   const { recallCandidates } = await import('../../lib/history-recall.mjs');
   const { catalog } = await import('../../lib/model-catalog.mjs');
   const { workspaceExportRecords } = await import('../../lib/workspace-records.mjs');
-  const { checkChatId } = await import('../../lib/account-workspace.mjs');
-  const { conversationPlan, queueConversation } = await import('../../lib/conversations.mjs');
+  const { checkChatId, forgetChat } = await import('../../lib/account-workspace.mjs');
+  const { conversationPlan, queueConversation, runConversation } = await import('../../lib/conversations.mjs');
+  const { usageRoute } = await import('../../lib/usage-meter.mjs');
+  const meter = async () => (await usageRoute({ method:'GET', pathname:'/api/usage/cloud-cost', read:async () => records() })).body;
+  const generateRecordedReply = async id => {
+    const request = 'Write a synthetic model reply.';
+    records()['task:' + id] = { id, kind:'conversation', recipeKind:'general', request, createdAt:Date.now(), model,
+      useModelMemory:false, prepared:{selected:'baseline'}, status:'ready', turns:[] };
+    await runConversation({ id:crypto.randomUUID(), taskId:id, kind:'conversation-turn',
+      payload:{ request, parent:null, turnId:crypto.randomUUID(), mode:'respond' } }, new AbortController().signal, async () => {});
+    assert.equal((await meter()).periods.allTime.usd, 0.30);
+    return records()['task:' + id].turns[0];
+  };
   const password = 'only for the synthetic archive';
   const { account:source } = await registerAccount({name:'Fixture source',password,adoptExisting:true});
   const { account:fullTarget } = await registerAccount({name:'Fixture full archive destination',password});
   const { account:target } = await registerAccount({name:'Fixture destination',password});
+  const { account:meteredTarget } = await registerAccount({name:'Fixture destination with locally generated reply',password});
+  projects.set(meteredTarget.id, {});
   projects.set(source.id, {});
   projects.set(fullTarget.id, {});
   projects.set(target.id, {});
@@ -82,10 +105,7 @@ try {
     await checkChatId(backedId);
     const modelFree = records()['task:' + id];
     modelFree.reviewRestoredModel = true; // Archive written by a build that restored this chat before the fix.
-    records()['task:' + backedId] = {
-      ...modelFree, id:backedId, model, prepared:{selected:'baseline'},
-      turns:[{...modelFree.turns[0], id:crypto.randomUUID()}],
-    };
+    await generateRecordedReply(backedId);
     const tombstone = crypto.randomUUID();
     records()['model:' + tombstone] = { id: tombstone, status: 'deleted' };
     assert.deepEqual((await workspaceArchiveScope()).exclusions, []);
@@ -103,6 +123,9 @@ try {
       assert.notEqual(restored.turns[0].id, turnId);
       assert.equal(restored.reviewRestoredModel, undefined);
       assert.equal(modelBacked.reviewRestoredModel, true);
+      assert.equal(modelBacked.turns[0].answer.text, 'Synthetic transcript.');
+      assert.equal(modelBacked.turns[0].usage, undefined);
+      assert.equal((await meter()).savings.hasUsage, false, 'restoring into an empty workspace adds no metered usage');
 
       restored.reviewRestoredModel = true; // Also handle workspaces already imported with a stale flag.
       const hint = 'I subtracted 3 from both sides. Give me the next hint.';
@@ -130,6 +153,20 @@ try {
       assert.equal(backedPlan.instantReply, undefined);
       assert.deepEqual(backedPlan.model, model);
       await assert.rejects(submit(modelBacked.id, backedNext), /Approve the local download/);
+    });
+    await withAccount(meteredTarget.id, async () => {
+      const localId = crypto.randomUUID();
+      const first = await generateRecordedReply(localId);
+      const restored = await restoreWorkspace(handle, password);
+      assert.equal(restored.chats, 2);
+      const imported = Object.values(records()).find(task => task.kind === 'conversation' && task.id !== localId && task.model.runtime === 'mlx');
+      assert.deepEqual(imported.turns[0].answer, first.answer);
+      assert.notEqual(imported.turns[0].id, first.id);
+      assert.equal((await meter()).periods.allTime.usd, 0.30, 'retaining a generated turn alongside a restore does not double-count');
+      await forgetChat(imported.id, {confirm:true});
+      assert.equal((await meter()).periods.allTime.usd, 0.30);
+      await forgetChat(localId, {confirm:true});
+      assert.equal((await meter()).savings.hasUsage, false, 'deleting the locally generated turn removes the usage');
     });
   } finally {
     await handle.close();
