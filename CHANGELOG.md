@@ -4,6 +4,7 @@
 
 - Draft tuning examples from a chat's task description with its local model. Drafts can be edited, approved or removed, and only approved examples are used to tune.
 - Offer a one-time shortcut to Settings › Improvement when a model is made from a chat. Scheduled improvement is off by default and can only be enabled in account Settings. Dismissing the suggestion applies only to that model. Show improvement progress on model cards and pages.
+- Make the one-time improvement suggestion for models that can improve only through learned preferences, such as Ollama general chats; their card describes the local style guide instead of weight training.
 - Add learned preferences for eligible local MLX and Ollama chats, including on Macs too small for weight tuning. The guide uses replies explicitly marked Good and can be viewed, turned off, or rolled back on the model page.
 - Attach a text or code file, a PDF or a Word document to a message in an ordinary chat. The file stays on this Mac, is quoted to the model as data (whole when it fits, otherwise matching passages, and the message says so), and turns with a file never feed background improvement. CSV attachments keep their existing analytics path.
 - Label every reviewed model as running well, close, or too big for this Mac, suggest one starter model on first launch by memory tier, and prefer larger reviewed models on Macs with more memory.
