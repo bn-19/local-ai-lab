@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Decide background improvement on held-out replies with a local pairwise judge (the original base model, both A/B orders, strict verdicts), keeping exact fixed checks required and word overlap as a recorded fallback.
+- Decide background improvement on held-out replies with a local pairwise judge (the original base model, both A/B orders, strict verdicts), keeping exact fixed checks required. If the judge can’t run or can’t decide, the check is inconclusive and the current version stays; word overlap is only recorded and never keeps a new version.
 - Draft tuning examples from a chat's task description with its local model. Drafts can be edited, approved or removed, and only approved examples are used to tune.
 - Offer a one-time shortcut to Settings › Improvement when a model is made from a chat. Scheduled improvement is off by default and can only be enabled in account Settings. Dismissing the suggestion applies only to that model. Show improvement progress on model cards and pages.
 - Add learned preferences for eligible local MLX and Ollama chats, including on Macs too small for weight tuning. The guide uses replies explicitly marked Good and can be viewed, turned off, or rolled back on the model page.

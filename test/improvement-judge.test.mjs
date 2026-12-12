@@ -1,6 +1,7 @@
 // The local pairwise judge for background improvement: strict verdict
 // parsing, quoting untrusted text, position-swap aggregation, the promotion
-// decision (judge win, loss, tie, clear loss, fallback to word overlap) and
+// decision (judge win, loss, tie, clear loss; inconclusive keeps the current
+// version, word overlap never decides) and
 // the judge process running only inside the improvement job's Device
 // reservation. No model runs here: the judge model is a stand-in.
 import test from 'node:test';
@@ -121,7 +122,7 @@ test('judgement: outputs matched by id in any order; missing or malformed answer
     [['heldout-1', 'candidate', true], ['heldout-2', 'tie', false], ['heldout-3', 'tie', false]]);
   const none = judgement(final, prepared, ['nonsense', '', '{"verdict":"maybe"}']);
   assert.equal(none.available, false); assert.match(none.error, /no readable verdict/);
-  // Readable answers in one order only never make a judgement: word overlap decides then.
+  // Readable answers in one order only never make a judgement: the check is inconclusive then.
   const halves = judgement(final, prepared, prepared.prompts.map(prompt => ({ id: prompt.id, raw: prompt.order === 'current-first' ? '{"verdict":"B"}' : 'B' })));
   assert.equal(halves.available, false); assert.equal(halves.wins, 0);
   assert.equal(judgement(final, { prompts: [], identical: ['heldout-1', 'heldout-2', 'heldout-3'] }, []).available, true, 'nothing to judge is still a judgement');
@@ -131,7 +132,7 @@ test('judgement: outputs matched by id in any order; missing or malformed answer
 });
 
 const verdicts = ({ wins = 0, losses = 0, ties = 0, clearLosses = 0 } = {}) => ({ available: true, wins, losses, ties, clearLosses, judged: wins + losses + ties, cases: [] });
-test('promotion: the judge decides held-out cases; fixed checks stay exact and required; overlap is the fallback', () => {
+test('promotion: the judge decides held-out cases; fixed checks stay exact and required; inconclusive keeps the current version', () => {
   // Win: more wins than losses, none clearly lost. The overlap regression on
   // heldout-1 is recorded but does not block a judged win.
   const overlapLost = result({ before: [1, 0, 1, 1, 1], after: [0, 1, 1, 1, 1] });
@@ -157,20 +158,28 @@ test('promotion: the judge decides held-out cases; fixed checks stay exact and r
   assert.equal(judgeNeeded(missed, final), false);
   assert.equal(judgeNeeded(result({ weights: 0 }), final), false, 'unchanged weights are never judged');
   assert.equal(judgeNeeded(result(), final), true);
-  // Fallback: the judge could not run, so word overlap decides and the reason says so.
+  // The judge could not run, or gave too many unreadable answers to decide:
+  // inconclusive, so the current version stays, even where word overlap
+  // (result(): a held-out gain, nothing lost) would have kept the candidate.
+  const inconclusive = 'The local judge couldn’t decide which replies were better, so the current version was kept.';
   const failed = { available: false, error: 'Local process exceeded time limit' };
-  const fallbackKept = promotionDecision(result(), final, failed);
-  assert.equal(fallbackKept.promoted, true); assert.equal(fallbackKept.method, 'overlap');
-  assert.match(fallbackKept.reason, /could not compare the replies, so word overlap decided/);
-  const fallbackLost = promotionDecision(overlapLost, final, failed);
-  assert.equal(fallbackLost.promoted, false); assert.match(fallbackLost.reason, /wrong that the current version got right\. A local judge could not/);
+  const unreadable = judgement(final, judgePrompts(final, result()), ['nonsense', '{"verdict":"maybe"}', 'B', '']);
+  assert.equal(unreadable.available, false);
+  for (const [label, judged] of [['failed', failed], ['unreadable', unreadable], ['no judge', null]]) {
+    const decision = promotionDecision(result(), final, judged);
+    assert.equal(decision.promoted, false, label);
+    assert.equal(decision.inconclusive, true, label);
+    assert.equal(decision.reason, inconclusive, label);
+    assert.doesNotMatch(decision.reason, /overlap/, label);
+    assert.deepEqual(decision.overlap, { candidate: 4, current: 3, total: 5, gain: true, lost: 0 }, label + ': overlap is still recorded');
+    assert.equal(promotionDecision(overlapLost, final, judged).promoted, false, label);
+  }
+  assert.equal(promotionDecision(result(), final, failed).judge, failed, 'the failed judge result is kept with the decision');
   // Nothing went to the judge (identical replies): the reason says so, not that a judge decided.
   const same = promotionDecision(result(), final, { ...verdicts({ ties: 3 }), prompts: 0 });
   assert.equal(same.promoted, false); assert.match(same.reason, /same replies as the current version/); assert.doesNotMatch(same.reason, /judge/);
   // Unreadable answers are named in the reason.
   assert.match(promotionDecision(result(), final, { ...verdicts({ ties: 3 }), prompts: 6, malformed: 2 }).reason, /2 judge answers were unreadable/);
-  // Without any judge the earlier overlap rule is unchanged.
-  assert.equal(promotionDecision(result(), final).reason, '');
   assert.equal(judgedHeldOut(verdicts({ wins: 1 })).promoted, true);
 });
 

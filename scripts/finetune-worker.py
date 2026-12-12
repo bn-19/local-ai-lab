@@ -22,11 +22,12 @@ def _finite_number(value, label, minimum=0):
 # pass when their token-overlap F1 or character similarity reaches the
 # threshold. Fixed checks and every other case stay exact. This is a rough
 # measure of "close to the reply the person kept", not a judgement of quality.
-# For background improvement this is now the secondary signal: the companion
-# (lib/model-improvement.mjs promotionDecision) asks a local pairwise judge
-# (scripts/improvement-judge-worker.py) about held-out replies and uses this
-# overlap rule only when the judge can't run. The gate below is recorded in
-# result.json either way.
+# For background improvement this is only a recorded secondary number: the
+# companion (lib/model-improvement.mjs promotionDecision) asks a local
+# pairwise judge (scripts/improvement-judge-worker.py) about held-out replies,
+# and when the judge can't decide the current version stays. The gate below
+# is recorded in result.json but never keeps a background-improvement
+# candidate.
 SIMILAR_THRESHOLD = 0.6
 
 
@@ -295,7 +296,12 @@ def _run(run, manifest):
         'runtimeVersions':{package:importlib.metadata.version(package) for package in ['mlx','mlx-lm','transformers']},
     }
     _write_json(run / 'result.json', result)
-    _announce('Training review complete; '+('candidate promoted' if gate['promoted'] else 'base model retained'))
+    # Background improvement is decided later by the local judge, not by this
+    # overlap gate: don't announce a promotion it did not make.
+    if manifest.get('modelImprovement'):
+        _announce('Training review complete; checking the new version')
+    else:
+        _announce('Training review complete; '+('candidate promoted' if gate['promoted'] else 'base model retained'))
 
 
 SCORE_INPUT_BYTES = 256 * 1024

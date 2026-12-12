@@ -153,7 +153,7 @@ export function improvementSection(api, { onChanged = () => {}, onReviewSettings
     }));
     const weights = current.weightsSupported !== false;
     privacy.textContent = 'Examples stay on this Mac. Private chats and turns, chats with memory off or attachments, and replies you exclude are left out.' +
-      (weights ? ' A weight version is kept only when it does better on checks it never trained on: a local judge on this Mac compares its replies with the current version’s, or a word-overlap check when the judge can’t run. A kept version can still reflect replies from chats deleted later. Removing that version or model deletes those weights.' : '');
+      (weights ? ' A weight version is kept only when it does better on checks it never trained on: a local judge on this Mac compares its replies with the current version’s. If the judge can’t decide, the current version stays. A kept version can still reflect replies from chats deleted later. Removing that version or model deletes those weights.' : '');
     versionsTitle.hidden = !weights; versions.hidden = !weights;
     renderPreferences(current.preferences);
     const attempts = weights ? current.tried || [] : [];
