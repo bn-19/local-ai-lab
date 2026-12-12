@@ -19,6 +19,7 @@ import { improvementNotice, improvementOfferCard, improvementSettingsPanel } fro
 import { welcomePanel, shouldShowWelcome, welcomeDismissed, dismissWelcome, WELCOME_GREETING, fitBadge } from './welcome.js';
 import { offlineBanner, reachabilityTracker } from './states.js';
 import { dataPanel } from './data-panel.js';
+import { usagePanel } from './usage-panel.js';
 const $ = id => document.getElementById(id);
 // Non-secret: only whether this tab was paired (the token itself is never stored).
 const WAS_PAIRED='local-lab-was-paired';
@@ -67,7 +68,11 @@ const dataSettings = dataPanel({
   onOpenModels: () => { settings.close({returnFocus:false}); view('models'); },
 });
 $('settings-data').append(dataSettings.element);
-const settings = settingsDialog($('settings-dialog'), {onSelect: tab => { if (tab === 'account') renderAccountSettings(); if (tab === 'personalisation') void memoryPanel.load(); if (tab === 'improvement') void improvementSettings.load(); },
+// Settings › Cloud API cost displays local token counts at published standard rates.
+const cloudCostAvailable = () => api.connected && !api.needsSignIn && supports('cloudCostMeter');
+const usageSettings = usagePanel(api, {available: cloudCostAvailable});
+$('settings-usage').append(usageSettings.element);
+const settings = settingsDialog($('settings-dialog'), {onSelect: tab => { if (tab === 'savings') void usageSettings.load(); if (tab === 'account') renderAccountSettings(); if (tab === 'personalisation') void memoryPanel.load(); if (tab === 'improvement') void improvementSettings.load(); },
   fallbackFocus: () => [$('sidebar-toggle'), $('main')]});
 const models = modelsPage({
   api,
@@ -472,6 +477,7 @@ function updateConnection() {
   $('account-link').setAttribute('aria-label', accountName ? accountName + ' · Settings' : accountLabel === 'Sign in' ? 'Sign in to your local account' : 'Settings');
   mac.update({connected:api.connected, machine:health?.machine?.chip || ''});
   $('settings-tab-improvement').hidden = !improving();
+  $('settings-tab-savings').hidden = !cloudCostAvailable();
   $('settings-mac-connection').textContent = api.connected ? (api.sameOrigin ? 'Connected on this Mac' : 'Paired with your Mac') : 'Not connected';
   $('settings-mac-machine').textContent = api.connected ? [health?.machine?.chip, Number.isFinite(health?.machine?.memoryGB) ? number(health.machine.memoryGB) + ' GB memory' : null].filter(Boolean).join(' · ') || 'Not reported' : 'Not connected';
   $('settings-connect').hidden = api.connected;
