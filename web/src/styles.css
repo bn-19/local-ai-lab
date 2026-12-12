@@ -1167,6 +1167,14 @@ main:has(> #conversation-view:not([hidden])) { display: flex; flex-direction: co
 .chat-reply-body details { margin-top: 10px; color: var(--muted); font-size: 13px; }
 .chat-note { margin: 10px 0 0; font-size: 13px; }
 .chat-context-sources .context-excerpt { white-space: pre-wrap; overflow-wrap: anywhere; }
+.chat-edited { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin-top: 6px; }
+.chat-edited small { font-size: 12px; }
+.chat-edited .chat-original-details { margin-top: 0; }
+.chat-original { margin: 6px 0; white-space: pre-line; overflow-wrap: anywhere; color: var(--muted); }
+.chat-edit-form { display: grid; gap: 8px; }
+.chat-edit-text { font-size: 16px; }
+.chat-edit-hint { font-size: 12px; }
+.chat-edit-buttons { display: flex; gap: 8px; }
 .chat-reply-body .text-button { font-size: 13px; }
 .research-answer .chat-answer { margin: 0 0 6px; }
 .research-citation { margin: 0 0 14px; padding: 12px 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); color: var(--ink); font-size: 14px; }
