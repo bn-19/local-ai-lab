@@ -322,6 +322,74 @@ test('state refresh updates a saved edit in place and leaves a dirty editor, foc
   assert.equal(scroll.scrollTop, 170);
 });
 
+const revisionFixture = (t, post) => {
+  const { document, window } = dom(t);
+  const chat = conversationWorkspace({get:async()=>({}), post}, {canChat:()=>true, canEditReplies:()=>true});
+  document.body.append(chat.element);
+  const original = {id:TURN, request:'Choose a venue', answer:{kind:'text',text:'Birch'}};
+  const record = (turn, id = CHAT) => ({id, kind:'conversation', recipeKind:'general', model:{id:'local'}, turns:[turn]});
+  const saved = (text, replyRevision) => ({...original, replyRevision, ...(text === null ? {} : {feedback:{edited:{text, at:replyRevision}}})});
+  const refresh = (...tasks) => chat.observe({tasks,jobs:[]});
+  const text = () => chat.element.querySelector('.chat-answer').textContent;
+  function edit(value) {
+    chat.element.querySelector('.chat-edit').click();
+    const form = chat.element.querySelector('.chat-edit-form');
+    form.querySelector('textarea').value = value;
+    form.dispatchEvent(new window.Event('submit', {cancelable:true}));
+  }
+  chat.open(record(original));
+  return {chat, original, record, saved, refresh, text, edit};
+};
+
+test('older polls cannot replace two acknowledged edits before either appears in a poll', async t => {
+  let revision = 0;
+  const {chat, original, record, saved, refresh, text, edit} = revisionFixture(t, async (_path, {text}) =>
+    ({turnId:TURN, edited:{text}, replyRevision:++revision}));
+  edit('Cedar'); await flush();
+  assert.equal(text(), 'Cedar');
+  edit('Maple'); await flush();
+  assert.equal(text(), 'Maple');
+  refresh(record(saved('Cedar', 1)));
+  assert.equal(text(), 'Maple');
+  refresh(record(saved('Maple', 2)));
+  refresh(record(saved('Cedar', 1)));
+  assert.equal(text(), 'Maple');
+  const other = '5f1d8f62-6a4b-4d0f-9d4e-2f9a3c1b7e11';
+  const otherRecord = record(saved('Aspen', 4), other);
+  refresh(record(saved('Cedar', 1)), otherRecord);
+  chat.open(otherRecord);
+  assert.equal(text(), 'Aspen', 'the same turn ID in a distinct conversation has its own revision');
+  chat.open(record(original));
+  assert.equal(text(), 'Maple', 'reopening cannot replace the latest committed edit with an older record');
+});
+
+test('a newer restore beats a local edit and a delayed edit acknowledgement', async t => {
+  let resolveSave;
+  const {chat, record, saved, refresh, text, edit} = revisionFixture(t, () => new Promise(resolve => { resolveSave = resolve; }));
+  edit('Cedar');
+  resolveSave({turnId:TURN, edited:{text:'Cedar'}, replyRevision:1});
+  await flush();
+  assert.equal(text(), 'Cedar');
+  refresh(record(saved(null, 2)));
+  assert.equal(text(), 'Birch', 'a restored original can match the text before the edit');
+  edit('Maple');
+  refresh(record(saved(null, 4)));
+  resolveSave({turnId:TURN, edited:{text:'Maple'}, replyRevision:3});
+  await flush();
+  assert.equal(text(), 'Birch', 'a late save receipt cannot overwrite a newer restore');
+  assert.equal(chat.element.querySelector('.chat-edited'), null);
+  refresh(record(saved('Maple', 3)));
+  assert.equal(text(), 'Birch');
+  edit('Aspen');
+  resolveSave({turnId:TURN, edited:{text:'Aspen'}, replyRevision:5});
+  await flush();
+  chat.element.querySelector('.chat-edit-restore').click();
+  resolveSave({turnId:TURN, edited:null, replyRevision:6});
+  await flush();
+  refresh(record(saved('Aspen', 5)));
+  assert.equal(text(), 'Birch', 'an acknowledged restore also supersedes older polls');
+});
+
 test('copyToClipboard prefers the async clipboard and reports when neither path works', async t => {
   const { document } = dom(t);
   const original = Object.getOwnPropertyDescriptor(globalThis, 'navigator');

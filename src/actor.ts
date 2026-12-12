@@ -162,17 +162,20 @@ export class Project extends Actor {
     if (index < 0) throw Error('Message not found.');
     const turn = task.turns[index];
     let next: any;
+    const editReceipt = (saved: any) => JSON.stringify({
+      feedback: saved.feedback ?? null, replyRevision: saved.replyRevision ?? 0,
+    });
     if (editing) {
       if (!editableTurn(task, turn)) throw Error('Only a text reply in a chat can be edited.');
       const { edited: _previous, ...rest } = turn.feedback ?? {};
       if (parsed.edited === null || parsed.edited.text.replace(/\r\n?/g, '\n').trim() === turn.answer.text.trim()) {
-        if (!turn.feedback?.edited) return JSON.stringify(turn.feedback ?? null);
+        if (!turn.feedback?.edited) return editReceipt(turn);
         next = rest;
       } else {
         const edited = validEdit(parsed.edited, turn.answer.text);
         if (!edited) throw Error('Invalid edited reply.');
         // The same text again keeps its first time.
-        if (turn.feedback?.edited?.text === edited.text && settled(task, turn)) return JSON.stringify(turn.feedback);
+        if (turn.feedback?.edited?.text === edited.text && settled(task, turn)) return editReceipt(turn);
         const settings = records.improvementSettings;
         const consent = settings?.paused === false && typeof settings.scheduleConsent === 'string' && typeof settings.editConsent === 'string' &&
           parsed.edited.consent === settings.editConsent && task.useModelMemory !== false && turn.privateTurn !== true &&
@@ -204,7 +207,7 @@ export class Project extends Actor {
       });
     }
     this.state = JSON.stringify(records);
-    return JSON.stringify(feedback);
+    return editing ? editReceipt(task.turns[index]) : JSON.stringify(feedback);
   }
   // A restore publishes every record and its receipt in one persisted assignment.
   // Clearing the ticket also fences a delayed commit after rollback or restart.

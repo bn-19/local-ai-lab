@@ -1128,12 +1128,35 @@ export function conversationWorkspace(
     controls();
     fit();
   }
-  // The person's own version of a reply: one saved this session (null when
-  // they restored the original) or the saved record's.
   const savedEdit = turn => turn?.feedback?.edited?.text ?? null;
+  const editKey = (chatId, turnId) => chatId + ':' + turnId;
+  const editRevision = reply => Number.isSafeInteger(reply?.replyRevision) && reply.replyRevision >= 0
+    ? reply.replyRevision : null;
+  // A poll, reopen, or save receipt can arrive out of order. The committed
+  // revision applies equally to edited text and a restored original (null).
+  function rememberEdit(key, text, revision, previous) {
+    const current = edits.get(key);
+    if (current?.revision != null && (revision === null || revision < current.revision)) return false;
+    edits.set(key, { text, revision, previous });
+    return true;
+  }
+  function observeEdits(record) {
+    for (const turn of record.turns ?? []) {
+      const key = editKey(record.id, turn.id);
+      const revision = editRevision(turn), text = savedEdit(turn);
+      if (revision !== null) {
+        rememberEdit(key, text, revision);
+      } else {
+        // Older companions do not report revisions. Keep their original
+        // reconciliation behavior until a versioned snapshot is available.
+        const pending = edits.get(key);
+        if (pending?.revision === null && (text === pending.text || text !== pending.previous)) edits.delete(key);
+      }
+    }
+  }
   const editedOf = turn => {
-    const current = displayedTurns.get(turn.id) ?? turn;
-    const text = edits.has(turn.id) ? edits.get(turn.id).text : savedEdit(current);
+    const known = edits.get(editKey(task?.id, turn.id));
+    const text = known ? known.text : savedEdit(displayedTurns.get(turn.id) ?? turn);
     return typeof text === 'string' && text.trim() ? text : null;
   };
   const shownText = turn => editedOf(turn) ?? turn.answer?.text;
@@ -1211,12 +1234,14 @@ export function conversationWorkspace(
       saving = true; note.textContent = '';
       const scope = workspaceEpoch;
       const previous = savedEdit(displayedTurns.get(turn.id) ?? turn);
+      const key = editKey(record.id, turn.id);
       try {
         const saved = await api.post('/api/conversations/' + record.id + '/turns/' + turn.id + '/edit', { text });
         if (scope !== workspaceEpoch) return false;
-        edits.set(turn.id, { text: saved?.edited?.text ?? null, previous });
-        render();
-        note.textContent = status(editedOf(turn));
+        const savedText = saved?.edited?.text ?? null;
+        const applied = rememberEdit(key, savedText, editRevision(saved), previous);
+        if (task?.id === record.id) replyViews.get(turn.id)?.();
+        if (applied) note.textContent = status(savedText);
         return true;
       } catch (error) {
         note.textContent = error.message;
@@ -1324,10 +1349,7 @@ export function conversationWorkspace(
     if (task?.id !== record.id) onChatSelected(record.id);
     if (record.writingStyle?.savedAt !== task?.writingStyle?.savedAt) guideDirty = false;
     task = record;
-    displayedTurns = new Map(record.turns.map(turn => {
-      const previous = displayedTurns.get(turn.id);
-      return [turn.id, (previous?.replyRevision ?? 0) > (turn.replyRevision ?? 0) ? previous : turn];
-    }));
+    displayedTurns = new Map(record.turns.map(turn => [turn.id, turn]));
     const scroll = element.closest('.body') ?? document.scrollingElement;
     const top = scroll?.scrollTop;
     for (const update of replyViews.values()) update();
@@ -1493,18 +1515,12 @@ export function conversationWorkspace(
       button.textContent = 'Use guide · ' + record.writingStyle.text.slice(0,80);
     }
     for (const [guideId, button] of guideButtons) if (!available.has(guideId)) { button.remove(); guideButtons.delete(guideId); }
-    // A saved rating or edit that matches the snapshot no longer needs the local copy.
+    // A saved rating that matches the snapshot no longer needs the local copy.
     for (const [turnId, rating] of ratings) {
       const saved = state.tasks?.flatMap(t => t.turns || []).find(turn => turn.id === turnId);
       if (saved && (saved.feedback?.rating ?? null) === rating) ratings.delete(turnId);
     }
-    for (const [turnId, { text, previous }] of edits) {
-      const saved = state.tasks?.flatMap(t => t.turns || []).find(turn => turn.id === turnId);
-      // Keep the just-saved text during an older poll, then take the next
-      // authoritative saved value even if another window edited it again.
-      if (saved && (saved.replyRevision ?? 0) >= (displayedTurns.get(turnId)?.replyRevision ?? 0) &&
-          (savedEdit(saved) === text || savedEdit(saved) !== previous)) edits.delete(turnId);
-    }
+    for (const record of state.tasks ?? []) observeEdits(record);
     controls();
     if (!id) return;
     const record = state.tasks?.find((t) => t.id === id);
@@ -1557,6 +1573,7 @@ export function conversationWorkspace(
     if (record.turns?.some(turn=>turn.id === submissions.get(record.id)?.payload.turnId)) submissions.delete(record.id);
     saveDraft();
     reset();
+    observeEdits(record);
     draw(record);
     const draft = drafts.get(record.id);
     if (draft) { prompt.value = draft.prompt; incoming.value = draft.incoming; }

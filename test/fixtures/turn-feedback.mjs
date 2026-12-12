@@ -156,11 +156,15 @@ console.log('turn feedback route ok');
   assert.equal(checkEdit(chatId, reply, { text: ' line one\r\nline\ttwo ' }), 'line one\nline\ttwo', 'newlines and tabs are plain text');
   assert.equal(checkEdit(chatId, reply, { text: null }), null);
 
+  // Existing unversioned records start at revision zero; an untouched restore is a no-op.
+  assert.equal((await setTurnEdit(chatId, reply, { text: null }, 99)).replyRevision, 0);
   // Save, repeat (keeps the first time), then rate: the rating and the edit stay apart.
   let answer = await setTurnEdit(chatId, reply, { text: 'Morning: the science museum, then lunch.' }, 100);
-  assert.deepEqual(answer, { turnId: reply, edited: { text: 'Morning: the science museum, then lunch.', at: 100 },
+  assert.deepEqual(answer, { turnId: reply, replyRevision: 1, edited: { text: 'Morning: the science museum, then lunch.', at: 100 },
     feedback: { edited: { text: 'Morning: the science museum, then lunch.', at: 100 } } });
-  assert.deepEqual((await setTurnEdit(chatId, reply, { text: 'Morning: the science museum, then lunch.' }, 200)).edited.at, 100);
+  const repeated = await setTurnEdit(chatId, reply, { text: 'Morning: the science museum, then lunch.' }, 200);
+  assert.equal(repeated.edited.at, 100);
+  assert.equal(repeated.replyRevision, 1);
   assert.equal((await read(reply)).answer.text, 'Morning: museum.', 'the model reply itself is kept');
   assert.deepEqual((await setTurnFeedback(chatId, reply, { rating: 'good' }, 300)).feedback,
     { edited: { text: 'Morning: the science museum, then lunch.', at: 100 }, rating: 'good', at: 300 });
@@ -169,6 +173,7 @@ console.log('turn feedback route ok');
   await setTurnFeedback(chatId, reply, { rating: 'needs-work' }, 500);
   answer = await setTurnEdit(chatId, reply, { text: 'Morning: museum, then a long lunch.' }, 600);
   assert.deepEqual(answer.feedback, { rating: 'needs-work', at: 500, edited: { text: 'Morning: museum, then a long lunch.', at: 600 } });
+  assert.equal(answer.replyRevision, 2, 'ratings do not change the reply revision');
 
   // A stale save of the chat cannot erase or invent an edit.
   const stale = JSON.parse(await actor.read())['task:' + chatId];
@@ -189,10 +194,10 @@ console.log('turn feedback route ok');
 
   // Saving the original text, or null, restores the original; a rating stays.
   answer = await setTurnEdit(chatId, reply, { text: '  Morning: museum.  ' }, 700);
-  assert.deepEqual(answer, { turnId: reply, edited: null, feedback: { rating: 'needs-work', at: 500 } });
+  assert.deepEqual(answer, { turnId: reply, edited: null, feedback: { rating: 'needs-work', at: 500 }, replyRevision: 3 });
   await setTurnEdit(chatId, other, { text: 'Again, but shorter.' }, 800);
   answer = await setTurnEdit(chatId, other, { text: null }, 900);
-  assert.deepEqual(answer, { turnId: other, edited: null, feedback: null });
+  assert.deepEqual(answer, { turnId: other, edited: null, feedback: null, replyRevision: 2 });
   assert.equal(Object.hasOwn(await read(other), 'feedback'), false, 'nothing left means no feedback at all');
 
   // Private chats keep the edit, marked for exclusion from tuning.
@@ -225,6 +230,13 @@ console.log('turn feedback route ok');
   answer = await feedbackRoute('POST', path, request(JSON.stringify({ text: '<b>Plain</b> text is stored as text.' })), 1000);
   assert.equal(answer.status, 200);
   assert.deepEqual(answer.body.edited, { text: '<b>Plain</b> text is stored as text.', at: 1000 });
+  assert.equal(answer.body.replyRevision, 4);
+  const restoreReceipt = await feedbackRoute('POST', path, request('{"text":null}'), 1100);
+  assert.equal(restoreReceipt.status, 200);
+  assert.equal(restoreReceipt.body.edited, null);
+  assert.equal(restoreReceipt.body.replyRevision, 5);
+  assert.equal((await read(reply)).replyRevision, restoreReceipt.body.replyRevision);
+  assert.equal((await feedbackRoute('POST', path, request('{"text":null}'), 1200)).body.replyRevision, 5);
 }
 console.log('edited replies ok');
 
