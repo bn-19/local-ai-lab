@@ -1,5 +1,6 @@
 import { element as el } from './dashboard.js';
 
+const GENERAL_NOTE = 'Training runs on this Mac and needs at least 16 GB of memory and 8 GB of free disk. Macs with 24 GB or more use the full recipe; 16 GB Macs use a lighter one.';
 const MIN = 6, MAX = 12;
 const key = text => text.trim().toLowerCase().replace(/\s+/g, ' ');
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -20,11 +21,13 @@ export function taskExamples(api, onTune, onRestore) {
   const add = el('button', { type: 'button', class: 'secondary' }, 'Add example');
   const tune = el('button', { type: 'button', class: 'secondary' }, 'Test and tune on this Mac');
   const restore = el('button', { type: 'button', class: 'text-button', hidden: true }, 'Use original model');
+  const tuningNote = el('p', { class: 'muted tuning-note' }, GENERAL_NOTE);
+  let tunable = true;
   const element = el('details', { class: 'chat-setup', hidden: true }, el('summary', {}, 'Tune with examples'),
     el('p', {}, 'Teach this chat’s model with 6 to 12 examples: a request and the answer you want back. Short, repeatable answers work best.'),
     el('p', {}, 'Not sure what to write? Local Lab can draft examples from your task with the model on this Mac. Read each draft, fix anything that’s off and approve it. Drafts are never used until you approve them.'),
-    draft, draftNote, list, request, response, add, count, tune, restore,
-    el('p', { class: 'muted' }, 'Write two test examples yourself. Local Lab uses approved drafts only for training or validation and keeps your test examples separate. Training uses this Mac and needs 24 GB of memory, 8 GB available and 8 GB of free disk.'));
+    tuningNote, draft, draftNote, list, request, response, add, count, tune, restore,
+    el('p', { class: 'muted' }, 'Write two test examples yourself. Local Lab uses approved drafts only for training or validation and keeps your test examples separate.'));
   // Each pair: { request, response, approved }.
   let pairs = [], id = null, busy = false, drafting = false, draftJob = null, generation = 0;
   const approved = () => pairs.filter(pair => pair.approved);
@@ -37,7 +40,7 @@ export function taskExamples(api, onTune, onRestore) {
     const ready = approved().length, typed = Boolean(request.value.trim() || response.value.trim());
     request.disabled = response.disabled = busy;
     add.disabled = busy || pairs.length >= MAX || !request.value.trim() || !response.value.trim();
-    tune.disabled = busy || drafting || ready < MIN || ready > MAX || testPairs().length < 2 || typed;
+    tune.disabled = busy || drafting || !tunable || ready < MIN || ready > MAX || testPairs().length < 2 || typed;
     restore.disabled = busy;
     draft.textContent = drafting ? 'Stop drafting' : 'Draft examples from my task';
     draft.disabled = drafting ? !draftJob : busy || pairs.length >= MAX - 2 + testPairs().length;
@@ -150,7 +153,10 @@ export function taskExamples(api, onTune, onRestore) {
     catch (error) { note(error.message); controls(); }
   });
 
-  return { element, update(task, working) {
+  return { element, update(task, working, tuning = null) {
+    tunable = tuning?.tier !== 'none';
+    const text = tuning?.tier ? [tuning.summary, !tuning.ready && tuning.tier !== 'none' ? tuning.reason : null].filter(Boolean).join(' ') : GENERAL_NOTE;
+    if (tuningNote.textContent !== text) tuningNote.textContent = text;
     const available = task?.recipeKind === 'general' && task.taskPlan && task.prepared && task.model?.runtime === 'mlx';
     element.hidden = !available;
     busy = working;

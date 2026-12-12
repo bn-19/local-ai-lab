@@ -16,7 +16,8 @@ test('approved edits retain draft receipts and only manually typed cases fill th
   const editor = taskExamples(api, examples => { sent = examples; }, () => {});
   const root = editor.element;
   document.body.append(root);
-  editor.update({ id: 'chat-fixture', recipeKind: 'general', taskPlan: {}, prepared: {}, model: { runtime: 'mlx' } }, false);
+  const task = { id: 'chat-fixture', recipeKind: 'general', taskPlan: {}, prepared: {}, model: { runtime: 'mlx' } };
+  editor.update(task, false);
   const button = name => [...root.querySelectorAll('button')].find(node => node.textContent === name);
   const input = (label, value) => {
     const element = root.querySelector('[aria-label="' + label + '"]');
@@ -35,6 +36,11 @@ test('approved edits retain draft receipts and only manually typed cases fill th
   input('Example request', 'Independent holdout 2');
   input('Preferred answer', 'Independent answer 2');
   button('Add example').click();
+  editor.update(task, false, { tier: 'none', ready: false, summary: 'This Mac cannot tune weights.' });
+  assert.equal(button('Test and tune on this Mac').disabled, true);
+  assert.equal(root.querySelector('.tuning-note').textContent, 'This Mac cannot tune weights.');
+  editor.update(task, false, { tier: 'compact', ready: true, summary: 'Lighter recipe. Training memory is unmeasured.' });
+  assert.equal(root.querySelector('.tuning-note').textContent, 'Lighter recipe. Training memory is unmeasured.');
   assert.equal(button('Test and tune on this Mac').disabled, false);
   button('Test and tune on this Mac').click();
   assert.equal(sent[0].request, 'Edited draft question');

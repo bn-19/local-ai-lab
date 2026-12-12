@@ -15,7 +15,7 @@ Local Lab is a workspace for running AI models and analyzing files on an Apple S
 | **Model setup** | See which model was selected and why, how much memory and disk it needs, and any download that requires approval. Compatible MLX chats can test a local adapter using examples you provide. |
 | **Saved work** | Reopen chats and tools. Optional local accounts support password recovery, revocable Keychain sign-in in the Mac app, and encrypted workspace archives. Review earlier-chat excerpts used by a reply, or use a private conversation to avoid cross-chat recall. |
 
-No cloud account is required. Models, calculations, attachments and task state live on the Mac. Setup and model downloads need internet access; online research and live trip lookups also need a connection. Model requirements vary: the reviewed sales adapter workflow needs 24 GB of memory, and picture generation requires macOS 26 or later. [Product scope](PRODUCT.md) · [Release notes](CHANGELOG.md) · [Local-first details](docs/LOCAL_FIRST.md)
+No cloud account is required. Models, calculations, attachments and task state live on the Mac. Setup and model downloads need internet access; online research and live trip lookups also need a connection. Model requirements vary: tuning a chat model with your examples needs an Apple silicon Mac with 16 GB of memory (16–23 GB Macs use a lighter recipe), the reviewed sales adapter workflow needs 24 GB, and picture generation requires macOS 26 or later. [Product scope](PRODUCT.md) · [Release notes](CHANGELOG.md) · [Local-first details](docs/LOCAL_FIRST.md)
 
 ## Try CSV analysis on your Mac
 

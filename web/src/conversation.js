@@ -393,6 +393,8 @@ export function conversationWorkspace(
     canPlanTasks = () => false,
     canGiveFeedback = () => false,
     chatSetupOffer = () => null,
+    // This Mac's tuning tier ({ tier, ready, summary, reason }) from /api/health.
+    tuningSupport = () => null,
     personalChats = () => false,
     onChatSelected = () => {},
     // Model records (features.modelLifecycle): the ••• menu offers Make a
@@ -552,6 +554,7 @@ export function conversationWorkspace(
       const { memoryGB, availableGB, diskGB, minimumOS } = plan.hardware;
       planBody.append(el('p', {}, [minimumOS || 'Apple Silicon', memoryGB + ' GB memory', availableGB + ' GB available memory', diskGB + ' GB free disk'].join(' · ')));
     }
+    if (plan.tuning?.summary) planBody.append(el('p', { class: 'muted' }, plan.tuning.summary));
     if (plan.maxContextTokens) planBody.append(el('p', {}, 'Up to ' + plan.maxContextTokens + ' tokens of context. The response budget adjusts with each request.'));
     if (brief) {
       planBody.append(el('p', {}, brief.objective), el('p', {}, 'Requested output · ' + brief.deliverable));
@@ -935,7 +938,7 @@ export function conversationWorkspace(
       setupAction.textContent = preparing ? 'Stop download' : retrySetup ? 'Retry chat setup' : 'Prepare chat · ' + offer.downloadGB.toFixed(2) + ' GB';
       setupAction.disabled = setupBusy;
     }
-    tuner.update(task?.personalProfile?null:task, working);
+    tuner.update(task?.personalProfile?null:task, working, tuningSupport());
     settings.update(personalChats() ? task : null, working);
     const isNew = !task && !job && !id && !flow;
     // Private chat is chosen before the first message (composer + menu) and

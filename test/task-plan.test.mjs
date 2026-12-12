@@ -7,9 +7,10 @@ import { selectTextSetup } from '../lib/conversation-model.mjs';
 import { conversationPlan } from '../lib/conversations.mjs';
 import { checkResponseFormat, conversationMessages, fitHistory, generationBudget, keepRequestedWording, normalizeLabelledRows, makeTaskPlan, responseGuidance, responseTokens, reviewExactAnswer, understandTask } from '../lib/task-plan.mjs';
 import { checkedExamples } from '../lib/task-tuning.mjs';
+import { macFacts } from './fixtures/mac-profiles.mjs';
 import { conversationKind } from '../web/src/task-routing.js';
 
-const machine = { platform:'darwin', arch:'arm64', memoryGB:32, availableMemoryGB:16, freeDiskGB:70 };
+const machine = macFacts(32, 16, 70);
 const environment = { machine, runtimes:{ollama:{ready:true}}, models:[] };
 const cold = { modelCached:false, runtimeReady:false, setupDownloadBytes:180_000_000 };
 const select = (request, env=environment, cached=cold, bound) => selectTextSetup('general',request,bound,env,cached);
@@ -45,7 +46,7 @@ test('the same Mac plans unrelated work from the actual request and binds consen
   assert.equal(select('Suggest a dress code for our recital.').model.runtime,'mlx');
   assert.equal(select(code,environment,cold,ordinary.model).model.id,ordinary.model.id);
   assert.equal(select('Train a model for Python examples.').model.runtime,'mlx');
-  assert.match(select('Tune a local model for short labels.',{...environment,machine:{...machine,memoryGB:8}}).error,/24 GB/);
+  assert.match(select('Tune a local model for short labels.',{...environment,machine:macFacts(8, 8, 70)}).error,/at least 16 GB/);
   assert.equal(select('Teach me a memory technique.',{...environment,machine:{...machine,availableMemoryGB:4}}).model.id,catalog[1].id);
   assert.match(select(code,{...environment,machine:{...machine,freeDiskGB:0}}).error,/disk/);
 });

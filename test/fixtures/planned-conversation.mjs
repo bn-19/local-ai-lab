@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import { mock } from 'node:test';
+import { macFacts } from './mac-profiles.mjs';
 const store = {};
 let cached = false, unreadableModel = false;
+let machine = macFacts(32, 16, 40);
+mock.module('../../lib/health.mjs', { namedExports: { machineFacts: async () => machine, health: async () => ({ machine }) } });
 const model = { id:'local-coder', digest:'fixture', runtime:'ollama', context:8192 };
 const starter={id:'starter-chat',runtime:'mlx',revision:'a'.repeat(40),context:8192};
 let selection=model;
@@ -207,6 +210,26 @@ assert.equal(count,beforeCsv);
   await runConversation(queued, new AbortController().signal, async () => {});
   await assert.rejects(conversationPlan({ request, modelId: oldModel }), /exact setup/);
 }
+// A queued retry returns its existing receipt even if resources have changed.
+{
+  machine = { ...macFacts(16, 6, 8), availableMemoryBytes: 6 * 2 ** 30 - 1 };
+  const tuneId = crypto.randomUUID();
+  store['task:' + tuneId] = { id: tuneId, kind: 'conversation', recipeKind: 'general', request, model: starter,
+    taskPlan: { key: 'saved' }, prepared: { binding: { base: { fingerprint: 'fixture' } } }, turns: [], status: 'ready' };
+  const tune = { kind: 'general', mode: 'tune', request, parent: null, turnId: crypto.randomUUID(), allowSetup: false,
+    examples: Array.from({ length: 6 }, (_, index) => ({ request: 'Question ' + index, response: 'Answer ' + index })) };
+  const prior = count;
+  await assert.rejects(queueConversation(tuneId, tune, enqueue), /free memory/);
+  machine = { ...macFacts(16, 6, 8), freeDiskBytes: undefined };
+  await assert.rejects(queueConversation(tuneId, tune, enqueue), /free disk space/);
+  assert.equal(count, prior);
+  machine = macFacts(16, 6, 8);
+  const accepted = await queueConversation(tuneId, tune, enqueue);
+  machine = {};
+  assert.equal((await queueConversation(tuneId, tune, enqueue)).id, accepted.id);
+  assert.equal(count, prior + 1);
+  machine = macFacts(32, 16, 40);
+}
 console.log('model chat admission ok');
 
 
@@ -233,7 +256,6 @@ await assert.rejects(queueConversation(tuningId, tuneInput, enqueue), /may have 
 await assert.rejects(tuneConversation({payload:tuneInput}, tuning, tuning.prepared, 'Synthetic instructions', noSignal, async()=>{}), /may have been sent/);
 const separate = [...independent.slice(0,5), {request:'New independent final question',response:'Expected independently'}];
 const admitted = await queueConversation(tuningId, {...tuneInput,examples:separate}, enqueue);
-mock.module('../../lib/health.mjs', {namedExports:{health:async()=>({machine:{memoryGB:32,availableMemoryGB:16,freeDiskGB:40}})}});
 let finalCases = 0;
 mock.module('../../lib/finetune.mjs', {namedExports:{runFineTune:async(_job,_signal,_progress,options)=>{
   finalCases = options.data.final.length;

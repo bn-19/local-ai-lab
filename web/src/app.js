@@ -208,6 +208,7 @@ const conversation=conversationWorkspace(api,{
   },
   // While the welcome shows, it explains and offers the first download itself.
   chatSetupOffer:()=>api.connected && !api.needsSignIn && !welcomeShown ? (health?.chatSetup?.revision ? health.chatSetup : null) : null,
+  tuningSupport:()=>health?.machine?.tuning ?? null,
   personalChats:()=>Boolean(health?.accounts),
   canChat:()=>supports('generalConversations'), canPlanTasks:()=>supports('taskPlanning'), canUseSalesCsv:()=>supports('salesConversations'),
   canReviewCsv:()=>supports('csvTrends'), canPlanTrip:()=>supports('tripConversations'),

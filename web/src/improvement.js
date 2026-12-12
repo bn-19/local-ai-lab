@@ -73,6 +73,8 @@ export function improvementSection(api, { onChanged = () => {}, onReviewSettings
   const lastRun = el('p', { class: 'improvement-last-run muted', hidden: true });
   const offerSlot = el('div', { class: 'improvement-offer-slot', hidden: true });
   const learned = el('p', { class: 'improvement-examples muted' });
+  // A 16 GB Mac improves with a lighter recipe; say so where runs are shown.
+  const recipe = el('p', { class: 'improvement-recipe muted', hidden: true });
   const weightProgress = el('p', { class: 'improvement-weight-progress muted', hidden: true });
   const improveNow = el('button', { type: 'button', class: 'secondary' }, 'Improve now');
   const pause = el('button', { type: 'button', class: 'text-button' }, 'Pause');
@@ -97,7 +99,7 @@ export function improvementSection(api, { onChanged = () => {}, onReviewSettings
   const preferencesNote = el('p', { class: 'muted' }, 'Written on this Mac by the model, from replies you marked Good. It describes style and is used in this model’s chats when memory is enabled. Turn it off at any time.');
   const preferencesBlock = el('div', { class: 'improvement-preferences', hidden: true }, preferencesTitle, preferencesLine, guide,
     el('div', { class: 'model-page-actions' }, preferencesToggle, preferencesBack), preferencesTried, preferencesNote);
-  const details = el('div', { class: 'improvement-details' }, learned, actions, preferencesBlock, weightProgress, versionsTitle, versions, tried, privacy);
+  const details = el('div', { class: 'improvement-details' }, learned, recipe, actions, preferencesBlock, weightProgress, versionsTitle, versions, tried, privacy);
   const element = el('section', { class: 'model-page-section model-page-improvement', 'aria-labelledby': heading.id, hidden: true },
     heading, line, reason, lastRun, offerSlot, details, status);
   let modelId = null, current = null, busy = false, stamp = 0, offerShown = null;
@@ -122,6 +124,8 @@ export function improvementSection(api, { onChanged = () => {}, onReviewSettings
     reviewSettings.hidden = !supported || asking || current.offer === undefined || current.settings?.scheduleEnabled !== false;
     const dualPath = current.weightsSupported && current.preferences?.supported;
     learned.textContent = (dualPath ? 'Weight tuning · ' : '') + examplesText(current);
+    recipe.hidden = current.weightsSupported !== true || current.tuning?.tier !== 'compact';
+    recipe.textContent = recipe.hidden ? '' : current.tuning.summary;
     weightProgress.textContent = current.weightProgress?.text ? 'Weight tuning · ' + current.weightProgress.text : '';
     weightProgress.hidden = !weightProgress.textContent;
     const running = Boolean(current.job);
@@ -136,6 +140,7 @@ export function improvementSection(api, { onChanged = () => {}, onReviewSettings
       const facts = [version.original ? 'Original' : dateLabel(version.createdAt),
         version.exampleCount ? plural(version.exampleCount, 'example') : null,
         scoreText(version.score, version.previousNumber),
+        version.recipe === 'compact' ? 'Lighter recipe' : null,
         version.status === 'removed' ? (Number.isFinite(version.freedBytes) && version.freedBytes > 0 ? 'Removed · freed ' + formatBytes(version.freedBytes) : 'Removed to save space') : null,
         version.status === 'removing' ? 'Removing to save space…' : null,
       ].filter(Boolean).join(' · ');
