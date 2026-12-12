@@ -99,7 +99,7 @@ const PREFERENCE_CHARS = 1400, MAX_PREFERENCE_VERSIONS = 5, MAX_PREFERENCE_EXAMP
 const FORGOTTEN_UNDO_MS = 24 * 60 * 60 * 1000;
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const BACKGROUND_KINDS = ['model-check', 'profile-adapt', 'chat-summary', 'model-improve'];
-const emptyMemory = () => ({ items: [], settings: { useAcrossModels: true, learnFromUse: true, learnAcrossModels: true, modelsWithoutAboutYou: [], dismissedSuggestions: [] } });
+const emptyMemory = () => ({ items: [], settings: { useAcrossModels: true, learnFromUse: true, learnAcrossModels: false, modelsWithoutAboutYou: [], dismissedSuggestions: [] } });
 
 // Single persisted assignment makes every state transition atomic.
 export class Project extends Actor {
@@ -359,7 +359,27 @@ export class Project extends Actor {
       memory.recentlyForgotten = [];
       result = { deleted: true };
     } else if (change.action === 'settings') {
-      memory.settings = { ...memory.settings, ...change.settings };
+      const previousConsent = memory.settings?.learnAcrossModels === true ? memory.settings.learnAcrossModelsConsent : null;
+      const { learnAcrossModelsConsent: _untrustedConsent, ...settings } = change.settings ?? {};
+      memory.settings = { ...memory.settings, ...settings };
+      if (typeof settings.learnAcrossModels === 'boolean') {
+        if (settings.learnAcrossModels) {
+          memory.settings.learnAcrossModelsConsent = uuidPattern.test(previousConsent ?? '') ? previousConsent : change.consent;
+          if (!uuidPattern.test(memory.settings.learnAcrossModelsConsent ?? '')) throw Error('Confirm learning across models in Settings.');
+        } else {
+          delete memory.settings.learnAcrossModelsConsent;
+          // Archived earlier versions remain visible. They cannot be selected after revocation.
+          for (const [key, model] of Object.entries<any>(records)) {
+            if (!key.startsWith('improvement:') || !model) continue;
+            if (model.versions?.find((version: any) => version.number === model.current)?.crossModelConsent) {
+              model.current = 1;
+              model.notice = null;
+            }
+            const prefs = model.preferences;
+            if (prefs?.versions?.find((version: any) => version.number === prefs.current)?.crossModelConsent) prefs.current = 0;
+          }
+        }
+      }
       result = { settings: memory.settings };
     } else throw Error('Invalid memory change.');
     records.memory = memory;
@@ -384,6 +404,8 @@ export class Project extends Actor {
         ...(Number.isInteger(item.version) ? { version: item.version } : {}) }));
     const attemptOf = (value: any) => value && typeof value === 'object' && typeof value.outcome === 'string' && Number.isFinite(value.at) ? value : null;
     let result: any = null;
+    const versionAllowed = (version: any) => !version?.crossModelConsent ||
+      (records.memory?.settings?.learnAcrossModels === true && records.memory.settings.learnAcrossModelsConsent === version.crossModelConsent);
     if (change.action === 'attempt') {
       // A run that did not become a version: failed, stopped, kept the current
       // one or was discarded. counted runs wait the minimum interval.
@@ -396,6 +418,8 @@ export class Project extends Actor {
     } else if (change.action === 'promote') {
       const attempt = attemptOf(change.attempt), version = change.version;
       if (!attempt || !version || !Number.isInteger(version.number) || version.number < 2) throw Error('Invalid improvement version.');
+      if (version.crossModelConsent && (records.memory?.settings?.learnAcrossModels !== true ||
+          records.memory.settings.learnAcrossModelsConsent !== version.crossModelConsent)) return JSON.stringify({ conflict: 'sources' });
       // The chats the candidate learned from: a chat deleted (or gone) since
       // the run's last check means the candidate is never kept.
       if (!Array.isArray(change.sourceChatIds) || !change.sourceChatIds.length || change.sourceChatIds.length > 1000) throw Error('Invalid improvement sources.');
@@ -435,6 +459,7 @@ export class Project extends Actor {
       if (number !== 1) {
         const version = record.versions.find((item: any) => item?.number === number);
         if (!version || version.status !== 'kept' || !version.binding) throw Error('That version is no longer on this Mac.');
+        if (!versionAllowed(version)) throw Error('This version learned across models under an earlier permission.');
       }
       if (record.current !== number) { record.current = number; record.switchedAt = Number(change.at) || 0; record.notice = null; }
       record.release = { items, done };
@@ -466,12 +491,15 @@ export class Project extends Actor {
         if (change.sourceChatIds.some((chatId: any) => typeof chatId !== 'string' || !chatId || records['forgottenChat:' + chatId] || records['task:' + chatId]?.kind !== 'conversation'))
           return JSON.stringify({ conflict: 'sources', record: { ...record, release: { items, done } } });
         if (preferences.versions.some((item: any) => item?.jobId && item.jobId === version.jobId)) return unchanged();
+        if (version.crossModelConsent && (records.memory?.settings?.learnAcrossModels !== true ||
+            records.memory.settings.learnAcrossModelsConsent !== version.crossModelConsent)) return JSON.stringify({ conflict: 'sources' });
         const number = Math.max(0, ...preferences.versions.map((item: any) => Number(item?.number) || 0)) + 1;
         const sources = version.sources && typeof version.sources === 'object' ? Object.fromEntries(['good', 'corrected', 'pinned']
           .map(source => [source, Number.isInteger(version.sources[source]) ? version.sources[source] : 0])) : {};
         preferences.versions = [...preferences.versions, { number, text: version.text, exampleCount: version.exampleCount, sources,
           exampleIds: list(version.exampleIds).filter((item: any) => typeof item === 'string').slice(-MAX_PREFERENCE_EXAMPLES),
-          createdAt: version.createdAt, jobId: String(version.jobId || ''), previousNumber: preferences.current || null }].slice(-MAX_PREFERENCE_VERSIONS);
+          createdAt: version.createdAt, jobId: String(version.jobId || ''), previousNumber: preferences.current || null,
+          ...(version.crossModelConsent ? { crossModelConsent: version.crossModelConsent } : {}) }].slice(-MAX_PREFERENCE_VERSIONS);
         preferences.current = number;
         preferences.lastCompletedAt = attempt.at;
         preferences.attempts = [...preferences.attempts, attempt].slice(-MAX_IMPROVEMENT_ATTEMPTS);
@@ -479,6 +507,8 @@ export class Project extends Actor {
       } else if (change.action === 'preferences-use') {
         if (!Number.isInteger(change.number) || !preferences.versions.some((item: any) => item?.number === change.number))
           throw Error('That version of your learned preferences is no longer kept.');
+        if (!versionAllowed(preferences.versions.find((version: any) => version.number === change.number)))
+          throw Error('This guide learned across models under an earlier permission.');
         preferences.current = change.number;
         preferences.off = false;
       } else if (change.action === 'preferences-off') {

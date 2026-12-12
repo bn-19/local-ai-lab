@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Keep memory per person, not per model. When you switch models, the new one recalls your earlier chats and learns from the replies you rated, edited or pinned with any model, for the same kind of task. Each model keeps its own tuned weights, the examples each run used and its scores. Turn it off with Settings › Personalisation › Every model learns from all my chats. Private chats and chats or models with memory off are never used.
+- Add an opt-in to share eligible chats across models of the same kind. Older ambiguous turns stay in their original model scope. Turning off sharing stops using guides and weight versions made from shared examples.
 - Edit a text reply to keep your own version in the conversation and restore the original at any time. A separate Settings switch lets eligible future edits contribute to weight tuning.
 - Decide background improvement on independent held-out requests with the local pairwise judge. Keep the current version if any changed held-out reply is empty or lacks two readable verdicts, and keep the exact fixed checks required.
 - Add Settings › Cloud API cost. See what the tokens recorded in this workspace could cost at standard text API list rates for selected Claude and OpenAI models, with sources, check dates and rate assumptions. The estimate is calculated locally and excludes Mac and electricity costs.

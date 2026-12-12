@@ -365,3 +365,37 @@ assert.equal(settingsOf(await read()).scheduleConsent, undefined);
 assert.equal(await runtime.improvementPassFor(enqueue), null, 'the other account remains off');
 
 console.log('Combined consent, guide, weight eligibility and attachment controls passed.');
+
+
+// Exercise current settings and queued work through the same actor and model route.
+{
+  actor = new Project();
+  memoryAllowed = true;
+  answer = { text: guide };
+  const { memorySettings, listMemory } = await import('../../lib/memory.mjs');
+  const { memoryKey } = await import('../../lib/chat-memory-scope.mjs');
+  const own = { id: chatId, kind: 'conversation', recipeKind: 'general', model: ollama, modelId,
+    personalChat: true, prepared: { binding: { id: ollama.id } }, taskPlan: { key: 'fixture' }, turns: [] };
+  const external = { ...own, id: crypto.randomUUID(), modelId: undefined, model: { ...ollama, id: 'fixture/other' },
+    turns: turns.map(turn => ({ ...turn, id: crypto.randomUUID() })) };
+  for (const turn of external.turns) turn.memoryScope = memoryKey(external);
+  actor.state = JSON.stringify({ memory: { items: [], settings: { learnAcrossModels: true } } });
+  await save('task:' + own.id, own);
+  await save('task:' + external.id, external);
+  for (const turn of external.turns) await actor.turnFeedback(external.id, turn.id, JSON.stringify({ rating: 'good', at: turn.at + 10 }));
+  await save('model:' + modelId, { id: modelId, name: 'Review summariser', kind: 'chat', baseModel: ollama, recipeKind: 'general', chatIds: [chatId], createdFromChat: chatId });
+  assert.equal((await listMemory()).settings.learnAcrossModels, false, 'an older true is not consent');
+  assert.equal((await runtime.modelImprovement(modelId)).preferences.examples, 0);
+  assert.equal((await memorySettings({ learnAcrossModels: true })).settings.learnAcrossModels, true);
+  const pending = await requestImprove(modelId);
+  assert.equal(pending.status, 202);
+  const job = (await read())['job:' + pending.body.jobId];
+  assert.ok(job.payload.crossModelConsent);
+  await memorySettings({ learnAcrossModels: false });
+  await memorySettings({ learnAcrossModels: true });
+  const before = generated.length;
+  await assert.rejects(runtime.improvementJob(job, new AbortController().signal, async () => {}), /Learning across models changed/);
+  assert.equal(generated.length, before);
+  assert.equal((await runtime.modelImprovement(modelId)).preferences.current, null);
+  await finish(job);
+}

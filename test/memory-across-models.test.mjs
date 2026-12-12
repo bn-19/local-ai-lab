@@ -18,11 +18,18 @@ function chat(model, { recipeKind = 'general', turns = [], at = 1, ...rest } = {
   return { id: id(), kind: 'conversation', recipeKind, personalChat: true, model, createdAt: at, turns, ...rest };
 }
 const good = (request, text, at) => ({ id: id(), at, request, answer: { kind: 'text', text }, feedback: { rating: 'good', at } });
+const consent = id();
+const shared = { memory: { items: [], settings: { learnAcrossModels: true, learnAcrossModelsConsent: consent } } };
 const asRecords = (...tasks) => Object.fromEntries(tasks.map(task => ['task:' + task.id, task]));
 const modelOf = (...tasks) => ({ id: id(), kind: 'chat', chatIds: tasks.map(task => task.id), chats: tasks.map(task => ({ id: task.id, recipeKind: task.recipeKind })) });
 
-test('learning across models is on by default and can be turned off', () => {
-  assert.equal(defaultSettings().learnAcrossModels, true);
+test('learning across models is off, including unstamped true settings from an older build', () => {
+  assert.equal(defaultSettings().learnAcrossModels, false);
+  const own = chat(small), earlier = chat(big);
+  const records = asRecords(own, earlier);
+  for (const settings of [{}, { learnAcrossModels: true }]) {
+    assert.deepEqual(learningChatIds({ ...records, memory: { settings } }, modelOf(own)), [own.id]);
+  }
 });
 
 test('a model learns from its own chats first, then the person’s other chats of the same kind, newest first', () => {
@@ -32,7 +39,7 @@ test('a model learns from its own chats first, then the person’s other chats o
   const email = chat(big, { recipeKind: 'email', at: 4 });
   const profile = chat(big, { at: 5, personalProfile: { id: id(), name: 'Work' } });
   const gone = chat(big, { at: 6 });
-  const records = { ...asRecords(mine, older, newer, email, profile, gone), ['forgottenChat:' + gone.id]: true };
+  const records = { ...shared, ...asRecords(mine, older, newer, email, profile, gone), ['forgottenChat:' + gone.id]: true };
   const model = modelOf(mine);
   assert.deepEqual(learningChatIds(records, model), [mine.id, newer.id, older.id],
     'other general chats are added; email, personal-profile and deleted chats are not');
@@ -46,16 +53,17 @@ test('switching from the 4B to the 1.7B keeps the Good replies as examples, but 
   const before = chat(big, { at: 1, turns: [good('Summarise this memo', 'Three bullet points.', 1), good('Reply to Sam', 'Thanks Sam, Friday works.', 2)] });
   const hidden = chat(big, { at: 2, useModelMemory: false, turns: [good('Private plan', 'Secret answer.', 3)] });
   const after = chat(small, { at: 3, turns: [good('Name ideas', 'Ember, Slate.', 4)] });
-  const records = asRecords(before, hidden, after);
+  for (const turn of before.turns) turn.memoryScope = memoryKey(before);
+  const records = { ...shared, ...asRecords(before, hidden, after) };
   const smallModel = modelOf(after);
 
-  const examples = collectExamples(records, learningChatIds(records, smallModel));
+  const examples = collectExamples(records, learningChatIds(records, smallModel), undefined, { model: smallModel });
   assert.deepEqual(examples.map(example => example.request).sort(), ['Name ideas', 'Reply to Sam', 'Summarise this memo']);
   assert.ok(examples.every(example => example.chatId !== hidden.id), 'a private chat never becomes an example');
   assert.deepEqual(new Set(examples.map(example => example.chatId)), new Set([before.id, after.id]), 'each example keeps its source chat');
 
   records.memory = { items: [], settings: { learnAcrossModels: false } };
-  assert.deepEqual(collectExamples(records, learningChatIds(records, smallModel)).map(example => example.request), ['Name ideas']);
+  assert.deepEqual(collectExamples(records, learningChatIds(records, smallModel), undefined, { model: smallModel }).map(example => example.request), ['Name ideas']);
 });
 
 test('recall reaches chats of another model, never chats or turns whose memory is off', () => {
@@ -68,7 +76,7 @@ test('recall reaches chats of another model, never chats or turns whose memory i
   privateOne.turns.push({ id: id(), at: 3, request: 'Secret venue: the Cedar room.', answer: { kind: 'text', text: 'ok' } });
   const privateTurn = chat(big, { at: 4 });
   privateTurn.turns.push({ id: id(), at: 4, request: 'Private place: the Elm room.', privateTurn: true, answer: { kind: 'text', text: 'ok' } });
-  const records = asRecords(current, other, muted, privateOne, privateTurn);
+  const records = { ...shared, ...asRecords(current, other, muted, privateOne, privateTurn) };
   const policy = { enabled: true, accountAllows: true, includeEarlierChats: false };
 
   assert.deepEqual(recallCandidates(records, current, policy).map(item => item.chatId).sort(), [muted.id, other.id].sort(),
@@ -89,6 +97,23 @@ test('a chat not made in a personal account is recalled only when its own memory
   plain.turns.push({ id: id(), at: 1, request: 'The launch venue is the Alder hall.', answer: { kind: 'text', text: 'ok' } });
   const policy = { enabled: true, accountAllows: true, includeEarlierChats: true };
   assert.deepEqual(recallCandidates(asRecords(current, plain), current, policy), [], 'memory is off by default outside a personal account');
-  const on = { ...asRecords(current, plain), [memoryKey(plain)]: { enabled: true, notes: '' } };
+  const on = { ...shared, ...asRecords(current, plain), [memoryKey(plain)]: { enabled: true, notes: '' } };
+  assert.deepEqual(recallCandidates(on, current, policy), [], 'unstamped turns never cross models');
+  plain.turns[0].memoryScope = memoryKey(plain);
   assert.deepEqual(recallCandidates(on, current, policy).map(item => item.chatId), [plain.id]);
+});
+
+test('explicit sharing keeps email, unstamped turns, attachments and account memory off out of general recall and learning', () => {
+  const current = chat(small), email = chat(big, { recipeKind: 'email' }), legacy = chat(big);
+  const attached = chat(big, { attachmentHistory: true }), eligible = chat(big);
+  for (const task of [email, legacy, attached, eligible]) {
+    const turn = good('Fixture request ' + task.id, 'Fixture reply', 2);
+    if (task !== legacy) turn.memoryScope = memoryKey(task);
+    task.turns.push(turn);
+  }
+  const records = { ...shared, ...asRecords(current, email, legacy, attached, eligible) };
+  const policy = { enabled: true, accountAllows: true, includeEarlierChats: false };
+  assert.deepEqual(recallCandidates(records, current, policy).map(item => item.chatId), [eligible.id]);
+  assert.deepEqual(collectExamples(records, learningChatIds(records, modelOf(current)), undefined, { model: modelOf(current) }).map(item => item.chatId), [eligible.id]);
+  assert.deepEqual(collectExamples(records, learningChatIds(records, modelOf(current)), { personal: true, allowed: false }, { model: modelOf(current) }), []);
 });
