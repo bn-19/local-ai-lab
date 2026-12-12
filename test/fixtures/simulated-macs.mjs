@@ -1,0 +1,39 @@
+// Adapted from PR #38's declared Mac profiles. These are synthetic facts,
+// including the runtime and cache state. Names describe the inputs only.
+// Memory and disk are also given in exact bytes, as lib/health.mjs reports
+// them, because tuning eligibility reads the unrounded values.
+import { REAL_MACS } from './mac-profiles.mjs';
+
+const bytes = (size, unit) => Math.round(size * unit);
+
+const profile = (name, memoryGB, {
+  availableMemoryGB = memoryGB / 2, freeDiskGB = 100, platform = 'darwin', arch = 'arm64',
+  ollamaReady = true, ollamaModelIds = [], modelCached = true, runtimeReady = true, setupError = null,
+} = {}) => ({
+  name,
+  machine: { platform, arch, memoryGB, availableMemoryGB, freeDiskGB,
+    memoryBytes: bytes(memoryGB, 2 ** 30), availableMemoryBytes: bytes(availableMemoryGB, 2 ** 30), freeDiskBytes: bytes(freeDiskGB, 1e9) },
+  ollama: { ready: ollamaReady, modelIds: ollamaModelIds },
+  mlx: { modelCached, runtimeReady, setupError },
+});
+
+export const simulatedMacs = [
+  profile('8 GB, fresh setup', 8, { freeDiskGB: 4, modelCached: false, runtimeReady: false }),
+  profile('8 GB, cached MLX', 8, { availableMemoryGB: 5, freeDiskGB: 0.5, ollamaReady: false }),
+  profile('8 GB, cached Ollama', 8, { freeDiskGB: 0.5, modelCached: false, runtimeReady: false,
+    ollamaModelIds: ['qwen2.5-coder:1.5b'] }),
+  ...[16, 18, 24, 32, 64, 128, 512].map(size => profile(size + ' GB, half available', size)),
+  profile('21 GB, just below the full recipe', 21),
+  profile('15 GB, just below the lighter recipe', 15),
+  profile('24 GB, exact tuning minimum', 24, { availableMemoryGB: 8, freeDiskGB: 8 }),
+  profile('24 GB, available below minimum', 24, { availableMemoryGB: 7.9, freeDiskGB: 8 }),
+  profile('24 GB, disk below minimum', 24, { availableMemoryGB: 8, freeDiskGB: 7.9 }),
+  profile('24 GB, MLX download needed', 24, { modelCached: false, runtimeReady: false, ollamaReady: false }),
+  profile('24 GB, MLX runtime unavailable', 24, { runtimeReady: false, ollamaReady: false,
+    setupError: 'The local MLX runtime is unavailable in this fixture.' }),
+  profile('8 GB, neither runtime usable', 8, { availableMemoryGB: 2, modelCached: false, runtimeReady: false, ollamaReady: false }),
+  profile('32 GB, Intel Mac', 32, { arch: 'x64' }),
+  profile('32 GB, ARM64 Linux', 32, { platform: 'linux' }),
+  // Apple silicon Macs as sold, from the MacBook Neo to a 512 GB Mac Studio.
+  ...REAL_MACS.map(({ name, memoryGB }) => profile(name, memoryGB)),
+];

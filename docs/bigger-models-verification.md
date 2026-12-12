@@ -25,7 +25,7 @@ Until a candidate is promoted, the app ignores it completely: it is not in `cata
 | MLX tuning base `mlx-community/Qwen3-8B-4bit` | 8 | follows from its measured training peak | same as `qwen3:8b` |
 | MLX tuning base `mlx-community/Qwen3-14B-4bit` | 14 | follows from its measured training peak | same as `qwen3:14b` |
 
-There are no fixed tiers to change. Which Macs get a candidate follows from the numbers verification fills in (`minSystemMemoryGB` and `memoryBudgetGB` for chat, `peakGB` for a tuning base) through the one rule in `lib/mac-capability.mjs`. The planning numbers above are not measurements; `npm run simulate:macs -- --candidates` shows what they would mean on each real Mac. If measurements show the memory shares in that file are off, change them there and every Mac follows.
+There are no fixed tiers to change. Which Macs get a candidate follows from the numbers verification fills in (`minSystemMemoryGB` and `memoryBudgetGB` for chat, `peakGB` for a tuning base) through the one rule in `lib/mac-capability.mjs`. The planning numbers above are not measurements; The model-tiers tests check what they would mean on each real Mac (`test/fixtures/mac-profiles.mjs`). If measurements show the memory shares in that file are off, change them there and every Mac follows.
 
 Unknown for all candidates: whether each Ollama tag still resolves (in particular `qwen3:30b-a3b`), which upstream release the tag points to today, the license text in the manifest, and whether the two `mlx-community` repositories exist under these names.
 

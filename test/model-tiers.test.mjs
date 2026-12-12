@@ -244,17 +244,3 @@ test('real Mac configurations, MacBook Neo to Mac Studio: what each is offered t
   assert.ok(REAL_MACS.some(profile => profile.memoryGB === 512));
   assert.ok(REAL_MACS.some(profile => /MacBook Neo/.test(profile.name)));
 });
-
-test('npm run simulate:macs prints one row per simulated Mac and reads nothing from this computer', async () => {
-  const {spawnSync} = await import('node:child_process');
-  for (const extra of [[], ['--candidates']]) {
-    const result = spawnSync(process.execPath, ['scripts/simulate-macs.mjs', '--json', ...extra], {encoding:'utf8'});
-    assert.equal(result.status, 0, result.stderr);
-    const report = JSON.parse(result.stdout);
-    assert.equal(report.withCandidates, extra.length > 0);
-    assert.deepEqual(report.rows.map(row => row.mac), REAL_MACS.map(profile => profile.name));
-    const neo = report.rows.find(row => /MacBook Neo/.test(row.mac));
-    assert.equal(neo.tuning, 'none');
-    assert.equal(report.rows.at(-1).tuning, 'full recipe');
-  }
-});

@@ -1,54 +1,94 @@
 #!/usr/bin/env node
-// Simulate what Local Lab offers on each Mac, from the MacBook Neo up to the
-// largest Mac Studio, using the same rule the app uses (lib/mac-capability.mjs).
-// Nothing here reads this computer, downloads a model or runs inference: each
-// Mac is a set of declared facts (test/fixtures/mac-profiles.mjs).
-//
-//   npm run simulate:macs                    today's reviewed models
-//   npm run simulate:macs -- --candidates    also the bigger placeholder models,
-//                                            with planning numbers (not measured)
-//   npm run simulate:macs -- --json          machine-readable output
-import {catalog, placeholderCatalog, recommendModels} from '../lib/model-catalog.mjs';
-import {promotePlaceholder, tuningBasesFor} from '../lib/model-tiers.mjs';
-import {starterPick} from '../lib/model-fit.mjs';
-import {tuningTier} from '../lib/tuning-tiers.mjs';
-import {CHAT_MEMORY_SHARE, TUNING_MEMORY_SHARE} from '../lib/mac-capability.mjs';
-import {REAL_MACS, CANDIDATE_FIXTURES} from '../test/fixtures/mac-profiles.mjs';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { simulatedMacs } from '../test/fixtures/simulated-macs.mjs';
 
-const args = new Set(process.argv.slice(2));
-const withCandidates = args.has('--candidates');
-const models = withCandidates
-  ? [...catalog, ...placeholderCatalog.map(entry => promotePlaceholder(entry, {...CANDIDATE_FIXTURES[entry.id],
-      digest: '0'.repeat(64), license: 'planning-fixture', verifiedOn: '2000-01-01'}))]
-  : catalog;
-const env = machine => ({machine, runtimes: {ollama: {ready: true}}, models: [], catalog: models});
+const usage = 'Usage: npm run --silent simulate:macs -- [--json]';
+const disclaimer = 'Synthetic inputs and current policy decisions only. This does not measure hardware, launch runtimes, download models, or run training.';
+const args = process.argv.slice(2);
 
-const rows = REAL_MACS.map(({name, machine}) => {
-  const general = recommendModels({request: 'Summarize my notes'}, env(machine));
-  const code = recommendModels({request: 'Explain this Python function'}, env(machine));
-  const starter = starterPick(machine, models);
-  const tuning = tuningTier(machine);
-  return {
-    mac: name,
-    chatModels: general.candidates.filter(c => c.compatible).map(c => c.id),
-    starter: starter ? `${starter.modelId} (${starter.fit})` : 'none',
-    codeModel: code.selected?.id ?? 'none',
-    tuning: tuning.tier === 'none' ? 'none' : tuning.tier === 'standard' ? 'full recipe' : 'lighter recipe',
-    tuningBases: tuningBasesFor(machine).map(base => base.id.split('/').pop()),
-  };
-});
-
-if (args.has('--json')) {
-  console.log(JSON.stringify({withCandidates, chatMemoryShare: CHAT_MEMORY_SHARE, tuningMemoryShare: TUNING_MEMORY_SHARE, rows}, null, 2));
+if (args.length === 1 && args[0] === '--help') {
+  console.log(usage);
+} else if (args.length && !(args.length === 1 && args[0] === '--json')) {
+  console.error(usage);
+  process.exitCode = 2;
 } else {
-  console.log(`Simulated Macs, about half their memory free. Memory shares are estimates (chat ${CHAT_MEMORY_SHARE}, tuning ${TUNING_MEMORY_SHARE}), not measurements.`);
-  if (withCandidates) console.log('Bigger models use planning numbers, not verified measurements.');
-  console.log('');
-  const header = ['Mac', 'Chat models that run now', 'Starter pick', 'Code pick', 'Tuning'];
-  const table = rows.map(r => [r.mac, r.chatModels.join(', ') || 'none', r.starter, r.codeModel, r.tuning]);
-  const widths = header.map((h, i) => Math.max(h.length, ...table.map(row => row[i].length)));
-  const line = row => row.map((cell, i) => cell.padEnd(widths[i])).join('  ');
-  console.log(line(header));
-  console.log(widths.map(w => '-'.repeat(w)).join('  '));
-  for (const row of table) console.log(line(row));
+  const cwd = process.cwd();
+  const scratch = await mkdtemp(path.join(tmpdir(), 'local-lab-simulate-macs-'));
+  let rows;
+  try {
+    // Production modules try to read companion state relative to the cwd on
+    // import. Load them in a fresh directory with no app data or port overrides.
+    process.chdir(scratch);
+    delete process.env.LOCAL_LAB_DEVELOPMENT_PORT_PROFILE;
+    rows = await simulate();
+  } finally {
+    process.chdir(cwd);
+    await rm(scratch, { recursive: true, force: true });
+  }
+
+  if (args[0] === '--json') {
+    console.log(JSON.stringify({ simulated: true, disclaimer, rows }, null, 2));
+  } else {
+    console.log(disclaimer);
+    const header = ['Fixture', 'Total / available GiB / disk GB', 'Welcome action', 'Catalog fit', 'Code recommendation (Ollama)', 'Weight tuning setup'];
+    const cells = rows.map(({ name, machine, welcome, catalog, codeRecommendation, weightTuning }) => [
+      name,
+      [machine.memoryGB, machine.availableMemoryGB, machine.freeDiskGB].join(' / '),
+      describe(welcome),
+      catalog.map(({ id, fit }) => id + ' ' + fit).join(', '),
+      codeRecommendation?.modelId ?? 'None',
+      weightTuning.action === 'unavailable' ? 'Unavailable' :
+        weightTuning.action === 'review-download' ? 'Review MLX setup first' : 'Ready to review examples',
+    ]);
+    const widths = header.map((label, index) => Math.max(label.length, ...cells.map(row => row[index].length)));
+    const line = row => row.map((cell, index) => index === row.length - 1 ? cell : cell.padEnd(widths[index])).join('  ');
+    console.log(line(header));
+    console.log(line(widths.map(width => '-'.repeat(width))));
+    for (const row of cells) console.log(line(row));
+  }
+}
+
+function describe({ action, runtime, modelId, downloadGB }) {
+  if (action === 'unavailable') return 'Unavailable';
+  if (action === 'ready') return `Ready: ${modelId} (${runtime})`;
+  return `Review ${downloadGB.toFixed(2)} GB: ${modelId} (${runtime})`;
+}
+
+async function simulate() {
+  const { catalog, catalogModel, recommendModels } = await import('../lib/model-catalog.mjs');
+  const { catalogFit } = await import('../lib/model-fit.mjs');
+  const { chatSetupStatus } = await import('../lib/chat-setup.mjs');
+  const { selectTextSetup } = await import('../lib/conversation-model.mjs');
+  const { trainingRuntimeSpec } = await import('../lib/managed-python.mjs');
+  const { downloadBytes } = await trainingRuntimeSpec();
+
+  return Promise.all(simulatedMacs.map(async ({ name, machine, ollama, mlx }) => {
+    const models = ollama.modelIds.map(id => {
+      const { digest } = catalogModel(id);
+      return { id, digest };
+    });
+    const environment = { machine, runtimes: { ollama: { ready: ollama.ready } }, models };
+    const availability = { ...mlx, setupDownloadBytes: mlx.runtimeReady ? 0 : downloadBytes };
+    const status = await chatSetupStatus(environment, async () => availability);
+    const welcome = status.offer
+      ? { action: 'review-download', runtime: status.offer.runtime ?? 'mlx',
+        modelId: status.offer.modelId, downloadGB: status.offer.downloadGB }
+      : status.ready
+        ? { action: 'ready', runtime: status.model.runtime, modelId: status.model.id, downloadGB: 0 }
+        : { action: 'unavailable', reason: status.error ?? 'No reviewed chat setup is available.' };
+
+    const fits = catalogFit(machine, catalog, models).map(({ id, fit, label }) => ({ id, fit, label }));
+    const { selected } = recommendModels({ request: 'Explain this Python function' }, environment);
+    const codeRecommendation = selected
+      ? { modelId: selected.id, setupRequired: selected.setupRequired, downloadGB: selected.downloadRequiredGB } : null;
+    const tune = selectTextSetup('general', 'Tune a local model with my examples', null, environment, availability);
+    const weightTuning = {
+      action: tune.error ? 'unavailable' : tune.modelCached && tune.runtimeReady ? 'review-examples' : 'review-download',
+      requirements: tune.hardware,
+      ...(tune.error ? { reason: tune.error } : {}),
+    };
+    return { name, machine, runtimes: { ollama, mlx }, welcome, catalog: fits, codeRecommendation, weightTuning };
+  }));
 }
