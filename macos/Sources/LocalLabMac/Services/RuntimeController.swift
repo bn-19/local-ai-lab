@@ -58,7 +58,7 @@ final class RuntimeController {
         generation = UUID(); cancelled = false
         phase = .installing
         statusDetail = pack != nil ? "Verifying the included model and installing the runtime…" :
-            prepareChat ? "Installing the runtime and starting your chat model download…" : "Installing verified runtime components…"
+            prepareChat ? "Installing the runtime and checking whether Qwen3 4B fits…" : "Installing verified runtime components…"
         do {
             let bootstrap = try bootstrapDirectory()
             let script = bootstrap.appendingPathComponent("installer/macos/install.sh")

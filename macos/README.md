@@ -1,6 +1,6 @@
 # Standalone Mac app
 
-This SwiftPM package builds the native Apple Silicon Local Lab host. Its SwiftUI setup window installs the packaged app source, locked npm dependencies, Node when needed, and the pinned Ollama runtime under `~/Library/Application Support/Local Lab/Runtime`. In the development build, **Install & Prepare Chat** also starts the Qwen3 4B download during installation. **Install Runtime Only** defers model selection until the workspace opens.
+This SwiftPM package builds the native Apple Silicon Local Lab host. Its SwiftUI setup window installs the packaged app source, locked npm dependencies, Node when needed, and the pinned Ollama runtime under `~/Library/Application Support/Local Lab/Runtime`. In the development build, **Install & Prepare Chat** starts the Qwen3 4B download during installation if this Mac passes the setup checks. If preparation is skipped, Welcome lets you review model setup. **Install Runtime Only** defers model selection until the workspace opens.
 
 The app starts its existing launcher in local-only mode without a Terminal window or cloud account. Relay is an optional command-line integration; existing credentials do not enable it. That launcher remains the owner of the Terse Device queue, Ollama, and the local backend. The native process helper places bootstrap and launcher leaders in app-owned process groups; cancellation and shutdown are bounded and fail closed. Private logs and any diagnostic-only cleanup record are mode 0600 in `~/Library/Application Support/Local Lab/Host Logs`.
 

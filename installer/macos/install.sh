@@ -85,7 +85,7 @@ if [ -n "$chat_pack" ]; then
  echo 'Verifying the included chat model and runner...'
  "$node_bin" installer/chat-pack.mjs install "$chat_pack" "$app/.local-lab"
 elif [ "$prepare_chat" = true ]; then
- echo 'Starting the optional chat model download during installation...'
+ echo 'Checking whether this Mac can prepare the optional Qwen3 4B chat model...'
  "$node_bin" installer/prefetch-chat.mjs &
  chat_pid=$!
 fi
@@ -110,7 +110,7 @@ mv -n -- "$app" "$parent/"
 [ ! -e "$app" ] || fail 'Destination appeared during installation; nothing overwritten'
 echo "Installed Local Lab source $commit at: $destination"
 if [ "$prepare_chat" = true ]; then
- echo 'Chat preparation continues when the local workspace starts.'
+ echo 'Open the local workspace to finish chat setup or review a model in Welcome.'
 else
  echo 'No services, cloud workspace, model downloads or browser were started.'
 fi
