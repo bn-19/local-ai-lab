@@ -9,7 +9,11 @@ import { readFile } from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
-import { checkedSettings, collectExamples, defaultImprovementSettings, improvementGate, improvementStatus, recordKey, IDLE_MS } from '../lib/model-improvement.mjs';
+import {
+  checkedSettings, collectExamples, defaultImprovementSettings, improvementGate, improvementStatus, recordKey, IDLE_MS,
+  answerOffer, improvementOffer, improvementPath,
+} from '../lib/model-improvement.mjs';
+import { offerWording } from '../web/src/improvement.js';
 import {
   checkGuide, applyPreferences, learnedPreferencesFor, preferencesGate, preferencesStatus, withPreferences, runLearnedPreferences,
   preferenceSupportFor, preferenceBrief, checkedPreferenceChange, PREFERENCE_MIN_EXAMPLES, PREFERENCE_MIN_NEW_EXAMPLES, PREFERENCE_INTERVAL_MS, PREFERENCE_WORDS, MAX_PREFERENCE_VERSIONS,
@@ -329,4 +333,84 @@ test('standalone model status distinguishes a ready or active guide from weight 
   assert.equal(activeWeights.job.id, weight.id);
   assert.equal(activeWeights.preferences.job, null);
   assert.equal(activeWeights.preferences.label, 'Waiting for weight tuning to finish');
+});
+
+// ── The one-time offer for models that improve only through learned preferences ──
+const statusFor = (setup, extra = {}) => {
+  const input = { records: setup.records, model: setup.model, machine: idle, now: NOW, ...extra };
+  return withPreferences(improvementStatus(input), input);
+};
+
+test('offer: an Ollama general chat model is asked, about learned preferences only', () => {
+  const made = world({ optIn: false });
+  assert.equal(improvementPath(made.model, made.records), 'preferences');
+  assert.equal(improvementOffer(made.records, made.model), 'ask');
+  const status = statusFor(made);
+  assert.equal(status.weightsSupported, false);
+  assert.equal(status.supported, true);
+  assert.equal(status.offer, 'ask');
+  assert.equal(status.offerPath, 'preferences');
+});
+
+test('offer: account opt-in in Settings shows as on for an Ollama model', () => {
+  const made = world({ optIn: true });
+  assert.equal(improvementOffer(made.records, made.model), 'on');
+  assert.equal(statusFor(made).offer, 'on');
+});
+
+test('offer: Not now sticks for an Ollama model and never turns improvement on', async () => {
+  const made = world({ optIn: false });
+  const other = chat(4);
+  made.records['task:' + other.id] = other;
+  const second = { id: id(), kind: 'chat', chatIds: [other.id], createdFromChat: other.id, createdAt: 400, status: 'in-use' };
+  const db = await store(made.records);
+  const offerDeps = { read: db.read, change: db.change, now: () => NOW };
+  await answerOffer(made.model.id, { answer: 'not-now' }, offerDeps);
+  await answerOffer(made.model.id, { answer: 'not-now' }, offerDeps);
+  const saved = await db.read();
+  assert.deepEqual(saved[recordKey(made.model.id)].offer, { answer: 'not-now', at: NOW });
+  assert.equal(saved.improvementSettings.scheduleConsent, undefined);
+  assert.equal(improvementOffer(saved, made.model), 'not-now');
+  assert.equal(improvementOffer(saved, second), 'ask', 'another model is still asked');
+  // The model page status after answering (what the offer route returns) still works.
+  const status = statusFor({ records: saved, model: made.model });
+  assert.equal(status.offer, 'not-now');
+  assert.equal(status.preferences.supported, true);
+});
+
+test('offer: nothing is offered when neither weight tuning nor learned preferences can run', () => {
+  const unready = world({ optIn: false });
+  unready.records['task:' + unready.main.id] = { ...unready.main, prepared: null };
+  const email = world({ optIn: false });
+  email.records['task:' + email.main.id] = { ...email.main, recipeKind: 'email' };
+  for (const made of [unready, email]) {
+    assert.equal(improvementPath(made.model, made.records), null);
+    assert.equal(improvementOffer(made.records, made.model), null);
+    assert.equal(statusFor(made).offer, null);
+  }
+  assert.equal(improvementOffer({}, { id: id(), kind: 'task', chatIds: [] }), null);
+});
+
+test('offer: MLX general chat models keep the weights offer and its wording', () => {
+  const made = world({ runtime: mlx, optIn: false });
+  assert.equal(improvementPath(made.model, made.records), 'weights');
+  assert.equal(improvementOffer(made.records, made.model), 'ask');
+  assert.equal(statusFor(made).offerPath, 'weights');
+  assert.deepEqual(offerWording('weights'), { title: 'Review background improvement?',
+    text: 'This setting applies to eligible models in your account on this Mac. Review what they can learn from and when they run before turning it on.' });
+});
+
+test('offer wording for a preferences-only model describes the style guide, never weights or versions', () => {
+  const { title, text } = offerWording('preferences');
+  assert.equal(title, 'Review background improvement?');
+  assert.doesNotMatch(title + ' ' + text, /weight|version|train|tun(e|ing)|faster|better|quality|energy|carbon|environment/i);
+  assert.match(text, /short style guide/);
+  assert.match(text, /on this Mac/);
+  assert.match(text, /replies you mark Good/);
+  assert.match(text, /chats when memory is on/);
+  assert.match(text, /turn it off/);
+  // The card shows only while the account opt-in is off: it must not say the
+  // model is learning already.
+  assert.match(text, /^When background improvement is on, this model keeps/);
+  assert.doesNotMatch(text, /This model learns/);
 });

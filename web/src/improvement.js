@@ -20,14 +20,29 @@ export function improvementLine(status) {
   return status.label;
 }
 
+// What the offer says, by how the model can improve (status.offerPath from
+// lib/model-improvement.mjs improvementPath). A model that improves only
+// through learned preferences (for example an Ollama chat) is told about the
+// style guide, never about weights or versions. The card shows only while
+// the account opt-in is off, so it says what happens once it is on, not that
+// the model is learning already.
+const OFFER_ACCOUNT = 'This setting applies to eligible models in your account on this Mac. Review what they can learn from and when they run before turning it on.';
+export function offerWording(path) {
+  const title = 'Review background improvement?';
+  if (path === 'preferences') return { title, text: 'When background improvement is on, this model keeps a short style guide that it writes on this Mac from replies you mark Good. ' +
+    'The guide is used in this model’s chats when memory is on, and you can turn it off at any time. ' + OFFER_ACCOUNT };
+  return { title, text: OFFER_ACCOUNT };
+}
+
 // A model can suggest the account setting. Reviewing it changes no settings.
-function offerCard({ onReviewSettings, onNotNow }) {
+function offerCard({ onReviewSettings, onNotNow, path }) {
+  const wording = offerWording(path);
   const review = el('button', { type: 'button', class: 'primary', onClick: event => onReviewSettings(event.currentTarget) }, 'Review account settings');
   const notNow = el('button', { type: 'button', class: 'text-button' }, 'Not now');
   const status = el('p', { class: 'improvement-offer-status', role: 'status' });
   const element = el('div', { class: 'improvement-offer', role: 'region', 'aria-label': 'Background improvement' },
-    el('p', { class: 'improvement-offer-title' }, el('strong', {}, 'Review background improvement?')),
-    el('p', { class: 'improvement-offer-text' }, 'This setting applies to eligible models in your account on this Mac. Review what they can learn from and when they run before turning it on.'),
+    el('p', { class: 'improvement-offer-title' }, el('strong', {}, wording.title)),
+    el('p', { class: 'improvement-offer-text' }, wording.text),
     el('div', { class: 'improvement-offer-actions' }, review, notNow), status);
   notNow.addEventListener('click', async () => {
     review.disabled = notNow.disabled = true;
@@ -42,7 +57,7 @@ const offerDismissed = 'You can review background improvement in Settings.';
 
 export function improvementOfferCard(api, model, { onAnswered = () => {}, onReviewSettings = () => {} } = {}) {
   if (model?.improvement?.offer !== 'ask') return null;
-  const element = offerCard({ onReviewSettings, onNotNow: async () => {
+  const element = offerCard({ onReviewSettings, path: model.improvement.offerPath, onNotNow: async () => {
     const status = await api.post('/api/models/' + model.id + '/improvement/offer', { answer: 'not-now' });
     element.replaceChildren(el('p', { class: 'improvement-offer-status', role: 'status' }, offerDismissed));
     element.dataset.answered = 'not-now';
@@ -115,7 +130,7 @@ export function improvementSection(api, { onChanged = () => {}, onReviewSettings
     const asking = supported && current.offer === 'ask';
     if (asking && offerShown !== modelId) {
       offerShown = modelId;
-      offerSlot.replaceChildren(offerCard({ onReviewSettings, onNotNow: dismissOffer }));
+      offerSlot.replaceChildren(offerCard({ onReviewSettings, onNotNow: dismissOffer, path: current.offerPath }));
     }
     if (!asking) { offerShown = null; offerSlot.replaceChildren(); }
     offerSlot.hidden = !asking;
