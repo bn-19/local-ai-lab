@@ -15,6 +15,7 @@ test('Settings › Account mounts the account workspace, the protect banner open
   Object.defineProperty(document, 'activeElement', {configurable: true, get: () => active || document.body});
   const now = Date.now();
   let accounts = {hasAccounts: false, account: null};
+  let pendingGuestHealth, pendingGuestReview, pendingSignedReview;
   const chat = {id: 'chat-1', kind: 'conversation', recipeKind: 'general', request: 'Plan a workshop', createdAt: now,
     turns: [{id: 'turn-1', request: 'Plan a workshop', answer: {text: 'Here is a plan.', kind: 'text'}}]};
   const tool = {id: 'sales-tool', kind: 'tool', request: 'Weekly sales', createdAt: now - 2000, completedAt: now - 2000,
@@ -25,6 +26,18 @@ test('Settings › Account mounts the account workspace, the protect banner open
   globalThis.fetch = async (url, options = {}) => {
     const route = new URL(url).pathname;
     calls.push({route, method: options.method || 'GET'});
+    if (route === '/api/models/recommend') {
+      const signed = options.headers?.['X-Local-Lab-Session'] === 'fixture-session';
+      if (!signed && pendingGuestReview) {
+        await pendingGuestReview.promise;
+        return new Response(JSON.stringify({ error:'Stale guest recommendation failed' }), {
+          status:503, headers:{'Content-Type':'application/json'},
+        });
+      }
+      if (signed && pendingSignedReview) await pendingSignedReview.promise;
+      return new Response(JSON.stringify({ selected:null, candidates:[], machine:{}, runtime:{ ready:true },
+        selectionBasis:'Signed-in setup review' }), { headers:{'Content-Type':'application/json'} });
+    }
     const value = route === '/api/health'
       ? {machine: {chip: 'Apple M4', memoryGB: 32}, runtimes: {}, models: [], accounts,
         features: {generalConversations: true, csvTrends: true, reusableTools: true}}
@@ -33,6 +46,7 @@ test('Settings › Account mounts the account workspace, the protect banner open
       : route === '/api/tasks/sales-tool' ? tool
       : route === '/api/tasks/chat-1' ? chat
       : route === '/api/state' ? state : {};
+    if (route === '/api/health' && pendingGuestHealth) await pendingGuestHealth.promise;
     return new Response(JSON.stringify(value), {headers: {'Content-Type': 'application/json'}});
   };
   const $ = id => document.getElementById(id);
@@ -78,6 +92,14 @@ test('Settings › Account mounts the account workspace, the protect banner open
   assert.equal($('connection-detail').textContent, 'Your local companion is reachable.');
   assert.equal($('notice').textContent, '', 'feedback is not sent behind the modal');
   assert.equal($('notice').hasAttribute('hidden'), false, 'the live region stays rendered');
+  const guestHealth = pendingGuestHealth = Promise.withResolvers();
+  $('retry-connection').click(); await flush();
+  pendingGuestHealth = null;
+  const guestReview = pendingGuestReview = Promise.withResolvers();
+  $('task').value = 'Review synthetic setup';
+  const submitReview = () => $('task-form').dispatchEvent(new window.Event('submit', { cancelable:true }));
+  submitReview(); await flush();
+  assert.equal($('create-button').disabled, true);
   $('settings-tab-account').click(); await flush();
 
   // Creating an account from Settings closes the dialog.
@@ -87,6 +109,17 @@ test('Settings › Account mounts the account workspace, the protect banner open
   assert.ok(calls.some(call => call.route === '/api/accounts/register'));
   assert.equal($('settings-dialog').hasAttribute('open'), false, 'Settings closes after creating an account');
   assert.equal($('protect-chats'), null, 'the banner is gone once chats are protected');
+  assert.equal($('account-link').textContent, 'River');
+  assert.equal($('create-button').disabled, false, 'the guest operation no longer owns the signed-in workflow');
+  const signedReview = pendingSignedReview = Promise.withResolvers();
+  submitReview(); await flush();
+  guestHealth.resolve(); guestReview.resolve(); await flush();
+  assert.equal($('account-link').textContent, 'River', 'late guest health cannot overwrite the current account');
+  assert.equal($('create-button').disabled, true, 'late guest finalization cannot release a newer review');
+  assert.doesNotMatch($('notice').textContent, /Stale guest recommendation failed/);
+  assert.equal($('runtime-panel').hidden, true);
+  signedReview.resolve(); await flush();
+  assert.match($('runtime-panel').textContent, /Signed-in setup review/);
 
   // Signed in: the Account tab shows small grouped sections with valid heading levels.
   $('account-link').click(); $('settings-tab-account').click(); await flush();

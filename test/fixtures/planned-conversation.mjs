@@ -1,10 +1,18 @@
 import assert from 'node:assert/strict';
 import { mock } from 'node:test';
 import { macFacts } from './mac-profiles.mjs';
+import { tuningTier } from '../../lib/tuning-tiers.mjs';
 const store = {};
 let cached = false, unreadableModel = false;
 let machine = macFacts(32, 16, 40);
-mock.module('../../lib/health.mjs', { namedExports: { machineFacts: async () => machine, health: async () => ({ machine }) } });
+// The launch check reads the Mac again; bytesAvailable can drop below the declared facts.
+mock.module('../../lib/health.mjs', { namedExports: { machineFacts: async () => machine, health: async () => ({ machine }),
+  checkWeightTuningResources: async (message, tier = null) => {
+    const now = tuningTier({ ...machine, availableMemoryBytes: Math.min(machine.availableMemoryBytes, bytesAvailable) });
+    if (!now.ready) throw Error(now.reason);
+    if (tier && now.tier !== tier) throw Error(message);
+    return now;
+  } } });
 const model = { id:'local-coder', digest:'fixture', runtime:'ollama', context:8192 };
 const starter={id:'starter-chat',runtime:'mlx',revision:'a'.repeat(40),context:8192};
 let selection=model;
@@ -19,7 +27,10 @@ mock.module('../../lib/actors.mjs',{namedExports:{state:async()=>store,save:asyn
   return JSON.stringify(job);
 }}}});
 mock.module('../../lib/quarter-sales.mjs',{namedExports:{salesColumns:()=>{},salesPeriods:()=>{}}});
-mock.module('../../lib/tool-artifacts.mjs',{namedExports:{trainingModel:{repository:starter.id,revision:starter.revision},writeTrainingModelRecord:async()=>{}}});
+let dropDuringVerification = false, bytesAvailable = 8 * 2 ** 30;
+mock.module('../../lib/tool-artifacts.mjs',{namedExports:{trainingModel:{repository:starter.id,revision:starter.revision},writeTrainingModelRecord:async()=>{
+  if (dropDuringVerification) bytesAvailable -= 16 * 1024;
+}}});
 mock.module('../../lib/general-conversation.mjs',{namedExports:{
   generalSetup: async (request,bound) => {if(unreadableModel)throw Object.assign(Error("Model-file read failed"),{code:"EIO"});assert.match(request,/Python|first hint|this CSV/);const exact = bound ? { ...bound, context: 8192 } : selection;
     return {model:exact,downloadGB:cached?0:1,modelCached:cached,runtimeReady:true};},
@@ -263,6 +274,11 @@ mock.module('../../lib/finetune.mjs', {namedExports:{runFineTune:async(_job,_sig
   assert.doesNotMatch(JSON.stringify(options.data), /Ordinary independent example 5/);
   return {selected:'baseline',baseline:{score:2}};
 }}});
+dropDuringVerification = true;
+await assert.rejects(tuneConversation(admitted, tuning, tuning.prepared, 'Synthetic instructions', noSignal, async()=>{}), /about 8 GB of free memory/);
+assert.equal(finalCases, 0, 'a resource drop during verification must never call the trainer');
+dropDuringVerification = false;
+bytesAvailable = 8 * 2 ** 30;
 const kept = await tuneConversation(admitted, tuning, tuning.prepared, 'Synthetic instructions', noSignal, async()=>{});
 assert.equal(finalCases, 2);
 assert.equal(kept.prepared.tuning.promoted, false);

@@ -55,6 +55,8 @@ npm --prefix web test
 npm --prefix web run build
 ```
 
+Run `npm run simulate:macs` for a developer comparison of current Welcome setup, catalog fit, coding recommendations, and explicit weight-tuning setup on synthetic Mac profiles. Run `npm run --silent simulate:macs -- --json` for machine-readable output with setup reasons and download sizes. The command uses the current policy and declared hardware and cache inputs. It does not measure a Mac, start a runtime, download models, or train.
+
 ## How it works
 
 The native app hosts the web interface and starts the companion on localhost. **Terse** persists task and queue state, **Ollama and MLX** run supported models locally, and **DuckDB** executes validated calculations rather than model-written SQL. **Relay** and the shared **Supabase** model catalog are optional. The hosted frontend connects directly to a paired companion; it does not upload CSVs to Vercel.

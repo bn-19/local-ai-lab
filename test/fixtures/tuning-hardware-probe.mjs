@@ -37,6 +37,7 @@ mock.module('../../lib/tool-artifacts.mjs', { namedExports: {
   trainingModel: { repository: 'local/test', revision: 'r1', downloadGB: 2.3 },
   bindToolArtifacts: assert.fail, verifyToolArtifacts: assert.fail, writeTrainingModelRecord: async () => {},
 } });
+mock.module('../../lib/account-workspace.mjs', { namedExports: { workspaceJobChange: work => work() } });
 mock.module('../../lib/managed-python.mjs', { namedExports: {
   managedRuntimeStatus: assert.fail,
   trainingPython: async ({ allowLegacy }) => {
@@ -48,6 +49,8 @@ mock.module('../../lib/managed-python.mjs', { namedExports: {
 } });
 mock.module('../../lib/local-process.mjs', { namedExports: { runLocalProcess: async (command, args, options) => {
   assert.equal(command, 'stub-python');
+  // The launch guard rechecks resources and sources, then stages the run's files.
+  if (options.guardLaunch) await options.guardLaunch(async () => {});
   assert.deepEqual(args.slice(0, 4), ['-I', '-u', 'scripts/finetune-worker.py', 'run']);
   assert.equal(options.env.HF_HUB_OFFLINE, '1');
   const run = args.at(-1);
@@ -65,8 +68,12 @@ const model = { id: 'local/test', revision: 'r1', runtime: 'mlx' };
 const prepared = { binding: { base: { fingerprint: 'base' } } };
 const setup = { modelCached: true, runtimeReady: true, setupDownloadBytes: 0 };
 const signal = new AbortController().signal;
-const tune = machine => tuneConversation({ id: crypto.randomUUID(), payload: { examples } }, { model }, prepared,
-  'Synthetic instructions', signal, async () => {}, { machine });
+const tune = machine => {
+  const task = { id: crypto.randomUUID(), kind: 'conversation', model, turns: [] };
+  records['task:' + task.id] = task;
+  return tuneConversation({ id: crypto.randomUUID(), payload: { examples } }, task, prepared,
+    'Synthetic instructions', signal, async () => {}, { machine });
+};
 let serial = 0;
 async function probe(bytes, tier, ready) {
   [total, available, disk] = bytes;
