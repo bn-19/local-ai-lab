@@ -448,14 +448,18 @@ test('a run with a stubbed trainer: promotion, notice, retention journal, then a
   const deps = (train, judge = prefersCandidate) => ({
     read: db.read, change: db.change, model: () => model, train: withReplies(train), now: () => clock, judge,
     bind: async result => ({ base, adapter: { path: '/x/.local-lab/finetune/' + result.run + '/adapter' } }),
-    runArtifact: async jobId => 'adapter:' + jobId, writeExamples: async (jobId, examples) => { written.push(examples.length); },
+    runArtifact: async jobId => 'adapter:' + jobId,
   });
-  const better = async (job, signal, progress, { data }) => ({ run: job.id, adapterBytes: 1000,
-    baseline: cases(data.final, data.final.map(item => item.critical)), adapted: { ...cases(data.final, data.final.map(() => true)), nonzeroLoRABParameters: 4 } });
+  const better = async (job, signal, progress, { data, examples }) => {
+    written.push(examples.length);
+    return { run: job.id, adapterBytes: 1000,
+      baseline: cases(data.final, data.final.map(item => item.critical)),
+      adapted: { ...cases(data.final, data.final.map(() => true)), nonzeroLoRABParameters: 4 } };
+  };
   const signal = new AbortController().signal, progress = async () => {};
   const first = await runModelImprovement({ id: 'run1', payload: { modelRecordId: model.id } }, signal, progress, deps(better));
   assert.equal(first.promoted, true); assert.equal(first.version, 2);
-  assert.equal(written[0], 12, 'examples are written only to the run folder');
+  assert.equal(written[0], 12, 'the trainer receives the selected examples for provenance');
   let saved = await db.read(), record = saved[recordKey(model.id)];
   assert.equal(record.current, 2); assert.equal(record.notice.number, 2);
   // The notice names only what this version actually learned from.

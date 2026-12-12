@@ -1,6 +1,7 @@
 import { macFacts } from './mac-profiles.mjs';
 import assert from 'node:assert/strict';
 import { mock } from 'node:test';
+import { tuningTier } from '../../lib/tuning-tiers.mjs';
 
 const modelId = crypto.randomUUID(), chatId = crypto.randomUUID();
 const model = { id: 'fixture', runtime: 'mlx', revision: 'fixture' };
@@ -32,6 +33,14 @@ mock.module('../../lib/actors.mjs', { namedExports: {
 mock.module('../../lib/health.mjs', { namedExports: {
   machineFacts: async () => { probes++; return machine; },
   health: async () => { launched++; return { machine }; },
+  // The precheck's fresh reading, judged by the same tuning rule.
+  checkWeightTuningResources: async (message, tier = null) => {
+    launched++;
+    const now = tuningTier(machine);
+    if (!now.ready) throw Error(now.reason);
+    if (tier && now.tier !== tier) throw Error(message);
+    return now;
+  },
 }});
 mock.module('../../lib/jobs.mjs', { namedExports: {
   stopBackgroundJobs: async match => {

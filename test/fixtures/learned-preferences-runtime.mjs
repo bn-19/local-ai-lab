@@ -275,14 +275,12 @@ await assert.rejects(runModelImprovement(weightJob, abort.signal, async () => {}
   read,
   model: () => mixed,
   change: async (id, value) => JSON.parse(await actor.improvementChange(id, JSON.stringify(value))),
-  writeExamples: async (_id, examples) => {
+  train: async (_job, _signal, _progress, { data, examples }) => {
     assert.equal(examples.length, 12);
     assert.ok(examples.every(example => example.chatId === textId));
-  },
-  train: async (_job, _signal, _progress, { data }) => {
-    const examples = [...data.train, ...data.valid, ...data.final.slice(0, -2)];
-    received = examples.length;
-    assert.ok(examples.every(example => !JSON.stringify(example).includes('file-derived')));
+    const included = [...data.train, ...data.valid, ...data.final.slice(0, -2)];
+    received = included.length;
+    assert.ok(included.every(example => !JSON.stringify(example).includes('file-derived')));
     abort.abort(Error('Synthetic trainer stopped before performing any training.'));
     return {};
   },
