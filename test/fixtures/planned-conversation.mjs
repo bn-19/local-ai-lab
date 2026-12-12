@@ -6,6 +6,7 @@ const model = { id:'local-coder', digest:'fixture', runtime:'ollama', context:81
 const starter={id:'starter-chat',runtime:'mlx',revision:'a'.repeat(40),context:8192};
 let selection=model;
 const usedBindings = [];
+let afterBindingUsed = null;
 mock.module('../../lib/actors.mjs',{namedExports:{state:async()=>store,save:async(k,v)=>{store[k]=v;},project:{finishInstantConversation:async (id,value)=>{
   const {initialTask,job,turn}=JSON.parse(value);
   const task=store['task:'+id]??initialTask;
@@ -25,6 +26,7 @@ mock.module('../../lib/general-conversation.mjs',{namedExports:{
     return {model:exact,downloadGB:cached?0:1,modelCached:cached,runtimeReady:true};},
   generalTurn:async(_job, task) => {
     usedBindings.push(task.prepared?.binding?.fingerprint);
+    await afterBindingUsed?.();
     return { prepared: task.prepared ?? { selected: 'baseline' }, action: 'respond', answer: { kind: 'text', text: 'Ready' } };
   },
 }});
@@ -182,12 +184,31 @@ assert.equal(count,beforeCsv);
   assert.equal(usedBindings.at(-1), 'improved');
   assert.equal(store['task:' + target].prepared.binding.fingerprint, 'original');
   assert.equal(store['task:' + target].turns.at(-1).modelVersion, 2);
+  const sharedConsent = crypto.randomUUID();
+  store.memory = { settings: { learnAcrossModels: true, learnAcrossModelsConsent: sharedConsent } };
+  store[change].versions[0].crossModelConsent = sharedConsent;
+  const pendingShared = await queueConversation(target, { ...next, turnId: crypto.randomUUID(), parent: next.turnId }, enqueue);
+  afterBindingUsed = () => { store.memory.settings = { learnAcrossModels: false }; };
+  try {
+    await assert.rejects(runConversation(pendingShared, new AbortController().signal, async () => {}), /Sharing across models changed/);
+  } finally {
+    afterBindingUsed = null;
+  }
+  assert.equal(usedBindings.at(-1), 'improved');
+  assert.equal(store['task:' + target].turns.at(-1).id, next.turnId, 'revoked reply stays unsaved');
+  pendingShared.status = 'failed';
+  const withoutSharing = await queueConversation(target, { ...next, turnId: crypto.randomUUID(), parent: next.turnId }, enqueue);
+  await runConversation(withoutSharing, new AbortController().signal, async () => {});
+  withoutSharing.status = 'ready';
+  assert.equal(usedBindings.at(-1), 'original');
+  store.memory.settings = { learnAcrossModels: true, learnAcrossModelsConsent: sharedConsent };
+
   const active = await conversationPlan({ request, modelId });
   assert.notEqual(active.plan.key, opening.plan.key, 'approval belongs to the selected version');
   const unknown = { ...improved, base: { ...base, fingerprint: 'other-base' } };
   store[change].versions[0].binding = unknown;
   await assert.rejects(conversationPlan({ request, modelId }), /active model version cannot be verified/);
-  await assert.rejects(queueConversation(target, { ...next, turnId:crypto.randomUUID(), parent:next.turnId }, enqueue),
+  await assert.rejects(queueConversation(target, { ...next, turnId:crypto.randomUUID(), parent:withoutSharing.payload.turnId }, enqueue),
     /active model version cannot be verified/);
 }
 // A model-free chat already linked by a prior build still gives hints,
