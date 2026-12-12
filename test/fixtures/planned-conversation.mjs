@@ -1,16 +1,16 @@
 import assert from 'node:assert/strict';
 import { mock } from 'node:test';
 import { macFacts } from './mac-profiles.mjs';
-import { tuningTier } from '../../lib/tuning-tiers.mjs';
+import { MINIMUM_PEAK_BYTES, headroomBytes, smallestPeakBytes, tuningTier } from '../../lib/tuning-tiers.mjs';
 const store = {};
 let cached = false, unreadableModel = false;
 let machine = macFacts(32, 16, 40);
 // The launch check reads the Mac again; bytesAvailable can drop below the declared facts.
 mock.module('../../lib/health.mjs', { namedExports: { machineFacts: async () => machine, health: async () => ({ machine }),
-  checkWeightTuningResources: async (message, tier = null) => {
+  checkWeightTuningResources: async (message, recipe = null) => {
     const now = tuningTier({ ...machine, availableMemoryBytes: Math.min(machine.availableMemoryBytes, bytesAvailable) });
     if (!now.ready) throw Error(now.reason);
-    if (tier && now.tier !== tier) throw Error(message);
+    if (recipe && now.budget.budgetBytes < smallestPeakBytes(recipe)) throw Error(message);
     return now;
   } } });
 const model = { id:'local-coder', digest:'fixture', runtime:'ollama', context:8192 };
@@ -223,7 +223,8 @@ assert.equal(count,beforeCsv);
 }
 // A queued retry returns its existing receipt even if resources have changed.
 {
-  machine = { ...macFacts(16, 6, 8), availableMemoryBytes: 6 * 2 ** 30 - 1 };
+  // Too little free memory to tune on this 16 GB Mac (an estimate).
+  machine = macFacts(16, 5, 8);
   const tuneId = crypto.randomUUID();
   store['task:' + tuneId] = { id: tuneId, kind: 'conversation', recipeKind: 'general', request, model: starter,
     taskPlan: { key: 'saved' }, prepared: { binding: { base: { fingerprint: 'fixture' } } }, turns: [], status: 'ready' };
@@ -274,8 +275,10 @@ mock.module('../../lib/finetune.mjs', {namedExports:{runFineTune:async(_job,_sig
   assert.doesNotMatch(JSON.stringify(options.data), /Ordinary independent example 5/);
   return {selected:'baseline',baseline:{score:2}};
 }}});
+// Just enough free memory for the smallest settings; any drop leaves too little.
+bytesAvailable = Math.ceil(MINIMUM_PEAK_BYTES + headroomBytes(machine.memoryBytes));
 dropDuringVerification = true;
-await assert.rejects(tuneConversation(admitted, tuning, tuning.prepared, 'Synthetic instructions', noSignal, async()=>{}), /about 8 GB of free memory/);
+await assert.rejects(tuneConversation(admitted, tuning, tuning.prepared, 'Synthetic instructions', noSignal, async()=>{}), /about 7\.4 GB of free memory/);
 assert.equal(finalCases, 0, 'a resource drop during verification must never call the trainer');
 dropDuringVerification = false;
 bytesAvailable = 8 * 2 ** 30;

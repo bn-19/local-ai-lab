@@ -6,9 +6,10 @@ import {catalog, catalogEntries, placeholderCatalog, catalogModel, installableEn
 import {isVerifiedEntry, offeredForChat, promotePlaceholder, REQUIRED_VERIFIED_FIELDS,
   tuningBases, tuningBasesFor, isVerifiedTuningBase, WEIGHT_TUNING_HARDWARE} from '../lib/model-tiers.mjs';
 import * as modelTiers from '../lib/model-tiers.mjs';
-import {CHAT_MEMORY_SHARE, TUNING_MEMORY_SHARE, chatBudgetGB, memoryGBOf, meetsChatMinimum, tuningNeeds, canTune} from '../lib/mac-capability.mjs';
+import * as macCapability from '../lib/mac-capability.mjs';
+import {CHAT_MEMORY_SHARE, chatBudgetGB, memoryGBOf, meetsChatMinimum, tuningNeeds, canTune} from '../lib/mac-capability.mjs';
 import {macFacts, REAL_MACS, CANDIDATE_FIXTURES} from './fixtures/mac-profiles.mjs';
-import {tuningTier} from '../lib/tuning-tiers.mjs';
+import {tuningTier, tuningBudget, minimumMemoryGB, minimumRequirements, MINIMUM_PEAK_BYTES} from '../lib/tuning-tiers.mjs';
 import {starterPick, catalogFit} from '../lib/model-fit.mjs';
 import {reviewedManifest} from '../lib/model-download.mjs';
 import {selectTextSetup} from '../lib/conversation-model.mjs';
@@ -29,9 +30,9 @@ const sorted = list => [...list].sort();
 test('one rule from each Mac\'s specs: no fixed memory tiers', () => {
   assert.equal('MEMORY_TIERS' in modelTiers, false);
   assert.equal('memoryTier' in modelTiers, false);
-  // The shares are estimates that reproduce the limits reviewed so far.
+  // The chat share is an estimate; tuning has no share or bracket at all.
   assert.equal(CHAT_MEMORY_SHARE, 0.625);
-  assert.equal(TUNING_MEMORY_SHARE, 0.375);
+  assert.equal('TUNING_MEMORY_SHARE' in macCapability, false);
   assert.deepEqual([8, 16, 24, 32, 48, 64].map(size => chatBudgetGB(mac(size))), [5, 10, 15, 20, 30, 40]);
   // Exact bytes win over a rounded reading; unknown memory is planned as the smallest Mac.
   assert.equal(memoryGBOf({memoryGB:16, memoryBytes:18 * 2 ** 30}), 18);
@@ -39,13 +40,23 @@ test('one rule from each Mac\'s specs: no fixed memory tiers', () => {
   assert.equal(meetsChatMinimum(8, {}), true);
   assert.equal(meetsChatMinimum(16, {}), false);
   for (const bad of [null, undefined, 0, -1, NaN, '8']) assert.equal(meetsChatMinimum(bad, mac(128)), false, String(bad));
-  // Tuning: the estimated peak within the tuning share, rounded up to a whole GB.
-  assert.deepEqual(tuningNeeds(6), {memoryGB:16, availableMemoryGB:6, freeDiskGB:8});
-  assert.deepEqual(tuningNeeds(8), {memoryGB:22, availableMemoryGB:8, freeDiskGB:8});
+  // Tuning: a peak is allowed when the idle tuning budget (lib/tuning-tiers.mjs) holds it.
+  const GiB = 2 ** 30, peak = MINIMUM_PEAK_BYTES / GiB;
+  assert.deepEqual(tuningNeeds(peak), minimumRequirements());
+  assert.equal(tuningNeeds(peak).memoryGB, minimumMemoryGB());
   assert.equal(tuningNeeds(0), null);
-  assert.equal(canTune(6, macFacts(16, 8, 100)), true);
-  assert.equal(canTune(6, macFacts(15, 8, 100)), false);
-  assert.equal(canTune(6, macFacts(64, 32, 100, {platform:'darwin', arch:'x64'})), false);
+  for (let size = 4; size <= 512; size++) {
+    const facts = {platform:'darwin', arch:'arm64', memoryBytes:size * GiB};
+    assert.equal(canTune(peak, facts), peak * GiB <= tuningBudget(facts).bestCaseBytes, size + ' GB');
+    // Same answer as the tuner itself, and more memory never takes tuning away.
+    assert.equal(canTune(peak, facts), tuningTier({...facts, availableMemoryBytes:size * GiB, freeDiskBytes:1e12}).tier === 'fitted', size + ' GB');
+    if (canTune(peak, facts)) assert.ok(canTune(peak, {...facts, memoryBytes:(size + 1) * GiB}), size + ' GB');
+    // A peak is allowed exactly when the Mac has at least its derived memory need.
+    for (const p of [peak, 6, 8, 20]) assert.equal(canTune(p, facts), size >= tuningNeeds(p).memoryGB, size + ' GB, ' + p);
+  }
+  assert.equal(canTune(peak, macFacts(8, 4, 100)), false);
+  assert.equal(canTune(peak, macFacts(16, 8, 100)), true);
+  assert.equal(canTune(peak, macFacts(64, 32, 100, {platform:'darwin', arch:'x64'})), false);
   // Every model's offer moves with memory alone: more memory never takes a model away.
   const entry = catalogModel('qwen3:4b');
   for (let size = 4; size <= 512; size += 2) {
@@ -193,33 +204,41 @@ test('tuning bases: only the reviewed 4B base is offered, wherever its estimated
     assert.equal(base.revision, null);
     assert.equal(isVerifiedTuningBase(base), false);
   }
-  // The 4B base's peak is the lighter recipe's, so it is offered wherever that recipe runs: 16 GB and up.
+  // The 4B base's peak is its smallest settings', so it is offered wherever tuning can run at all.
   const sim = size => macFacts(size, size / 2, 100);
   const ids = size => tuningBasesFor(sim(size)).map(base => base.id);
   assert.deepEqual(PROFILES.map(size => ids(size).length), [0, 1, 1, 1, 1, 1, 1]);
   assert.deepEqual(PROFILES.map(size => ids(size).length > 0), PROFILES.map(size => tuningTier(sim(size)).tier !== 'none'));
   assert.deepEqual(tuningBasesFor(macFacts(128, 64, 100, {platform:'darwin', arch:'x64'})), []);
-  // A verified 8B base with a fixture peak of 12 GB (not measured) would be offered from 32 GB.
+  // A verified 8B base with a fixture peak of 12 GB (not measured) would be offered where the idle budget holds 12 GB.
   const base8 = {...tuningBases.find(base => base.paramsB === 8), revision:'c'.repeat(40), license:'Apache-2.0',
     verified:true, placeholder:undefined, peakGB:12};
   const withBase = [...tuningBases, base8];
   assert.deepEqual(PROFILES.map(size => tuningBasesFor(sim(size), withBase).some(base => base.paramsB === 8)),
-    [false, false, false, true, true, true, true]);
+    PROFILES.map(size => size >= tuningNeeds(12).memoryGB));
+  assert.deepEqual(PROFILES.map(size => tuningBasesFor(sim(size), withBase).some(base => base.paramsB === 8)),
+    [false, false, true, true, true, true, true]);
   assert.equal(isVerifiedTuningBase({...base8, peakGB:null}), false);
 });
 
 test('weight tuning in conversation setup follows the Mac\'s specs', () => {
   const setup = {modelCached:false, runtimeReady:false, setupDownloadBytes:180_000_000};
   const run = machine => selectTextSetup('general', 'Fine-tune a model on my examples', undefined, env(machine), setup);
-  assert.match(run(macFacts(8, 5, 100)).error, /needs at least 16 GB of memory; this Mac has 8 GB\. You can still chat/);
-  const sixteen = run(macFacts(16, 8, 100));
-  assert.equal(sixteen.error, null);
-  assert.equal(sixteen.tuning.tier, 'compact');
-  assert.deepEqual(sixteen.hardware, {memoryGB:16, availableGB:6, diskGB:8});
-  const big = run(macFacts(32, 16, 100));
-  assert.equal(big.error, null);
-  assert.equal(big.tuning.tier, 'standard');
-  assert.deepEqual(big.hardware, {memoryGB:22, availableGB:8, diskGB:8});
+  const needs = machine => {
+    const tier = tuningTier(machine), req = tier.requirements ?? minimumRequirements();
+    return {memoryGB:req.memoryGB, availableGB:req.availableMemoryGB, diskGB:req.freeDiskGB};
+  };
+  const small = run(macFacts(8, 5, 100));
+  assert.match(small.error, /about 9 GB in all \(an estimate\)\. This Mac has 8 GB\. You can still chat/);
+  assert.deepEqual(small.hardware, needs(macFacts(8, 5, 100)));
+  for (const [size, free] of [[16, 8], [32, 16], [128, 64]]) {
+    const result = run(macFacts(size, free, 100));
+    assert.equal(result.error, null, size + ' GB');
+    // No brackets: the settings are fitted to this Mac's readings.
+    assert.equal(result.tuning.tier, 'fitted', size + ' GB');
+    assert.equal(result.tuning.summary, tuningTier(macFacts(size, free, 100)).summary);
+    assert.deepEqual(result.hardware, needs(macFacts(size, free, 100)));
+  }
 });
 
 test('real Mac configurations, MacBook Neo to Mac Studio: what each is offered today', () => {
@@ -236,7 +255,8 @@ test('real Mac configurations, MacBook Neo to Mac Studio: what each is offered t
     } else {
       assert.equal(starter.fit, 'fits', name);
       assert.deepEqual(runsNow(machine), ['qwen2.5-coder:1.5b', 'qwen3:4b'], name);
-      assert.equal(tier, memoryGB >= 22 ? 'standard' : 'compact', name);
+      // Settings are fitted to this Mac's readings, not picked by memory bracket.
+      assert.equal(tier, 'fitted', name);
     }
     assert.ok(starter.why.length > 0 && !/tier/i.test(starter.why), name);
   }

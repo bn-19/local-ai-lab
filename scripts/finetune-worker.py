@@ -197,9 +197,10 @@ def _configure_mlx(limit_gb=16):
 
 
 def _memory_limit_gb(manifest):
-    # Conversation recipes set an MLX allocator guideline of 8 GiB or 6 GiB.
+    # Fitted conversation settings carry an MLX allocator guideline sized from
+    # this Mac's budget (lib/tuning-tiers.mjs), in whole GiB from 4 to 16.
     # This does not cap process memory or change MLX-LM's wired-memory setting.
-    # Runs without a tier keep the earlier setting.
+    # Runs without tuning settings keep the earlier setting.
     tuning = manifest.get('tuning')
     if tuning is not None:
         limit = tuning.get('mlxMemoryLimitGB') if isinstance(tuning, dict) else None
@@ -209,7 +210,151 @@ def _memory_limit_gb(manifest):
     return 8 if manifest.get('requireCriticalGate') else 16
 
 
-def _train(run, check_lengths=False):
+# ── Fitting the settings to this Mac (lib/tuning-tiers.mjs) ────────────────
+# The app plans the settings from an estimate. Before training, a short trial
+# run with the planned settings measures MLX's real peak memory. When the
+# peak comes within TRIAL_PEAK_SHARE of the budget, or the trial runs out of
+# memory, the next smaller settings are tried. During training, an
+# out-of-memory failure retries with the next smaller settings. Every trial
+# and step-down is recorded in tuning-fit.json and result.json.
+TRIAL_ITERATIONS = 3
+TRIAL_PEAK_SHARE = 0.9
+MAX_TRIALS = 3
+MAX_TRAINING_STEP_DOWNS = 2
+NOT_ENOUGH_MEMORY = 'This Mac doesn’t have enough free memory to tune right now. Close other apps and try again.'
+TOO_LONG = 'An example is too long for local tuning. Shorten it and retry.'
+_MEMORY_SIGNS = re.compile(r'out of memory|insufficient memory|failed to allocate|unable to allocate|memory limit|kIOGPUCommandBufferCallbackErrorOutOfMemory|std::bad_alloc|MemoryError', re.IGNORECASE)
+
+
+def _fitted_steps(manifest):
+    # The planned settings, then the smaller ones the app listed. None for
+    # runs without fitted settings (personal profiles, email, retail).
+    tuning = manifest.get('tuning')
+    if not isinstance(tuning, dict) or 'fallbacks' not in tuning:
+        return None
+    def step(value):
+        if not isinstance(value, dict) or not isinstance(value.get('label'), str) or len(value['label']) > 120:
+            raise ValueError('Unreviewed tuning settings')
+        for key, low, high in (('numLayers', 1, 64), ('rank', 1, 64), ('maxSeqLength', 256, 4096)):
+            if type(value.get(key)) is not int or not low <= value[key] <= high:
+                raise ValueError('Unreviewed tuning settings')
+        return {'label': value['label'], 'numLayers': value['numLayers'], 'rank': value['rank'], 'maxSeqLength': value['maxSeqLength']}
+    settings = tuning.get('settings')
+    fallbacks = tuning.get('fallbacks')
+    if not isinstance(settings, dict) or not isinstance(fallbacks, list) or len(fallbacks) > 8:
+        raise ValueError('Unreviewed tuning settings')
+    budget = tuning.get('budgetBytes')
+    if budget is not None and (type(budget) is not int or budget <= 0):
+        raise ValueError('Unreviewed tuning settings')
+    return [step({**settings, 'label': tuning.get('label')})] + [step(item) for item in fallbacks], budget
+
+
+def _apply_settings(config, settings):
+    return {**config, 'num_layers': settings['numLayers'], 'max_seq_length': settings['maxSeqLength'],
+            'lora_parameters': {**config['lora_parameters'], 'rank': settings['rank']}}
+
+
+def _failure_kind(completed):
+    # 'memory', 'too-long' or None (any other failure, which is not retried).
+    text = (completed.stderr or b'').decode('utf-8', 'replace')
+    if TOO_LONG in text:
+        return 'too-long'
+    # A process killed by a signal (for example by macOS under memory
+    # pressure) or an allocator error counts as running out of memory.
+    if completed.returncode < 0 or _MEMORY_SIGNS.search(text):
+        return 'memory'
+    return None
+
+
+def _phase(phase, run, started, capture=False):
+    remaining = max(1, 900 - (time.monotonic() - started))
+    completed = subprocess.run([sys.executable, '-I', __file__, phase, str(run)], timeout=remaining,
+                               stderr=subprocess.PIPE if capture else None)
+    if capture and completed.stderr:
+        sys.stderr.write(completed.stderr.decode('utf-8', 'replace')[-8000:])
+        sys.stderr.flush()
+    return completed
+
+
+def _fit_settings(run, manifest, started):
+    fitted = _fitted_steps(manifest)
+    if fitted is None:
+        return None
+    steps, budget = fitted
+    config = _json_load(run / 'config.json')
+    trials = []
+    chosen = None
+    for index, settings in enumerate(steps[:MAX_TRIALS]):
+        _announce(f'Checking memory use with a short trial: {settings["label"]}')
+        _write_json(run / 'trial-config.json', {**_apply_settings(config, settings), 'iters': TRIAL_ITERATIONS,
+            'save_every': TRIAL_ITERATIONS, 'steps_per_report': 1, 'steps_per_eval': 1000, 'val_batches': 1,
+            'adapter_path': str(run / 'trial-adapter')})
+        (run / 'trial.json').unlink(missing_ok=True)
+        completed = _phase('trial', run, started, capture=True)
+        trial = {'settings': settings['label']}
+        if completed.returncode == 0:
+            measured = _json_load(run / 'trial.json')
+            peak = _integer(measured.get('peakMemoryBytes'), 'trial peak memory')
+            fits = budget is None or peak <= TRIAL_PEAK_SHARE * budget
+            trial.update({'peakMemoryBytes': peak, 'seconds': measured.get('seconds'), 'fits': fits})
+            trials.append(trial)
+            if fits:
+                chosen = index
+                break
+            continue
+        kind = _failure_kind(completed)
+        if kind is None:
+            raise subprocess.CalledProcessError(completed.returncode, completed.args)
+        trial.update({'failed': kind, 'fits': False})
+        trials.append(trial)
+    fit = {'budgetBytes': budget, 'trialIterations': TRIAL_ITERATIONS, 'peakShare': TRIAL_PEAK_SHARE, 'trials': trials,
+           'used': None, 'stepDowns': []}
+    if chosen is None:
+        _write_json(run / 'tuning-fit.json', fit)
+        if trials and all(trial.get('failed') == 'too-long' for trial in trials):
+            raise ValueError(TOO_LONG)
+        raise RuntimeError(NOT_ENOUGH_MEMORY)
+    import shutil
+    shutil.rmtree(run / 'trial-adapter', ignore_errors=True)
+    _write_json(run / 'config.json', _apply_settings(config, steps[chosen]))
+    fit['used'] = {**steps[chosen], 'measuredPeakBytes': trials[-1]['peakMemoryBytes']}
+    fit['remaining'] = steps[chosen + 1:]
+    _write_json(run / 'tuning-fit.json', fit)
+    return fit
+
+
+def _train_with_step_down(run, started, fit):
+    if fit is None:
+        subprocess.run([sys.executable, '-I', __file__, 'train', str(run)], check=True, timeout=max(1, 900-(time.monotonic()-started)))
+        return
+    for attempt in range(MAX_TRAINING_STEP_DOWNS + 1):
+        completed = _phase('train', run, started, capture=True)
+        if completed.returncode == 0:
+            return
+        kind = _failure_kind(completed)
+        if kind != 'memory' or attempt == MAX_TRAINING_STEP_DOWNS or not fit['remaining']:
+            if kind == 'memory':
+                raise RuntimeError(NOT_ENOUGH_MEMORY)
+            raise subprocess.CalledProcessError(completed.returncode, completed.args)
+        smaller = fit['remaining'].pop(0)
+        _announce(f'Ran low on memory; continuing with smaller settings: {smaller["label"]}')
+        fit['stepDowns'].append({'from': fit['used']['label'], 'to': smaller['label']})
+        fit['used'] = {**smaller, 'measuredPeakBytes': None}
+        _write_json(run / 'config.json', _apply_settings(_json_load(run / 'config.json'), smaller))
+        _write_json(run / 'tuning-fit.json', fit)
+        import shutil
+        shutil.rmtree(run / 'adapter', ignore_errors=True)
+
+
+def _tuning_result(manifest, fit):
+    tuning = manifest.get('tuning')
+    if fit is None or not isinstance(tuning, dict):
+        return tuning
+    used = {key: fit['used'][key] for key in ('label', 'numLayers', 'rank', 'maxSeqLength', 'measuredPeakBytes')}
+    return {**tuning, 'used': used, 'trials': fit['trials'], 'stepDowns': fit['stepDowns']}
+
+
+def _train(run, check_lengths=False, config_name='config.json'):
     import functools
     from mlx_lm import lora
     original_load = lora.load
@@ -218,18 +363,19 @@ def _train(run, check_lengths=False):
         kwargs['trust_remote_code'] = False
         model, tokenizer = original_load(*args, **kwargs)
         if check_lengths:
-            limit = _json_load(run / 'config.json')['max_seq_length']
+            limit = _json_load(run / config_name)['max_seq_length']
             for split in ('train', 'valid'):
                 for row in (run / 'data' / (split + '.jsonl')).read_text().splitlines():
                     tokens = tokenizer.apply_chat_template(json.loads(row)['messages'], tokenize=True, return_dict=False, enable_thinking=False)
                     if len(tokens) > limit:
-                        raise ValueError('An example is too long for local tuning. Shorten it and retry.')
+                        raise ValueError(TOO_LONG)
         tokenizer.apply_chat_template = functools.partial(tokenizer.apply_chat_template, enable_thinking=False)
         return model, tokenizer
 
     lora.load = training_load
-    _announce('Training task-specific adapter weights')
-    sys.argv = ['mlx_lm.lora', '--config', str(run / 'config.json')]
+    if config_name == 'config.json':
+        _announce('Training task-specific adapter weights')
+    sys.argv = ['mlx_lm.lora', '--config', str(run / config_name)]
     lora.main()
 
 
@@ -275,9 +421,15 @@ def _run(run, manifest):
         ('train', 'Adapting weights from local examples'),
         ('adapted', 'Evaluating the trained candidate on the same held-out checks'),
     ]
+    fit = None
     for phase, message in phases:
+        if phase == 'train':
+            fit = _fit_settings(run, manifest, started)
         _announce(message)
-        subprocess.run([sys.executable, '-I', __file__, phase, str(run)], check=True, timeout=max(1, 900-(time.monotonic()-started)))
+        if phase == 'train':
+            _train_with_step_down(run, started, fit)
+        else:
+            subprocess.run([sys.executable, '-I', __file__, phase, str(run)], check=True, timeout=max(1, 900-(time.monotonic()-started)))
         if phase == 'baseline' and manifest.get('profile') == 'conversation-examples' and not manifest.get('personalProfile'):
             baseline = _json_load(run / 'baseline.json')
             if baseline['score'] == len(baseline['cases']):
@@ -293,7 +445,7 @@ def _run(run, manifest):
         raise RuntimeError('No trained weights produced')
     result = {
         'profile':manifest.get('profile','retail'),
-        'tuning':manifest.get('tuning'),
+        'tuning':_tuning_result(manifest, fit),
         'baselineAdapter':manifest.get('baselineAdapter'),
         'type':'QLoRA weight fine-tuning',
         'model':manifest['model'],
@@ -382,14 +534,20 @@ def _dispatch(argv):
         print(json.dumps(result, allow_nan=False))
         return
     if len(argv) != 3:
-        raise ValueError('Usage: finetune-worker.py <run|baseline|train|adapted> <run-directory>')
+        raise ValueError('Usage: finetune-worker.py <run|baseline|trial|train|adapted> <run-directory>')
     mode, directory = argv[1:3]
     run, manifest, model_path = _load_context(directory)
     _configure_local_runtime()
-    if mode in ('baseline','adapted','train'):
+    if mode in ('baseline','adapted','train','trial'):
         mx = _configure_mlx(_memory_limit_gb(manifest))
     if mode == 'train':
         _train(run, check_lengths=manifest.get('profile') == 'conversation-examples')
+    elif mode == 'trial':
+        # A few iterations with the settings under test; MLX's peak is what
+        # the fit compares with the budget.
+        trial_started = time.monotonic()
+        _train(run, check_lengths=True, config_name='trial-config.json')
+        _write_json(run / 'trial.json', {'peakMemoryBytes': int(mx.get_peak_memory()), 'seconds': round(time.monotonic() - trial_started, 3)})
     elif mode in ('baseline','adapted'):
         _evaluate(mode, run, manifest, model_path, mx)
     elif mode == 'run':

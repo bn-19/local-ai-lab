@@ -568,7 +568,7 @@ export function conversationWorkspace(
     planBody.append(el('p', {}, plan.capability + ' · ' + plan.modelId), el('p', {}, plan.reason));
     if (plan.hardware) {
       const { memoryGB, availableGB, diskGB, minimumOS } = plan.hardware;
-      // Tuning needs come from estimated training peaks (lib/mac-capability.mjs), not measurements on this Mac.
+      // Tuning needs come from estimated training peaks (lib/tuning-tiers.mjs), not measurements on this Mac.
       planBody.append(el('p', {}, [minimumOS || 'Apple Silicon', memoryGB + ' GB memory', availableGB + ' GB available memory', diskGB + ' GB free disk'].join(' · ') +
         (plan.tuning ? ' (estimates, not yet measured)' : '')));
     }
