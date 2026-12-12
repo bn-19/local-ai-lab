@@ -68,13 +68,15 @@ Scheduled improvement is off until you turn it on for this account on this Mac. 
 
 ### Tuning on Macs with 16 GB or more
 
-**Tune with examples**, a request to train a model, and continuous improvement all run the same LoRA training on the reviewed 4-bit model, and one rule (`lib/tuning-tiers.mjs`) decides which recipe a Mac gets:
+**Tune with examples**, a request to train a model, and continuous improvement all run the same LoRA training on the reviewed 4-bit model. There is no fixed memory line: each recipe has an estimated training peak, and a Mac gets the fullest recipe whose peak fits within 37.5% of its memory (`lib/mac-capability.mjs`, `lib/tuning-tiers.mjs`). The same rule decides which models each Mac is offered for chat. With today's estimates that works out to:
 
-| Mac (total memory) | Recipe | Needs before a run |
+| Mac (total memory) | Recipe | Needs before a run (estimates) |
 | --- | --- | --- |
-| 24 GB or more, Apple silicon | Full: LoRA on 8 layers, rank 8, examples up to 1024 tokens, 40 steps | 8 GB free memory, 8 GB free disk |
-| 16 to 23 GB, Apple silicon | Lighter: LoRA on 4 layers, rank 4, examples up to 768 tokens, 30 steps | 6 GB free memory, 8 GB free disk |
+| 22 GB or more (every 24 GB and larger Mac), Apple silicon | Full: LoRA on 8 layers, rank 8, examples up to 1024 tokens, 40 steps (estimated peak 8 GB) | 8 GB free memory, 8 GB free disk |
+| 16 to 21 GB, Apple silicon | Lighter: LoRA on 4 layers, rank 4, examples up to 768 tokens, 30 steps (estimated peak 6 GB) | 6 GB free memory, 8 GB free disk |
 | Under 16 GB, or not Apple silicon | No tuning; chatting still works | — |
+
+`npm run simulate:macs` shows what each Mac from the MacBook Neo to a 512 GB Mac Studio gets.
 
 The lighter recipe uses the same held-out checks and the same rule for keeping a version, so it never replaces a better one; it may simply learn less. Eligibility uses unrounded bytes (GiB for memory, decimal GB for disk). The 6 GiB MLX allocator setting is a guideline. Training peak memory and performance on a 16 GB Mac are unmeasured, and the app does not guarantee that a run will finish. Every run records its recipe in its manifest and result, and the model page marks versions made with the lighter recipe. The reviewed sales, email and reusable-tool recipes and personal profiles still need 24 GB.
 

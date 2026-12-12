@@ -107,7 +107,9 @@ try {
   await fs.writeFile('.local-lab/finetune/model.json', JSON.stringify({ repository: model.id, revision: model.revision, path: 'base' }));
   for (const offset of [-1, 0, 1]) {
     await probe([16 * GiB + offset, 8 * GiB, 8 * GB], offset < 0 ? 'none' : 'compact', offset >= 0);
-    await probe([24 * GiB + offset, 8 * GiB, 8 * GB], offset < 0 ? 'compact' : 'standard', true);
+    // The full recipe's need is derived from its estimated peak (8 GB within
+    // the tuning share of memory): 22 GB, so every 24 GB Mac gets it.
+    await probe([22 * GiB + offset, 8 * GiB, 8 * GB], offset < 0 ? 'compact' : 'standard', true);
     for (const [memory, free, tier] of [[16, 6, 'compact'], [24, 8, 'standard']]) {
       await probe([memory * GiB, free * GiB + offset, 8 * GB], tier, offset >= 0);
       await probe([memory * GiB, free * GiB, 8 * GB + offset], tier, offset >= 0);

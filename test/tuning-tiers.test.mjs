@@ -4,7 +4,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { spawnSync } from 'node:child_process';
-import { TUNING_RECIPES, TUNING_REQUIREMENTS, publicTuningTier, recipeFor, tuningTier } from '../lib/tuning-tiers.mjs';
+import { TUNING_RECIPES, TUNING_REQUIREMENTS, RECIPE_PEAK_GB, publicTuningTier, recipeFor, tuningTier } from '../lib/tuning-tiers.mjs';
+import { tuningNeeds, TUNING_MEMORY_SHARE } from '../lib/mac-capability.mjs';
 import { conversationTuningTier, tuneConversation } from '../lib/task-tuning.mjs';
 import { selectTextSetup } from '../lib/conversation-model.mjs';
 import { improvementTuningTier } from '../lib/improvement-runtime.mjs';
@@ -52,12 +53,23 @@ test('the compact recipe is strictly lighter than the standard one and asks less
   assert.ok(Object.isFrozen(standard) && Object.isFrozen(TUNING_RECIPES));
 });
 
-test('tier boundaries: 15, 16, 23 and 24 GB; missing or odd readings never tune', () => {
+test('recipe boundaries come from each recipe’s estimated peak, not fixed memory lines; missing or odd readings never tune', () => {
   const mac = memoryGB => macFacts(memoryGB, 12, 50);
+  // Peak within the tuning share of memory: 6 GB / 0.375 = 16 GB, 8 GB / 0.375 = 21.3, rounded up to 22 GB.
+  assert.deepEqual(RECIPE_PEAK_GB, { standard: 8, compact: 6 });
+  for (const tier of ['standard', 'compact']) {
+    assert.deepEqual(TUNING_REQUIREMENTS[tier], tuningNeeds(RECIPE_PEAK_GB[tier]), tier);
+    assert.ok(RECIPE_PEAK_GB[tier] <= TUNING_REQUIREMENTS[tier].memoryGB * TUNING_MEMORY_SHARE, tier);
+  }
+  assert.deepEqual(TUNING_REQUIREMENTS.compact, { memoryGB: 16, availableMemoryGB: 6, freeDiskGB: 8 });
+  assert.deepEqual(TUNING_REQUIREMENTS.standard, { memoryGB: 22, availableMemoryGB: 8, freeDiskGB: 8 });
   assert.equal(tuningTier(mac(15)).tier, 'none');
   assert.equal(tuningTier(mac(16)).tier, 'compact');
-  assert.equal(tuningTier(mac(23)).tier, 'compact');
+  assert.equal(tuningTier(mac(21)).tier, 'compact');
+  assert.equal(tuningTier(mac(22)).tier, 'standard');
   assert.equal(tuningTier(mac(24)).tier, 'standard');
+  // A rounded memoryGB reading alone never decides: only exact bytes do.
+  assert.equal(tuningTier({ platform: 'darwin', arch: 'arm64', memoryGB: 64, availableMemoryBytes: 32 * 2 ** 30, freeDiskBytes: 1e11 }).tier, 'none');
   for (const machine of [undefined, null, {}, { platform: 'darwin', arch: 'arm64' }, { ...mac(32), memoryBytes: NaN }, { ...mac(32), memoryBytes: '34359738368' }])
     assert.equal(tuningTier(machine).ready, false);
   assert.match(tuningTier({ ...mac(24), freeDiskBytes: null }).reason, /didn’t report its free disk/);

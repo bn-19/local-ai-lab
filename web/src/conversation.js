@@ -552,7 +552,9 @@ export function conversationWorkspace(
     planBody.append(el('p', {}, plan.capability + ' · ' + plan.modelId), el('p', {}, plan.reason));
     if (plan.hardware) {
       const { memoryGB, availableGB, diskGB, minimumOS } = plan.hardware;
-      planBody.append(el('p', {}, [minimumOS || 'Apple Silicon', memoryGB + ' GB memory', availableGB + ' GB available memory', diskGB + ' GB free disk'].join(' · ')));
+      // Tuning needs come from estimated training peaks (lib/mac-capability.mjs), not measurements on this Mac.
+      planBody.append(el('p', {}, [minimumOS || 'Apple Silicon', memoryGB + ' GB memory', availableGB + ' GB available memory', diskGB + ' GB free disk'].join(' · ') +
+        (plan.tuning ? ' (estimates, not yet measured)' : '')));
     }
     if (plan.tuning?.summary) planBody.append(el('p', { class: 'muted' }, plan.tuning.summary));
     if (plan.maxContextTokens) planBody.append(el('p', {}, 'Up to ' + plan.maxContextTokens + ' tokens of context. The response budget adjusts with each request.'));

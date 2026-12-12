@@ -42,3 +42,31 @@ export const EDGE_PROFILES = [
 ];
 
 export const ALL_PROFILES = [...MAC_PROFILES, ...EDGE_PROFILES];
+
+// Real Mac configurations as sold, from the MacBook Neo up to the largest
+// Mac Studio. Only memory and Apple silicon matter to the capability rule
+// (lib/mac-capability.mjs); the chip is named to say which Mac this is, not
+// because anything gates on its speed. Each is simulated with about half its
+// memory free and 100 GB free on disk, the way a Mac with a few apps open
+// might look. These are simulated facts, not measurements of these Macs.
+export const REAL_MACS = [
+  ['MacBook Neo (A18 Pro)', 8],
+  ['MacBook Air (M1)', 8], ['MacBook Air (M1)', 16],
+  ['MacBook Air (M2)', 8], ['MacBook Air (M2)', 16], ['MacBook Air (M2)', 24],
+  ['MacBook Air (M3)', 16], ['MacBook Air (M3)', 24],
+  ['MacBook Air (M4)', 16], ['MacBook Air (M4)', 24], ['MacBook Air (M4)', 32],
+  ['MacBook Pro (M3 Pro)', 18], ['MacBook Pro (M3 Pro)', 36],
+  ['MacBook Pro (M4 Pro)', 24], ['MacBook Pro (M4 Pro)', 48],
+  ['MacBook Pro (M4 Max)', 36], ['MacBook Pro (M4 Max)', 64], ['MacBook Pro (M4 Max)', 128],
+  ['MacBook Pro (M5)', 16], ['MacBook Pro (M5)', 24], ['MacBook Pro (M5)', 32],
+  ['Mac Studio (M3 Ultra)', 96], ['Mac Studio (M3 Ultra)', 256], ['Mac Studio (M3 Ultra)', 512],
+].map(([model, memoryGB]) => ({ name: `${model}, ${memoryGB} GB`, model, memoryGB, machine: macFacts(memoryGB, memoryGB / 2, 100) }));
+
+// Planning numbers standing in for what verification on a Mac would fill in
+// for the bigger placeholder models. None of these are measurements.
+export const CANDIDATE_FIXTURES = {
+  'qwen3:8b': { downloadGB: 5.2, memoryBudgetGB: 10, diskBudgetGB: 10, minSystemMemoryGB: 16 },
+  'qwen3:14b': { downloadGB: 9.3, memoryBudgetGB: 14, diskBudgetGB: 14, minSystemMemoryGB: 24 },
+  'qwen2.5-coder:7b': { downloadGB: 4.7, memoryBudgetGB: 9, diskBudgetGB: 9, minSystemMemoryGB: 16 },
+  'qwen3:30b-a3b': { downloadGB: 19, memoryBudgetGB: 24, diskBudgetGB: 24, minSystemMemoryGB: 48 },
+};

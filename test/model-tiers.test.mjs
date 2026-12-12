@@ -3,8 +3,12 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {existsSync} from 'node:fs';
 import {catalog, catalogEntries, placeholderCatalog, catalogModel, installableEntry, manifestFile, recommendModels} from '../lib/model-catalog.mjs';
-import {MEMORY_TIERS, memoryTier, isVerifiedEntry, offeredForChat, promotePlaceholder, REQUIRED_VERIFIED_FIELDS,
+import {isVerifiedEntry, offeredForChat, promotePlaceholder, REQUIRED_VERIFIED_FIELDS,
   tuningBases, tuningBasesFor, isVerifiedTuningBase, WEIGHT_TUNING_HARDWARE} from '../lib/model-tiers.mjs';
+import * as modelTiers from '../lib/model-tiers.mjs';
+import {CHAT_MEMORY_SHARE, TUNING_MEMORY_SHARE, chatBudgetGB, memoryGBOf, meetsChatMinimum, tuningNeeds, canTune} from '../lib/mac-capability.mjs';
+import {macFacts, REAL_MACS, CANDIDATE_FIXTURES} from './fixtures/mac-profiles.mjs';
+import {tuningTier} from '../lib/tuning-tiers.mjs';
 import {starterPick, catalogFit} from '../lib/model-fit.mjs';
 import {reviewedManifest} from '../lib/model-download.mjs';
 import {selectTextSetup} from '../lib/conversation-model.mjs';
@@ -22,19 +26,31 @@ const PLACEHOLDER_IDS = placeholderCatalog.map(entry => entry.id);
 const placeholder = id => placeholderCatalog.find(entry => entry.id === id);
 const sorted = list => [...list].sort();
 
-test('tiers are ordered, cover every Mac and keep today\'s offers up to 24 GB', () => {
-  assert.deepEqual(MEMORY_TIERS.map(tier => tier.id), ['8gb', '16gb', '24gb', '32gb', '48gb', '64gb-plus']);
-  for (let i = 1; i < MEMORY_TIERS.length; i++) {
-    assert.ok(MEMORY_TIERS[i].minMemoryGB > MEMORY_TIERS[i - 1].minMemoryGB);
-    assert.ok(MEMORY_TIERS[i].chat.maxParamsB >= MEMORY_TIERS[i - 1].chat.maxParamsB);
-    assert.ok(MEMORY_TIERS[i].tune.maxParamsB >= MEMORY_TIERS[i - 1].tune.maxParamsB);
+test('one rule from each Mac\'s specs: no fixed memory tiers', () => {
+  assert.equal('MEMORY_TIERS' in modelTiers, false);
+  assert.equal('memoryTier' in modelTiers, false);
+  // The shares are estimates that reproduce the limits reviewed so far.
+  assert.equal(CHAT_MEMORY_SHARE, 0.625);
+  assert.equal(TUNING_MEMORY_SHARE, 0.375);
+  assert.deepEqual([8, 16, 24, 32, 48, 64].map(size => chatBudgetGB(mac(size))), [5, 10, 15, 20, 30, 40]);
+  // Exact bytes win over a rounded reading; unknown memory is planned as the smallest Mac.
+  assert.equal(memoryGBOf({memoryGB:16, memoryBytes:18 * 2 ** 30}), 18);
+  assert.equal(memoryGBOf({}), null);
+  assert.equal(meetsChatMinimum(8, {}), true);
+  assert.equal(meetsChatMinimum(16, {}), false);
+  for (const bad of [null, undefined, 0, -1, NaN, '8']) assert.equal(meetsChatMinimum(bad, mac(128)), false, String(bad));
+  // Tuning: the estimated peak within the tuning share, rounded up to a whole GB.
+  assert.deepEqual(tuningNeeds(6), {memoryGB:16, availableMemoryGB:6, freeDiskGB:8});
+  assert.deepEqual(tuningNeeds(8), {memoryGB:22, availableMemoryGB:8, freeDiskGB:8});
+  assert.equal(tuningNeeds(0), null);
+  assert.equal(canTune(6, macFacts(16, 8, 100)), true);
+  assert.equal(canTune(6, macFacts(15, 8, 100)), false);
+  assert.equal(canTune(6, macFacts(64, 32, 100, {platform:'darwin', arch:'x64'})), false);
+  // Every model's offer moves with memory alone: more memory never takes a model away.
+  const entry = catalogModel('qwen3:4b');
+  for (let size = 4; size <= 512; size += 2) {
+    if (offeredForChat(entry, mac(size))) assert.ok(offeredForChat(entry, mac(size + 2)), size + ' GB');
   }
-  assert.deepEqual([4, 8, 18, 24, 36, 48, 96, 128, NaN].map(size => memoryTier(size).id),
-    ['8gb', '8gb', '16gb', '24gb', '32gb', '48gb', '64gb-plus', '64gb-plus', '8gb']);
-  // Up to 24 GB the chat cap is the 4B size the app offers today; tuning starts at 24 GB as the existing gate does.
-  for (const size of [8, 16, 24]) assert.equal(memoryTier(size).chat.maxParamsB, 4);
-  assert.deepEqual([8, 16, 24].map(size => memoryTier(size).tune.maxParamsB), [0, 0, 4]);
-  assert.throws(() => { MEMORY_TIERS[0].chat.maxParamsB = 99; });
 });
 
 test('placeholders are clearly marked and never in the catalog', () => {
@@ -98,12 +114,7 @@ test('fail closed: unverified, forged or half-filled entries are never offered o
 // The digests hash a fixture manifest; none of these are real measurements.
 const fixtureManifest = id => Buffer.from(JSON.stringify({fixture:id}));
 const fixtureDigest = id => createHash('sha256').update(fixtureManifest(id)).digest('hex');
-const VERIFIED_FIXTURES = {
-  'qwen3:8b': {downloadGB:5.2, memoryBudgetGB:10, diskBudgetGB:10, minSystemMemoryGB:16},
-  'qwen3:14b': {downloadGB:9.3, memoryBudgetGB:14, diskBudgetGB:14, minSystemMemoryGB:24},
-  'qwen2.5-coder:7b': {downloadGB:4.7, memoryBudgetGB:9, diskBudgetGB:9, minSystemMemoryGB:16},
-  'qwen3:30b-a3b': {downloadGB:19, memoryBudgetGB:24, diskBudgetGB:24, minSystemMemoryGB:48},
-};
+const VERIFIED_FIXTURES = CANDIDATE_FIXTURES;
 const promote = id => promotePlaceholder(placeholder(id), {...VERIFIED_FIXTURES[id], digest:fixtureDigest(id),
   license:'Apache-2.0', verifiedOn:'2026-12-11'});
 
@@ -122,23 +133,26 @@ test('promotion needs every verified field and a matching manifest', () => {
   assert.equal(installableEntry(promoted, () => Buffer.from('tampered')), false);
 });
 
-test('a promoted entry is offered on 32 GB and larger simulated Macs, not 16 GB', () => {
+test('a promoted entry is offered on every Mac with its verified minimum memory, and on no smaller one', () => {
   const big = promote('qwen3:14b');
   const withBig = [...catalog, big];
   for (const size of PROFILES) {
     const report = recommendModels(REQUESTS[0], env(mac(size), {catalog:withBig}));
     const candidate = report.candidates.find(c => c.id === 'qwen3:14b');
-    const offered = size >= 32;
+    const offered = size >= big.minSystemMemoryGB;
     assert.equal(candidate.compatible, offered, `${size} GB`);
     assert.equal(report.selected.id === 'qwen3:14b', offered, `${size} GB selected ${report.selected.id}`);
     assert.equal(starterPick(mac(size), withBig).modelId === 'qwen3:14b', offered, `${size} GB starter`);
-    if (size === 16) assert.match(candidate.reasons.join(' '), /Insufficient total memory/);
-    if (size === 24) assert.match(candidate.reasons.join(' '), /memory tier/);
+    if (!offered) assert.match(candidate.reasons.join(' '), /Insufficient total memory/);
   }
   assert.equal(starterPick(mac(16), withBig).modelId, 'qwen3:4b');
-  assert.equal(starterPick(mac(32), withBig).setup, 'catalog');
+  assert.equal(starterPick(mac(24), withBig).setup, 'catalog');
   assert.equal(catalogFit(mac(16), withBig).find(item => item.id === 'qwen3:14b').offered, false);
-  assert.equal(catalogFit(mac(32), withBig).find(item => item.id === 'qwen3:14b').offered, true);
+  assert.equal(catalogFit(mac(24), withBig).find(item => item.id === 'qwen3:14b').offered, true);
+  // If verification measures a bigger need, the same rule moves it up with no other change.
+  const measured = promotePlaceholder(placeholder('qwen3:14b'), {...VERIFIED_FIXTURES['qwen3:14b'], minSystemMemoryGB:32,
+    digest:fixtureDigest('qwen3:14b'), license:'Apache-2.0', verifiedOn:'2026-12-11'});
+  assert.deepEqual(PROFILES.map(size => offeredForChat(measured, mac(size))), PROFILES.map(size => size >= 32));
 });
 
 test('simulated Macs: which models each would be offered once every candidate is verified', () => {
@@ -147,15 +161,15 @@ test('simulated Macs: which models each would be offered once every candidate is
   const expected = {
     // 8 GB: Qwen3 4B needs 6 GB free and a typical 8 GB Mac has about 5.6 GB, so only the 1.5B coder runs.
     8: ['qwen2.5-coder:1.5b'],
-    16: ['qwen2.5-coder:1.5b', 'qwen3:4b'],
-    24: ['qwen2.5-coder:1.5b', 'qwen3:4b'],
+    16: ['qwen2.5-coder:1.5b', 'qwen2.5-coder:7b', 'qwen3:4b', 'qwen3:8b'],
+    24: ['qwen2.5-coder:1.5b', 'qwen2.5-coder:7b', 'qwen3:14b', 'qwen3:4b', 'qwen3:8b'],
     32: ['qwen2.5-coder:1.5b', 'qwen2.5-coder:7b', 'qwen3:14b', 'qwen3:4b', 'qwen3:8b'],
-    48: ['qwen2.5-coder:1.5b', 'qwen2.5-coder:7b', 'qwen3:14b', 'qwen3:4b', 'qwen3:8b'],
+    48: ['qwen2.5-coder:1.5b', 'qwen2.5-coder:7b', 'qwen3:14b', 'qwen3:30b-a3b', 'qwen3:4b', 'qwen3:8b'],
     64: ['qwen2.5-coder:1.5b', 'qwen2.5-coder:7b', 'qwen3:14b', 'qwen3:30b-a3b', 'qwen3:4b', 'qwen3:8b'],
     128: ['qwen2.5-coder:1.5b', 'qwen2.5-coder:7b', 'qwen3:14b', 'qwen3:30b-a3b', 'qwen3:4b', 'qwen3:8b'],
   };
-  const starters = {8:'qwen3:4b', 16:'qwen3:4b', 24:'qwen3:4b', 32:'qwen3:14b', 48:'qwen3:14b', 64:'qwen3:30b-a3b', 128:'qwen3:30b-a3b'};
-  const coders = {8:'qwen2.5-coder:1.5b', 16:'qwen2.5-coder:1.5b', 24:'qwen2.5-coder:1.5b', 32:'qwen2.5-coder:7b', 48:'qwen2.5-coder:7b', 64:'qwen2.5-coder:7b', 128:'qwen2.5-coder:7b'};
+  const starters = {8:'qwen3:4b', 16:'qwen3:8b', 24:'qwen3:14b', 32:'qwen3:14b', 48:'qwen3:30b-a3b', 64:'qwen3:30b-a3b', 128:'qwen3:30b-a3b'};
+  const coders = {8:'qwen2.5-coder:1.5b', 16:'qwen2.5-coder:7b', 24:'qwen2.5-coder:7b', 32:'qwen2.5-coder:7b', 48:'qwen2.5-coder:7b', 64:'qwen2.5-coder:7b', 128:'qwen2.5-coder:7b'};
   for (const size of PROFILES) {
     assert.deepEqual(sorted(offered(size)), expected[size], `${size} GB offered`);
     assert.equal(starterPick(mac(size), all).modelId, starters[size], `${size} GB starter`);
@@ -170,7 +184,8 @@ test('simulated Macs: which models each would be offered once every candidate is
     assert.ok(recommendModels(REQUESTS[0], env(mac(size), {catalog:catalogEntries})).candidates.every(c => catalog.some(m => m.id === c.id)));
 });
 
-test('tuning tiers: only the reviewed 4B base is offered, from 24 GB, until a bigger base is verified', () => {
+test('tuning bases: only the reviewed 4B base is offered, wherever its estimated peak fits, until a bigger base is verified', () => {
+  // The separate sales recipe keeps its own gate.
   assert.deepEqual(WEIGHT_TUNING_HARDWARE, {memoryGB:24, availableGB:8, diskGB:8});
   assert.deepEqual(tuningBases.filter(isVerifiedTuningBase).map(base => [base.id, base.revision]), [[trainingModel.repository, trainingModel.revision]]);
   for (const base of tuningBases.filter(base => base.placeholder)) {
@@ -178,23 +193,68 @@ test('tuning tiers: only the reviewed 4B base is offered, from 24 GB, until a bi
     assert.equal(base.revision, null);
     assert.equal(isVerifiedTuningBase(base), false);
   }
-  const ids = size => tuningBasesFor(mac(size)).map(base => base.id);
-  assert.deepEqual(PROFILES.map(size => ids(size).length), [0, 0, 1, 1, 1, 1, 1]);
-  assert.deepEqual(tuningBasesFor(mac(128, {arch:'x64'})), []);
-  // A verified 8B base (fixture revision and gate) would be offered from 32 GB.
+  // The 4B base's peak is the lighter recipe's, so it is offered wherever that recipe runs: 16 GB and up.
+  const sim = size => macFacts(size, size / 2, 100);
+  const ids = size => tuningBasesFor(sim(size)).map(base => base.id);
+  assert.deepEqual(PROFILES.map(size => ids(size).length), [0, 1, 1, 1, 1, 1, 1]);
+  assert.deepEqual(PROFILES.map(size => ids(size).length > 0), PROFILES.map(size => tuningTier(sim(size)).tier !== 'none'));
+  assert.deepEqual(tuningBasesFor(macFacts(128, 64, 100, {platform:'darwin', arch:'x64'})), []);
+  // A verified 8B base with a fixture peak of 12 GB (not measured) would be offered from 32 GB.
   const base8 = {...tuningBases.find(base => base.paramsB === 8), revision:'c'.repeat(40), license:'Apache-2.0',
-    verified:true, placeholder:undefined, hardware:{memoryGB:32, availableGB:14, diskGB:12}};
+    verified:true, placeholder:undefined, peakGB:12};
   const withBase = [...tuningBases, base8];
-  assert.deepEqual(PROFILES.map(size => tuningBasesFor(mac(size), withBase).some(base => base.paramsB === 8)),
+  assert.deepEqual(PROFILES.map(size => tuningBasesFor(sim(size), withBase).some(base => base.paramsB === 8)),
     [false, false, false, true, true, true, true]);
+  assert.equal(isVerifiedTuningBase({...base8, peakGB:null}), false);
 });
 
-test('weight-tuning gate in conversation setup is unchanged and comes from the tier module', () => {
+test('weight tuning in conversation setup follows the Mac\'s specs', () => {
   const setup = {modelCached:false, runtimeReady:false, setupDownloadBytes:180_000_000};
   const run = machine => selectTextSetup('general', 'Fine-tune a model on my examples', undefined, env(machine), setup);
-  assert.equal(run(mac(16, {availableMemoryGB:12})).error,
-    'Weight tuning needs 24 GB of memory, 8 GB available and 8 GB free on disk. You can start a regular local chat with less.');
-  const ok = run(mac(32, {availableMemoryGB:16}));
-  assert.equal(ok.error, null);
-  assert.deepEqual(ok.hardware, {memoryGB:24, availableGB:8, diskGB:8});
+  assert.match(run(macFacts(8, 5, 100)).error, /needs at least 16 GB of memory; this Mac has 8 GB\. You can still chat/);
+  const sixteen = run(macFacts(16, 8, 100));
+  assert.equal(sixteen.error, null);
+  assert.equal(sixteen.tuning.tier, 'compact');
+  assert.deepEqual(sixteen.hardware, {memoryGB:16, availableGB:6, diskGB:8});
+  const big = run(macFacts(32, 16, 100));
+  assert.equal(big.error, null);
+  assert.equal(big.tuning.tier, 'standard');
+  assert.deepEqual(big.hardware, {memoryGB:22, availableGB:8, diskGB:8});
+});
+
+test('real Mac configurations, MacBook Neo to Mac Studio: what each is offered today', () => {
+  const runsNow = machine => recommendModels(REQUESTS[0], env(machine)).candidates.filter(c => c.compatible).map(c => c.id).sort();
+  for (const {name, memoryGB, machine} of REAL_MACS) {
+    const tier = tuningTier(machine).tier;
+    const starter = starterPick(machine, catalog);
+    assert.equal(starter.modelId, 'qwen3:4b', name);
+    if (memoryGB <= 8) {
+      // An 8 GB Mac (MacBook Neo, base Airs): chat with the small models; the 4B is suggested but tight; no tuning.
+      assert.equal(starter.fit, 'tight', name);
+      assert.deepEqual(runsNow(machine), ['qwen2.5-coder:1.5b'], name);
+      assert.equal(tier, 'none', name);
+    } else {
+      assert.equal(starter.fit, 'fits', name);
+      assert.deepEqual(runsNow(machine), ['qwen2.5-coder:1.5b', 'qwen3:4b'], name);
+      assert.equal(tier, memoryGB >= 22 ? 'standard' : 'compact', name);
+    }
+    assert.ok(starter.why.length > 0 && !/tier/i.test(starter.why), name);
+  }
+  // The rule has no upper limit: a 512 GB Mac works like any other.
+  assert.ok(REAL_MACS.some(profile => profile.memoryGB === 512));
+  assert.ok(REAL_MACS.some(profile => /MacBook Neo/.test(profile.name)));
+});
+
+test('npm run simulate:macs prints one row per simulated Mac and reads nothing from this computer', async () => {
+  const {spawnSync} = await import('node:child_process');
+  for (const extra of [[], ['--candidates']]) {
+    const result = spawnSync(process.execPath, ['scripts/simulate-macs.mjs', '--json', ...extra], {encoding:'utf8'});
+    assert.equal(result.status, 0, result.stderr);
+    const report = JSON.parse(result.stdout);
+    assert.equal(report.withCandidates, extra.length > 0);
+    assert.deepEqual(report.rows.map(row => row.mac), REAL_MACS.map(profile => profile.name));
+    const neo = report.rows.find(row => /MacBook Neo/.test(row.mac));
+    assert.equal(neo.tuning, 'none');
+    assert.equal(report.rows.at(-1).tuning, 'full recipe');
+  }
 });

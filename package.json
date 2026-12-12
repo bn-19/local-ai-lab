@@ -14,6 +14,7 @@
     "runtime:ollama": "node scripts/runtime.mjs ollama",
     "setup:relay": "node scripts/setup-relay.mjs",
     "test": "node --test test/*.test.mjs",
+    "simulate:macs": "node scripts/simulate-macs.mjs",
     "test:download-approval": "python3 tools/acceptance/download_approval.py",
     "test:acceptance": "node scripts/acceptance.mjs"
   },

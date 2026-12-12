@@ -8,7 +8,7 @@ Until a candidate is promoted, the app ignores it completely: it is not in `cata
 
 | What | File |
 | --- | --- |
-| Memory tiers: largest size offered for chat and for tuning on each Mac | `lib/model-tiers.mjs` `MEMORY_TIERS` |
+| The rule for which Macs get a model or tuning base, from each Mac's specs | `lib/mac-capability.mjs` |
 | Chat placeholders (Ollama) | `lib/model-catalog.mjs` `placeholderCatalog` |
 | Tuning-base placeholders (MLX) | `lib/model-tiers.mjs` `tuningBases` |
 | The verification gate | `isVerifiedEntry`, `installableEntry`, `isVerifiedTuningBase` |
@@ -16,16 +16,16 @@ Until a candidate is promoted, the app ignores it completely: it is not in `cata
 
 ## Candidates
 
-| Candidate | Size class (`paramsB`) | Tier it would be offered from | Upstream card for context facts |
+| Candidate | Size class (`paramsB`) | Macs it would be offered on with the planning numbers in `test/fixtures/mac-profiles.mjs` | Upstream card for context facts |
 | --- | --- | --- | --- |
-| `qwen3:8b` | 8 | 32–36 GB | `Qwen/Qwen3-8B` |
-| `qwen3:14b` | 14 | 32–36 GB | `Qwen/Qwen3-14B` |
-| `qwen2.5-coder:7b` | 7 | 32–36 GB | `Qwen/Qwen2.5-Coder-7B-Instruct` |
-| `qwen3:30b-a3b` | 30 (total; about 3B active) | 64 GB and larger | `Qwen/Qwen3-30B-A3B` |
-| MLX tuning base `mlx-community/Qwen3-8B-4bit` | 8 | 32–36 GB (tuning) | same as `qwen3:8b` |
-| MLX tuning base `mlx-community/Qwen3-14B-4bit` | 14 | 48 GB (tuning) | same as `qwen3:14b` |
+| `qwen3:8b` | 8 | 16 GB and up | `Qwen/Qwen3-8B` |
+| `qwen3:14b` | 14 | 24 GB and up | `Qwen/Qwen3-14B` |
+| `qwen2.5-coder:7b` | 7 | 16 GB and up | `Qwen/Qwen2.5-Coder-7B-Instruct` |
+| `qwen3:30b-a3b` | 30 (total; about 3B active) | 48 GB and up | `Qwen/Qwen3-30B-A3B` |
+| MLX tuning base `mlx-community/Qwen3-8B-4bit` | 8 | follows from its measured training peak | same as `qwen3:8b` |
+| MLX tuning base `mlx-community/Qwen3-14B-4bit` | 14 | follows from its measured training peak | same as `qwen3:14b` |
 
-The tier limits for 32 GB and up are planning values. Confirm them with the memory measurements below, and change `MEMORY_TIERS` if the numbers say so.
+There are no fixed tiers to change. Which Macs get a candidate follows from the numbers verification fills in (`minSystemMemoryGB` and `memoryBudgetGB` for chat, `peakGB` for a tuning base) through the one rule in `lib/mac-capability.mjs`. The planning numbers above are not measurements; `npm run simulate:macs -- --candidates` shows what they would mean on each real Mac. If measurements show the memory shares in that file are off, change them there and every Mac follows.
 
 Unknown for all candidates: whether each Ollama tag still resolves (in particular `qwen3:30b-a3b`), which upstream release the tag points to today, the license text in the manifest, and whether the two `mlx-community` repositories exist under these names.
 
@@ -118,9 +118,9 @@ Promoting a tuning base is **not data-only today**: the tuning pipeline (`lib/to
 
 3. **License and provenance.** Read the repo card and the base model it converts (`Qwen/Qwen3-8B`): license (expected Apache-2.0; unknown until read), conversion details, quantization (4-bit; group size unknown). Record attribution and revision as AGENTS.md requires.
 
-4. **Memory while tuning.** After the pipeline supports the base, run one tuning job in the app on the Mac; the worker reports `peakMemoryBytes`. Fill `hardware: {memoryGB, availableGB, diskGB}` conservatively from it (today 24, 8 and 8 for the 4B base). Confirm the `tune.maxParamsB` tier values.
+4. **Memory while tuning.** After the pipeline supports the base, run one tuning job in the app on the Mac; the worker reports `peakMemoryBytes`. Fill `peakGB` conservatively from it, in GB, for the base's lightest reviewed recipe (today an estimated 6 for the 4B base). Which Macs can tune it then follows from `lib/mac-capability.mjs`.
 
-5. **Promote** in `lib/model-tiers.mjs` `tuningBases`: fill `revision`, `license`, `hardware`, `verifiedOn`, set `verified:true`, delete `placeholder`.
+5. **Promote** in `lib/model-tiers.mjs` `tuningBases`: fill `revision`, `license`, `peakGB`, `verifiedOn`, set `verified:true`, delete `placeholder`.
 
 ## Fields to fill, per chat candidate
 
