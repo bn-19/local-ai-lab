@@ -10,8 +10,14 @@ import { loadingState, errorState } from './states.js';
 
 const dateLabel = at => Number.isFinite(at) ? new Date(at).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) : '';
 const plural = (count, one, many = one + 's') => `${count} ${count === 1 ? one : many}`;
-const scoreText = (score, previous) => score && Number.isFinite(score.right) && Number.isFinite(score.total)
-  ? `${score.right} of ${score.total} checks right` + (Number.isFinite(score.previousRight) && previous ? ` (v${previous} had ${score.previousRight})` : '') : '';
+// A local judge's held-out verdicts when it decided, otherwise checks passed.
+const judged = value => value && Number.isInteger(value.wins) && Number.isInteger(value.losses) && Number.isInteger(value.judged) && value.judged > 0;
+const scoreText = (score, previous) => {
+  if (score?.method === 'judge' && judged(score.judge))
+    return `judged better${previous ? ' than v' + previous : ''} on ${score.judge.wins} of ${score.judge.judged} held-out replies` + (score.judge.losses ? `, worse on ${score.judge.losses}` : '');
+  return score && Number.isFinite(score.right) && Number.isFinite(score.total)
+    ? `${score.right} of ${score.total} checks right` + (Number.isFinite(score.previousRight) && previous ? ` (v${previous} had ${score.previousRight})` : '') : '';
+};
 
 /** One line for a model card or the top of a model page: plain progress when the companion sends it. */
 export function improvementLine(status) {
@@ -162,7 +168,7 @@ export function improvementSection(api, { onChanged = () => {}, onReviewSettings
     }));
     const weights = current.weightsSupported !== false;
     privacy.textContent = 'Examples stay on this Mac. Private chats and turns, chats with memory off or attachments, and replies you exclude are left out.' +
-      (weights ? ' A weight version is kept only when it does better on checks it never trained on. A kept version can still reflect replies from chats deleted later. Removing that version or model deletes those weights.' : '');
+      (weights ? ' A weight version is kept only when it does better on checks it never trained on: a local judge on this Mac compares its replies with the current version’s. If the judge can’t decide, the current version stays. A kept version can still reflect replies from chats deleted later. Removing that version or model deletes those weights.' : '');
     versionsTitle.hidden = !weights; versions.hidden = !weights;
     renderPreferences(current.preferences);
     const attempts = weights ? current.tried || [] : [];
@@ -281,7 +287,9 @@ export function improvementNotice(api, model, { storage = globalThis.localStorag
   const status = el('span', { role: 'status' });
   const back = notice.previousNumber ? el('button', { type: 'button', class: 'text-button' }, 'Go back to v' + notice.previousNumber) : null;
   const open = el('button', { type: 'button', class: 'text-button' }, 'Model page');
-  const measured = Number.isFinite(notice.right) && Number.isFinite(notice.total)
+  const measured = notice.method === 'judge' && judged(notice.judge)
+    ? `On ${notice.judge.judged} replies it never trained on, a local judge on this Mac preferred v${notice.number} for ${notice.judge.wins} and v${notice.previousNumber} for ${notice.judge.losses}. It passed every fixed check.`
+    : Number.isFinite(notice.right) && Number.isFinite(notice.total)
     ? `On checks it never trained on, v${notice.number} got ${notice.right} of ${notice.total} right; v${notice.previousNumber} got ${notice.previousRight}.`
     : `v${notice.number} did better on checks it never trained on.`;
   body.append(el('p', {}, [measured, learnedFromText(notice.sources)].filter(Boolean).join(' ')), el('div', { class: 'improvement-notice-actions' }, back, open, status));

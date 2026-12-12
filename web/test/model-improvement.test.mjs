@@ -28,11 +28,12 @@ const NOW = Date.UTC(2026, 11, 10, 12);
 const memoryStore = () => { const data = new Map(); return { getItem: key => data.get(key) ?? null, setItem: (key, value) => data.set(key, String(value)) }; };
 
 const status = (overrides = {}) => ({
-  modelId: MODEL, supported: true, state: 'up-to-date', label: 'Up to date · v3 (better than v2 on 7 of 9 checks)', reason: 'Up to date',
+  modelId: MODEL, supported: true, state: 'up-to-date', label: 'Up to date · v3 (judged better than v2 on 4 of 5 held-out replies)', reason: 'Up to date',
   examples: 24, newExamples: 2, minExamples: 10, minNewExamples: 8, sources: { edited: 3, good: 15, corrected: 4, pinned: 2 },
   current: { number: 3, label: 'v3', score: { right: 7, previousRight: 5, total: 9 }, createdAt: NOW - 86400000 },
   versions: [
-    { number: 3, label: 'v3', status: 'current', createdAt: NOW - 86400000, exampleCount: 24, score: { right: 7, previousRight: 5, total: 9 }, previousNumber: 2, canUse: false },
+    { number: 3, label: 'v3', status: 'current', createdAt: NOW - 86400000, exampleCount: 24, score: { right: 7, previousRight: 5, total: 9, method: 'judge',
+      judge: { available: true, wins: 4, losses: 0, ties: 1, judged: 5 } }, previousNumber: 2, canUse: false },
     { number: 2, label: 'v2', status: 'kept', createdAt: NOW - 5 * 86400000, exampleCount: 12, score: { right: 5, previousRight: 4, total: 8 }, previousNumber: 1, canUse: true },
     { number: 1, label: 'v1', status: 'kept', original: true, createdAt: NOW - 9 * 86400000, canUse: true },
   ],
@@ -89,11 +90,13 @@ test('model page: quiet status line, versions with scores, Use this version, Pau
   assert.equal((page.element.textContent.match(/Up to date · v3/g) || []).length, 1);
   const section = page.element.querySelector('.model-page-improvement');
   assert.equal(section.hidden, false);
-  assert.equal(section.querySelector('.improvement-line').textContent, 'Up to date · v3 (better than v2 on 7 of 9 checks)');
+  assert.equal(section.querySelector('.improvement-line').textContent, 'Up to date · v3 (judged better than v2 on 4 of 5 held-out replies)');
   assert.equal(section.querySelector('.improvement-examples').textContent, 'Learning from 24 examples · 3 edited by you · 15 marked Good · 4 corrected · 2 pinned');
   const rows = [...section.querySelectorAll('.improvement-versions li')];
   assert.deepEqual(rows.map(row => row.dataset.status), ['current', 'kept', 'kept']);
-  assert.match(rows[0].textContent, /v3Current.*7 of 9 checks right \(v2 had 5\)/);
+  assert.match(rows[0].textContent, /v3Current.*judged better than v2 on 4 of 5 held-out replies/);
+  assert.doesNotMatch(rows[0].textContent, /worse on/, 'no losses, so none are listed');
+  assert.match(rows[1].textContent, /5 of 8 checks right \(v1 had 4\)/, 'a version decided by word overlap keeps its checks count');
   assert.match(rows[2].textContent, /Original/);
   assert.equal(rows[0].querySelector('button') === null, true, 'the current version has no Use button');
   assert.doesNotMatch(section.textContent, /adapter|LoRA/i, 'no training jargon in the primary UI');
@@ -154,6 +157,10 @@ test('chat notice: once per version, What changed shows the measured checks, Go 
   assert.equal(body.hidden, false);
   assert.match(body.textContent, /v3 got 7 of 9 right; v2 got 5/);
   assert.match(body.textContent, /Replies it learned from: 2 edited by you and 5 marked Good\./, 'only the recorded sources');
+  const judgedNotice = improvementNotice(api, { ...model, improvement: { notice: { number: 5, previousNumber: 4, right: 7, previousRight: 5, total: 9, at: NOW,
+    sources: { edited: 2, good: 5 }, method: 'judge', judge: { wins: 3, losses: 1, ties: 1, judged: 5 } } } }, { storage });
+  assert.match(judgedNotice.textContent, /On 5 replies it never trained on, a local judge on this Mac preferred v5 for 3 and v4 for 1\. It passed every fixed check\./);
+  assert.match(judgedNotice.textContent, /Replies it learned from: 2 edited by you and 5 marked Good\./);
   button(notice, 'Model page').click();
   assert.equal(opened, MODEL);
   button(notice, 'Go back to v2').click();
